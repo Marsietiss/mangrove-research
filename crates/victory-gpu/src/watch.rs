@@ -1893,6 +1893,77 @@ fn put_count(block: usize) -> &'static std::sync::atomic::AtomicU32 {
     &PUT[block % PUT.len()]
 }
 
+/// The puts of [`put_beside`] under way (raised before the bytes go in,
+/// lowered after the block's bits are set), by a few bits of the number of
+/// each view's block; a clash only makes another block count as written, the
+/// safe side. [`INFLIGHT_ANY`]: all of them, so that the askings look at none
+/// while no put is under way.
+///
+/// Why: the bytes are visible to other threads the moment they are in, and
+/// the bit comes a few instructions later (a whole time slice if the thread
+/// is descheduled in between). A thread that reads the bytes and submits
+/// would find "nothing new" and the submission would read the old ones
+/// (CP-A25: the store came before its submit). Setting the bit before the
+/// bytes does not do: an asking could take it before they land. So an asking
+/// that finds a put in flight answers "written" for the block and leaves the
+/// bit, which comes, for the next asking.
+static INFLIGHT: [std::sync::atomic::AtomicU32; 1 << 13] = [const { std::sync::atomic::AtomicU32::new(0) }; 1 << 13];
+static INFLIGHT_ANY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Puts under way at these views, until dropped.
+struct InFlight([usize; 8]);
+
+impl InFlight {
+    fn raise(shown: &[usize; 8]) -> InFlight {
+        use std::sync::atomic::Ordering::SeqCst;
+        // (Each block's number and one, so that 0 is none.)
+        let mut marked = [0; 8];
+        for (mark, &view) in marked.iter_mut().zip(shown) {
+            if view != 0 {
+                *mark = view / BLOCK + 1;
+                INFLIGHT[(*mark - 1) % INFLIGHT.len()].fetch_add(1, SeqCst);
+                INFLIGHT_ANY.fetch_add(1, SeqCst);
+            }
+        }
+        InFlight(marked)
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        for &marked in self.0.iter().filter(|&&b| b != 0) {
+            INFLIGHT[(marked - 1) % INFLIGHT.len()].fetch_sub(1, SeqCst);
+            INFLIGHT_ANY.fetch_sub(1, SeqCst);
+        }
+    }
+}
+
+/// Whether a put is under way at a block of `[first, last)` (of a very long
+/// range: any).
+fn in_flight(first: usize, last: usize) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    INFLIGHT_ANY.load(SeqCst) != 0 && (last.saturating_sub(first) > 4096 || (first..last).any(|b| INFLIGHT[b % INFLIGHT.len()].load(SeqCst) != 0))
+}
+
+/// [`in_flight`] of the sixty-four blocks of a word of [`Bits`].
+fn in_flight_word(word: usize) -> u64 {
+    use std::sync::atomic::Ordering::SeqCst;
+    if INFLIGHT_ANY.load(SeqCst) == 0 {
+        return 0;
+    }
+    (0..64).filter(|bit| INFLIGHT[(word * 64 + bit) % INFLIGHT.len()].load(SeqCst) != 0).fold(0, |all, bit| all | 1 << bit)
+}
+
+/// Whether this thread runs below normal priority: an idle title thread
+/// that is descheduled while it holds the mapping permits (a remap queues
+/// behind it, and the readers behind that) is the freeze of STREAM-HITCH-1.
+fn below_normal() -> bool {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+    // SAFETY: a plain query of this thread.
+    unsafe { GetThreadPriority(GetCurrentThread()) < 0 }
+}
+
 /// Whether [`put_beside`] put it there.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Beside {
@@ -1916,21 +1987,36 @@ pub(crate) fn guards_any(at: usize, len: usize) -> bool {
 /// `wrapping_add`). `weight`: how much of the block's share it is.
 pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> Beside {
     use std::sync::atomic::Ordering::Relaxed;
+    use crate::titlewrite::{R, refused};
     if !light() || !view_guard() || !PROTECTED.any(block, block + 1) {
+        refused(R::NotGuarded);
         return Beside::Cannot;
     }
     let count = put_count(block);
     if count.load(Relaxed) + weight > crate::titlewrite::MOST {
+        refused(R::Full);
         return Beside::Full;
+    }
+    // Opens as before (holding no permit): a thread below normal priority
+    // may be descheduled for long inside the put.
+    if below_normal() {
+        refused(R::Low);
+        return Beside::Cannot;
     }
     // No mapping changes until all is told: a view of the page that came
     // after the look at them would not be.
     let Some(_reading) = title_memory_reading_now() else {
+        refused(R::Busy);
         return Beside::Cannot;
     };
     let Some((page, shown)) = crate::inplace::beside_page(block * BLOCK) else {
+        refused(R::NoPage);
         return Beside::Cannot;
     };
+    let held = std::time::Instant::now();
+    // Counted from before the bytes are in until the bits are set: an asking
+    // that comes between finds the block written ([`INFLIGHT`]).
+    let flight = InFlight::raise(&shown);
     put(page.wrapping_sub(block * BLOCK));
     count.fetch_add(weight, Relaxed);
     // (Whether any view's bit was not set yet: the pass is told then, and
@@ -1942,9 +2028,11 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     for view in shown.iter().filter(|&&view| view != 0) {
         PUBLISHED.clear(view / BLOCK);
     }
+    drop(flight);
     // As a write that opens a guard: the bytes are visible and the block's
     // bit is set, no mapping permit is held, no lock of the guards' is.
     drop(_reading);
+    crate::titlewrite::longest_hold(held.elapsed());
     if fresh {
         told_beside(block);
     }
@@ -2160,7 +2248,7 @@ fn publish(pages: &[usize]) {
             PUBLISHED.set(page);
             // (Put there since: whoever did clears the bit after this is
             // set, or its own bit is found here.)
-            if BESIDE.any(page, page + 1) {
+            if BESIDE.any(page, page + 1) || in_flight(page, page + 1) {
                 PUBLISHED.clear(page);
             }
         }
@@ -2296,7 +2384,7 @@ fn published(start: usize, end: usize) -> bool {
     // (In this order: who puts something in beside a guard sets the one bit,
     // then clears the other, which an asking that is publishing the block may
     // just be setting.)
-    light() && PUBLISHED.all(first, last) && !BESIDE.any(first, last)
+    light() && PUBLISHED.all(first, last) && !BESIDE.any(first, last) && !in_flight(first, last)
 }
 
 /// Since the last frame line: what asking about title memory was. Kernel
@@ -3700,6 +3788,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         let g = asked_settled(held.take().unwrap_or_else(|| guards_timed()), first, last, skip, false);
         if (if one { g.clean.all(first, last) } else { g.clean.range(first..last).count() == last - first })
             && !BESIDE.any(first, last)
+            && !in_flight(first, last)
             && !(skip && g.arming.range(first..last).next().is_some())
         {
             // Nothing written, mapped or new since the range was last taken.
@@ -3779,7 +3868,7 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // clean.
     let mut written = Vec::new();
     for word in first / 64..last.div_ceil(64) {
-        let mut known = g.clean.word(word) & !BESIDE.word(word) | g.absent.word(word);
+        let mut known = g.clean.word(word) & !(BESIDE.word(word) | in_flight_word(word)) | g.absent.word(word);
         if skip {
             // (Being armed by another: told as written, `skip`.)
             known &= !g.arming.word(word);
@@ -10445,6 +10534,250 @@ mod tests {
         crate::titlewrite::ON_IN_TEST.set(false);
         drop_views(section, &[one, two], SIZE);
         crate::title_memory_section_gone(section);
+    }
+
+    /// Guards a one-block section's two views (taken twice, so clean).
+    fn guarded_pair() -> (usize, usize, usize) {
+        let (section, one, two) = two_views(BLOCK);
+        crate::title_memory_section(section, BLOCK as u64, true);
+        for view in [one, two] {
+            assert!(guard(view, view + BLOCK).is_some());
+            guard(view, view + BLOCK);
+        }
+        (section, one, two)
+    }
+
+    /// Another thread reads what a put has just written, and asks, before
+    /// the put has set its bit: it is told the block is written (CP-A25: the
+    /// store came before the submit), and the bit is still there for the
+    /// asking after.
+    #[test]
+    fn a_store_seen_by_another_thread_is_told_to_its_asking() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let (section, one, two) = guarded_pair();
+        let page = |view: usize| view / PAGE;
+        let mut seen = None;
+        for _ in 0..200 {
+            put_count(one / BLOCK).store(0, Relaxed);
+            let done = put_beside(one / BLOCK, 1, |delta| {
+                // SAFETY: a byte of the section's only page.
+                unsafe { ((one + 100).wrapping_add(delta) as *mut u8).write_volatile(9) };
+                // The bytes are in, the bit is not: another thread reads
+                // them (as the flag, count or pointer it waits for) and asks.
+                seen = Some(std::thread::scope(|s| {
+                    s.spawn(|| {
+                        // SAFETY: the view the title reads it by.
+                        let x = unsafe { ((two + 100) as *const u8).read_volatile() };
+                        (x, guard(two, two + BLOCK))
+                    })
+                    .join()
+                    .unwrap()
+                }));
+            });
+            if done == Beside::Done {
+                break;
+            }
+            // (Other tests hold changes of mapping.)
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let (x, asked) = seen.expect("a put was done");
+        assert_eq!(x, 9, "it read the bytes");
+        assert_eq!(asked, Some(vec![page(two)]), "and was told they are written");
+        // The bit came meanwhile and was not taken by that asking: the next
+        // asking, at both views, says written, once.
+        assert_eq!(guard(one, one + BLOCK), Some(vec![page(one)]));
+        assert_eq!(guard(two, two + BLOCK), Some(vec![page(two)]));
+        assert_eq!(guard(one, one + BLOCK), Some(Vec::new()));
+        // Control: with no put under way nothing is written.
+        assert_eq!(guard(two, two + BLOCK), Some(Vec::new()));
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A thread below normal priority takes no mapping permit: a remap
+    /// asked while it is inside a put is granted at once (it opens its
+    /// block, as before). Control: a thread at normal priority is let in.
+    #[test]
+    fn a_thread_below_normal_priority_holds_no_mapping_permit() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_IDLE};
+        let (section, one, two) = guarded_pair();
+        // Control, this thread.
+        let mut entered = false;
+        for _ in 0..200 {
+            if put_beside(one / BLOCK, 1, |_| entered = true) == Beside::Done {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(entered, "a thread at normal priority is let in");
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel::<()>();
+        let low = std::thread::spawn(move || {
+            // SAFETY: a plain call on this thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE) };
+            put_beside(one / BLOCK, 1, |_| {
+                entered_tx.send(()).ok();
+                // Descheduled for long, holding what it holds.
+                release_rx.recv_timeout(Duration::from_secs(3)).ok();
+            })
+        });
+        let inside = entered_rx.recv_timeout(Duration::from_millis(300)).is_ok();
+        let began = Instant::now();
+        let (granted_tx, granted_rx) = channel();
+        let remap = std::thread::spawn(move || {
+            let remapping = title_memory_remapping();
+            granted_tx.send(()).ok();
+            drop(remapping);
+        });
+        let granted = granted_rx.recv_timeout(Duration::from_millis(50)).is_ok();
+        let waited = began.elapsed();
+        release_tx.send(()).ok();
+        remap.join().unwrap();
+        let result = low.join().unwrap();
+        assert!(!inside && granted, "the remap waited {waited:?} for a thread at idle priority inside its put");
+        assert_eq!(result, Beside::Cannot);
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A copy puts at most 4 KiB beside the guards under one hold of the
+    /// mapping permits. Control: all of it is there, and in pieces.
+    #[test]
+    fn a_copy_beside_the_guards_goes_in_pieces_of_four_kib() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        static LONGEST: AtomicUsize = AtomicUsize::new(0);
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "system-unwind" fn real(to: *mut u8, from: *const u8, n: usize) -> *mut u8 {
+            LONGEST.fetch_max(n, Relaxed);
+            CALLS.fetch_add(1, Relaxed);
+            // SAFETY: by the caller.
+            unsafe { std::ptr::copy(from, to, n) };
+            to
+        }
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        crate::titlewrite::ON_IN_TEST.set(true);
+        let copy = crate::titlewrite::copy_for_test(real as *const () as usize);
+        // SAFETY: of that signature.
+        let copy: unsafe extern "system-unwind" fn(*mut u8, *const u8, usize) -> *mut u8 = unsafe { std::mem::transmute(copy) };
+        let bytes: Vec<u8> = (0..40_000u32).map(|k| (k % 251) as u8 | 1).collect();
+        quiet_mapping();
+        LONGEST.store(0, Relaxed);
+        CALLS.store(0, Relaxed);
+        // SAFETY: inside the first block of the view.
+        unsafe { copy((one + 100) as *mut u8, bytes.as_ptr(), bytes.len()) };
+        let there = unsafe { std::slice::from_raw_parts((two + 100) as *const u8, bytes.len()) };
+        assert!(there == bytes, "all of it is there");
+        let (longest, calls) = (LONGEST.load(Relaxed), CALLS.load(Relaxed));
+        assert!(calls >= 10, "{calls} calls");
+        assert!(longest <= 4096, "one hold of the permits put {longest} bytes");
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// The title's store at one place of its code (`st` is that place):
+    /// four go in beside the guard, the fifth is too many and opens the
+    /// block (the place is learned), and after the guards are taken anew
+    /// whether the next store there is let in. Returns whether it opened the
+    /// block.
+    fn a_place_fills_a_block(st: unsafe fn(usize, u64)) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        crate::titlewrite::ON_IN_TEST.set(true);
+        put_count(one / BLOCK).store(0, Relaxed);
+        quiet_mapping();
+        for k in 0..4 {
+            // SAFETY: the view; the handler does it.
+            unsafe { st(one + 8 * (k + 1), 1000 + k as u64) };
+        }
+        assert!(!writable(one), "the first four are put in beside the guard");
+        // The fifth is too many: the block is opened, and the place learned.
+        // SAFETY: as above.
+        unsafe { st(one + 8 * 5, 1005) };
+        assert!(writable(one), "opened for too many");
+        for view in [one, two] {
+            guard(view, view + SIZE);
+            guard(view, view + SIZE);
+        }
+        quiet_mapping();
+        put_count(one / BLOCK).store(0, Relaxed);
+        // SAFETY: as above.
+        unsafe { st(one + 8 * 6, 1006) };
+        let opened = writable(one);
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+        opened
+    }
+
+    /// A place in the code whose store filled a block (a fifth came) is
+    /// learned at once: its next store is refused and opens its block (the
+    /// old rule let it in four more blocks' worth first).
+    #[test]
+    fn a_site_that_filled_a_block_is_refused_at_its_next_store() {
+        #[inline(never)]
+        unsafe fn st(at: usize, value: u64) {
+            // SAFETY: by the caller.
+            unsafe { (at as *mut u64).write_volatile(value) };
+        }
+        assert!(a_place_fills_a_block(st), "the place is refused at its next store");
+    }
+
+    /// The refusals are counted: a mapping change under way, a block not
+    /// guarded, a block that has had its share.
+    #[test]
+    fn what_is_not_done_beside_the_guards_is_counted() {
+        use crate::titlewrite::{R, refused_count};
+        use std::sync::atomic::Ordering::Relaxed;
+        let (section, one, two) = guarded_pair();
+        let counts = || [R::Busy, R::NotGuarded, R::Full].map(refused_count);
+        let before = counts();
+        {
+            let _remapping = title_memory_remapping();
+            assert_eq!(put_beside(one / BLOCK, 1, |_| panic!("a mapping change is under way")), Beside::Cannot);
+        }
+        put_count(one / BLOCK).store(crate::titlewrite::MOST, Relaxed);
+        assert_eq!(put_beside(one / BLOCK, 1, |_| panic!("it has had its share")), Beside::Full);
+        put_count(one / BLOCK).store(0, Relaxed);
+        assert_eq!(put_beside(1, 1, |_| panic!("not guarded")), Beside::Cannot);
+        let after = counts();
+        assert_eq!([after[0] - before[0], after[1] - before[1], after[2] - before[2]], [1, 1, 1]);
+        // A thread below normal priority.
+        let low = refused_count(R::Low);
+        std::thread::spawn(move || {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+            // SAFETY: a plain call on this thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+            assert_eq!(put_beside(one / BLOCK, 1, |_| panic!("below normal")), Beside::Cannot);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(refused_count(R::Low), low + 1);
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+        // A place of the code that filled a block.
+        #[inline(never)]
+        unsafe fn st2(at: usize, value: u64) {
+            // SAFETY: by the caller.
+            unsafe { (at as *mut u64).write_volatile(value) };
+        }
+        let dense = refused_count(R::Dense);
+        assert!(a_place_fills_a_block(st2));
+        assert!(refused_count(R::Dense) > dense, "the dense place's refusal is counted");
     }
 
     /// Of a page taken before, what is taken again is the kernel's pages
