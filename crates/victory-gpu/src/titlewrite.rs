@@ -71,11 +71,50 @@ static REFUSED: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 pub(crate) fn refused(why: R) {
     REFUSED[why as usize].fetch_add(1, Relaxed);
+    #[cfg(test)]
+    REFUSED_HERE.with(|here| here[why as usize].set(here[why as usize].get() + 1));
 }
 
 #[cfg(test)]
+thread_local! {
+    /// [`REFUSED`] as this thread counted it: the tests run in parallel and
+    /// the counts since the start are the process's.
+    static REFUSED_HERE: [std::cell::Cell<u64>; 6] = const { [const { std::cell::Cell::new(0) }; 6] };
+}
+
+/// Refusals this thread met (the tests read exact deltas of these).
+#[cfg(test)]
 pub(crate) fn refused_count(why: R) -> u64 {
-    REFUSED[why as usize].load(Relaxed)
+    REFUSED_HERE.with(|here| here[why as usize].get())
+}
+
+/// Whether either switch was on at launch (or can be turned on by the A/B
+/// harness): then, and only then, the askings look at the puts in flight
+/// ([`crate::watch`]). Read once, by `crate::watch::install`; with both off
+/// nothing of the beside-the-guards code is reached, not even a load of its
+/// counters.
+pub(crate) fn on_at_launch() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if crate::ab::bit("VICTORY_COPY_BESIDE").is_some() || crate::ab::bit("VICTORY_STORE_BESIDE").is_some() {
+        return true;
+    }
+    ["VICTORY_COPY_BESIDE", "VICTORY_STORE_BESIDE"].iter().any(|name| std::env::var_os(name).is_some_and(|v| v == "1"))
+}
+
+/// The longest waits of the tell on the store path, in nanoseconds: for the
+/// views' lock (`crate::inplace::pages_of`), for the told ranges' lock
+/// (`crate::descriptor::host::guard_told`), and the whole tell.
+static TELL_WAIT_MAX: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// Notes a wait of the tell: `which` 0 views, 1 told ranges, 2 all of it.
+pub(crate) fn longest_tell_wait(which: usize, waited: std::time::Duration) {
+    TELL_WAIT_MAX[which].fetch_max(waited.as_nanos() as u64, Relaxed);
+}
+
+/// [`longest_tell_wait`], read (nanoseconds).
+#[cfg(test)]
+pub(crate) fn tell_wait_max(which: usize) -> u64 {
+    TELL_WAIT_MAX[which].load(Relaxed)
 }
 
 /// The longest a put held the mapping permits, in nanoseconds.
@@ -100,9 +139,12 @@ pub(crate) fn line() -> Option<String> {
          {stayed} stores, {copied_same} parts of copies; {fresh} blocks newly written beside a guard, {told} told to the \
          texture pass ({due} slots made due), {:.2} ms in the tell; opened as before: {not_guarded} not guarded, \
          {full_blocks} with their share used, {low} for a thread below normal priority, {busy} for a mapping change under way, \
-         {no_page} with no page of ours, {dense} for dense places in the code; the longest a put held the mapping {:.3} ms",
+         {no_page} with no page of ours, {dense} for dense places in the code; the longest a put held the mapping {:.3} ms;          the longest waits in a tell: {:.3} ms for the views' lock, {:.3} ms for the told ranges' lock, {:.3} ms in all",
         ns as f64 / 1e6,
-        HOLD_MAX.load(Relaxed) as f64 / 1e6
+        HOLD_MAX.load(Relaxed) as f64 / 1e6,
+        TELL_WAIT_MAX[0].load(Relaxed) as f64 / 1e6,
+        TELL_WAIT_MAX[1].load(Relaxed) as f64 / 1e6,
+        TELL_WAIT_MAX[2].load(Relaxed) as f64 / 1e6
     ))
 }
 

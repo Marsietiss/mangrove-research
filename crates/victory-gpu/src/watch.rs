@@ -1908,7 +1908,24 @@ fn put_count(block: usize) -> &'static std::sync::atomic::AtomicU32 {
 /// that finds a put in flight answers "written" for the block and leaves the
 /// bit, which comes, for the next asking.
 static INFLIGHT: [std::sync::atomic::AtomicU32; 1 << 13] = [const { std::sync::atomic::AtomicU32::new(0) }; 1 << 13];
-static INFLIGHT_ANY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[repr(align(64))]
+struct Padded(std::sync::atomic::AtomicU32);
+static INFLIGHT_ANY_PADDED: Padded = Padded(std::sync::atomic::AtomicU32::new(0));
+/// (A line of its own.)
+#[allow(non_upper_case_globals)]
+static INFLIGHT_ANY: &std::sync::atomic::AtomicU32 = &INFLIGHT_ANY_PADDED.0;
+
+/// Whether the askings look at the puts in flight at all: set once at launch
+/// when `VICTORY_COPY_BESIDE` or `VICTORY_STORE_BESIDE` is on
+/// ([`crate::titlewrite::on_at_launch`]), never written after, so with both
+/// off the four sites that look ([`published`], [`publish`], [`guard`] twice)
+/// load this cold flag and nothing else. (In the tests it starts on.)
+static BESIDE_COLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(test));
+
+#[inline]
+pub(crate) fn beside_cold() -> bool {
+    BESIDE_COLD.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Puts under way at these views, until dropped.
 struct InFlight([usize; 8]);
@@ -1943,13 +1960,13 @@ impl Drop for InFlight {
 /// range: any).
 fn in_flight(first: usize, last: usize) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
-    INFLIGHT_ANY.load(SeqCst) != 0 && (last.saturating_sub(first) > 4096 || (first..last).any(|b| INFLIGHT[b % INFLIGHT.len()].load(SeqCst) != 0))
+    beside_cold() && INFLIGHT_ANY.load(SeqCst) != 0 && (last.saturating_sub(first) > 4096 || (first..last).any(|b| INFLIGHT[b % INFLIGHT.len()].load(SeqCst) != 0))
 }
 
 /// [`in_flight`] of the sixty-four blocks of a word of [`Bits`].
 fn in_flight_word(word: usize) -> u64 {
     use std::sync::atomic::Ordering::SeqCst;
-    if INFLIGHT_ANY.load(SeqCst) == 0 {
+    if !beside_cold() || INFLIGHT_ANY.load(SeqCst) == 0 {
         return 0;
     }
     (0..64).filter(|bit| INFLIGHT[(word * 64 + bit) % INFLIGHT.len()].load(SeqCst) != 0).fold(0, |all, bit| all | 1 << bit)
@@ -2209,13 +2226,23 @@ fn told_views(at: usize, views: Vec<usize>) -> Vec<usize> {
 /// [`open`] and [`writing`] take theirs.
 fn tell_textures(block: usize) {
     use std::sync::atomic::Ordering::Relaxed;
+    use crate::titlewrite::longest_tell_wait;
     let at = block * BLOCK;
-    let views = told_views(at, crate::inplace::pages_of(at));
+    // Timed: the views' lock (read) and the told ranges' lock are the two
+    // waits a store's handler did not have before (WT-A1); the longest of
+    // each is on the host line.
+    let began = std::time::Instant::now();
+    let shown = crate::inplace::pages_of(at);
+    longest_tell_wait(0, began.elapsed());
+    let views = told_views(at, shown);
     TEXTURE_TELLS[0].fetch_add(1, Relaxed);
     TEXTURE_TELLS[1].fetch_add(views.len() as u64, Relaxed);
     for &view in &views {
+        let asked = std::time::Instant::now();
         crate::descriptor::host::guard_told(view, BLOCK);
+        longest_tell_wait(1, asked.elapsed());
     }
+    longest_tell_wait(2, began.elapsed());
     #[cfg(test)]
     TOLD.lock().unwrap_or_else(|e| e.into_inner()).extend(views);
 }
@@ -3867,8 +3894,10 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // frame asks about some 10 GB of view memory, 150,000 blocks, nearly all
     // clean.
     let mut written = Vec::new();
+    // (One look at the cold flag for the range, not one per word.)
+    let flying = beside_cold();
     for word in first / 64..last.div_ceil(64) {
-        let mut known = g.clean.word(word) & !(BESIDE.word(word) | in_flight_word(word)) | g.absent.word(word);
+        let mut known = g.clean.word(word) & !(BESIDE.word(word) | if flying { in_flight_word(word) } else { 0 }) | g.absent.word(word);
         if skip {
             // (Being armed by another: told as written, `skip`.)
             known &= !g.arming.word(word);
@@ -6813,6 +6842,8 @@ pub(crate) fn install() {
     }
     // SAFETY: the handler only touches our guard state and protections.
     INSTALLED.call_once(|| unsafe {
+        #[cfg(not(test))]
+        BESIDE_COLD.store(crate::titlewrite::on_at_launch(), std::sync::atomic::Ordering::Relaxed);
         // (Read the environment here, not first inside the handler.)
         crate::wtaudit::on();
         AddVectoredExceptionHandler(1, Some(on_write));
@@ -10554,6 +10585,7 @@ mod tests {
     #[test]
     fn a_store_seen_by_another_thread_is_told_to_its_asking() {
         use std::sync::atomic::Ordering::Relaxed;
+        let _cold = cold_flag(true);
         let (section, one, two) = guarded_pair();
         let page = |view: usize| view / PAGE;
         let mut seen = None;
@@ -10591,6 +10623,284 @@ mod tests {
         // Control: with no put under way nothing is written.
         assert_eq!(guard(two, two + BLOCK), Some(Vec::new()));
         drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// Serialises the tests that read or set the cold flag
+    /// ([`BESIDE_COLD`], on in the tests unless one turns it off).
+    static COLD_TESTS: Mutex<()> = Mutex::new(());
+
+    /// The cold flag as `on` for the test; back on when dropped.
+    struct ColdFlag(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    fn cold_flag(on: bool) -> ColdFlag {
+        let only = COLD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        BESIDE_COLD.store(on, std::sync::atomic::Ordering::Relaxed);
+        ColdFlag(only)
+    }
+
+    impl Drop for ColdFlag {
+        fn drop(&mut self) {
+            BESIDE_COLD.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Puts a byte into the block of `view` beside its guard, and while the
+    /// bytes are in and the bit is not set, runs `other` on another thread
+    /// (joined before the put goes on): what it saw. A put refused by other
+    /// tests' changes of mapping is tried again.
+    fn during_put<T: Send>(view: usize, other: impl Fn() -> T + Sync) -> T {
+        let mut seen = None;
+        for _ in 0..2000 {
+            put_count(view / BLOCK).store(0, std::sync::atomic::Ordering::Relaxed);
+            let done = put_beside(view / BLOCK, 1, |delta| {
+                // SAFETY: a byte of the section's page.
+                unsafe { ((view + 100).wrapping_add(delta) as *mut u8).write_volatile(9) };
+                seen = Some(std::thread::scope(|s| s.spawn(&other).join().unwrap()));
+            });
+            if done == Beside::Done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        seen.expect("a put was done")
+    }
+
+    /// An asking through `published` (the shortcut of `writes_with`, hot at
+    /// every submission) that comes while a put is between its bytes and its
+    /// bit is not told "nothing written" (CP-A25). Control: with no put in
+    /// flight it is told so.
+    #[test]
+    fn published_does_not_say_nothing_written_while_a_put_is_in_flight() {
+        let _cold = cold_flag(true);
+        let (section, one, two) = guarded_pair();
+        let block = one / BLOCK;
+        PUBLISHED.set(block);
+        assert!(published(one, one + BLOCK), "control: nothing in flight, nothing written");
+        let inside = during_put(one, || published(one, one + BLOCK));
+        assert!(!inside, "told nothing written with a put in flight");
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// An asking that publishes a block as clean while a put is in flight
+    /// does not leave it published (the put's own clear may have come before).
+    #[test]
+    fn publish_leaves_a_block_unpublished_while_a_put_is_in_flight() {
+        let _cold = cold_flag(true);
+        let (section, one, two) = guarded_pair();
+        let block = one / BLOCK;
+        publish(&[block]);
+        assert!(PUBLISHED.all(block, block + 1), "control: published with no put in flight");
+        PUBLISHED.clear(block);
+        let inside = during_put(one, || {
+            publish(&[block]);
+            PUBLISHED.all(block, block + 1)
+        });
+        assert!(!inside, "published with a put in flight");
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A range of two blocks, the first of them written (the shortcut for a
+    /// range with all clean does not apply), asked while a put is in flight
+    /// at the second: the second is told written, by the per-word look.
+    /// Control: with no put in flight it is not.
+    #[test]
+    fn a_word_of_blocks_names_the_one_with_a_put_in_flight() {
+        const SIZE: usize = 2 * BLOCK;
+        let _cold = cold_flag(true);
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        let second = |view: usize| (view + BLOCK) / PAGE;
+        let open_first = || {
+            // SAFETY: the first block of the view, opened by the handler.
+            unsafe { ((one + 8) as *mut u8).write_volatile(1) };
+        };
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        open_first();
+        let told = guard(one, one + SIZE).unwrap();
+        assert!(!told.contains(&second(one)), "control: with no put in flight the second block is clean");
+        open_first();
+        let told = during_put(one + BLOCK, || guard(one, one + SIZE)).unwrap();
+        assert!(told.contains(&second(one)), "the block with a put in flight is told written: {told:?}");
+        assert!(told.contains(&(one / PAGE)), "and the written first one");
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// With the cold flag off (neither switch on at launch) the four looks
+    /// at the puts in flight are not made: a put in flight is not seen by
+    /// any of them, as before the fix. (Control: the three tests above, with
+    /// the flag on, see it.)
+    #[test]
+    fn with_neither_switch_on_the_askings_do_not_look_at_the_puts_in_flight() {
+        const SIZE: usize = 2 * BLOCK;
+        let _cold = cold_flag(false);
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        let b0 = one / BLOCK;
+        // A put in flight at both blocks, by hand: the counters stand.
+        let flight = [InFlight::raise(&[one, 0, 0, 0, 0, 0, 0, 0]), InFlight::raise(&[one + BLOCK, 0, 0, 0, 0, 0, 0, 0])];
+        assert!(INFLIGHT_ANY.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        // published()
+        PUBLISHED.set(b0);
+        assert!(published(one, one + BLOCK), "published(): not looked at");
+        // publish()
+        PUBLISHED.clear(b0);
+        publish(&[b0]);
+        assert!(PUBLISHED.all(b0, b0 + 1), "publish(): not looked at");
+        // guard(): the shortcut, then the per-word look with the first block written.
+        assert_eq!(guard(one, one + SIZE), Some(Vec::new()), "guard() shortcut: not looked at");
+        // SAFETY: the first block of the view, opened by the handler.
+        unsafe { ((one + 8) as *mut u8).write_volatile(1) };
+        let told = guard(one, one + SIZE).unwrap();
+        assert!(!told.contains(&((one + BLOCK) / PAGE)), "guard() per word: not looked at: {told:?}");
+        drop(flight);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A tell in the store path waits for the views' lock (read) and the told
+    /// ranges' lock: the longest wait of each is kept, for the host line
+    /// (WT-A1: the store's handler had no such wait before). A holder of the
+    /// views' lock for 40 ms is waited for, and seen.
+    #[test]
+    fn the_tell_of_a_store_times_its_wait_for_the_views_lock() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let (section, one, two) = guarded_pair();
+        TELLS_IN_TEST.set(true);
+        let mut done = false;
+        for _ in 0..2000 {
+            put_count(one / BLOCK).store(0, std::sync::atomic::Ordering::Relaxed);
+            let held = std::cell::Cell::new(None);
+            let result = put_beside(one / BLOCK, 1, |delta| {
+                // SAFETY: a byte of the section's page.
+                unsafe { ((one + 100).wrapping_add(delta) as *mut u8).write_volatile(9) };
+                // Another thread takes the views' lock for writing, and
+                // says so before the tell comes to it.
+                let (said, heard) = channel();
+                held.set(Some(std::thread::spawn(move || {
+                    let lock = crate::inplace::views_held_for_test();
+                    said.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(40));
+                    drop(lock);
+                })));
+                heard.recv().unwrap();
+            });
+            if let Some(holder) = held.take() {
+                holder.join().unwrap();
+            }
+            if result == Beside::Done {
+                done = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(done, "a put was done");
+        let waited = Duration::from_nanos(crate::titlewrite::tell_wait_max(0));
+        let all = Duration::from_nanos(crate::titlewrite::tell_wait_max(2));
+        assert!(waited >= Duration::from_millis(20), "the views' lock was held 40 ms, the longest wait kept is {waited:?}");
+        assert!(all >= waited, "the whole tell took at least that: {all:?}");
+        assert!(crate::titlewrite::line().expect("a line").contains("the longest waits in a tell"));
+        TELLS_IN_TEST.set(false);
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// The real copy-up of a card copy whose card side is ahead of title
+    /// memory (a shader counted up to 7 there; title memory and the copy's
+    /// CPU side hold 0), after the title stored the 0 it holds beside the
+    /// guard (told, CP-A25, LD-A1): which modes send the block whole, so
+    /// that the card gets the 0.
+    ///
+    /// - A copy as before (no switch, and `WC_NO_BACK=2`, upstream's rule,
+    ///   which keeps no stores: `wc_no_back_2_skips_what_upstream_skips`),
+    ///   and a copy `unified_back` left (with `unified_keep_stores` 0, the
+    ///   default): the block goes up whole, the card has the 0.
+    /// - A copy that keeps stores (`WC_NO_BACK=1`, `unified_keep_stores` 1,
+    ///   `VICTORY_SEND_CHANGED`): it compares title memory with its CPU side
+    ///   by the dword and sends what differs (`Shadow::take_now`), and the 0
+    ///   equals the 0 there: nothing goes up and the card keeps 7. This mode
+    ///   cannot pass: the copy cannot know that the title wrote the same
+    ///   value (the doc of `send_changed` says so); telling it takes a flag
+    ///   per block that the copy reads, which this fix does not add.
+    #[test]
+    fn a_same_value_store_reaches_a_card_that_is_ahead_through_the_copy() {
+        use crate::shadow::Shadow;
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        crate::titlewrite::ON_IN_TEST.set(true);
+        let at = BLOCK + 64;
+        // (name, left on the card by unified_back, keeps stores, sends whole)
+        for (name, left, keeps, whole) in [
+            ("a copy as before / WC_NO_BACK=2", false, false, true),
+            ("unified_back left, unified_keep_stores 0", true, false, true),
+            ("keeps stores (WC_NO_BACK=1, unified_keep_stores 1, send_changed)", false, true, false),
+        ] {
+            // The card's side, as sends and the shader leave it.
+            let mut card = vec![0u8; SIZE];
+            let data = Box::leak(vec![0u8; SIZE].into_boxed_slice()).as_mut_ptr();
+            let copy = Shadow::unbacked_guarded(one as u64, data, SIZE as u64);
+            let send = |card: &mut Vec<u8>, dirty: &[(usize, usize)]| {
+                for &(a, b) in dirty {
+                    card[a..b].copy_from_slice(&copy.cpu_side(one + a, b - a));
+                }
+            };
+            // Title memory is zeros; the copy takes it, the card gets it.
+            for view in [one, two] {
+                assert!(guard(view, view + SIZE).is_some());
+                guard(view, view + SIZE);
+            }
+            copy.update(one, SIZE);
+            let first = copy.take_dirty();
+            send(&mut card, &first);
+            if left {
+                copy.left_on_the_card();
+            }
+            if keeps {
+                copy.keep_stores();
+            }
+            // A shader counts up on the card, left there.
+            card[at] = 7;
+            assert_eq!(copy.update(one, SIZE), 0, "{name}: nothing new, nothing taken");
+            assert!(copy.take_dirty().is_empty(), "{name}: nothing is sent while nothing is written");
+            assert_eq!(card[at], 7);
+            // The title stores the 0 title memory holds, beside the guard.
+            let keep_before = crate::perf::UNIFIED_KEEP_STORES.on();
+            // SAFETY: the view, read-only by our hand; the handler does it.
+            let store = || unsafe { ((one + at) as *mut u32).write_volatile(0) };
+            beside_try(one, two, SIZE, at, || (), store);
+            copy.update(one, SIZE);
+            let dirty = copy.take_dirty();
+            send(&mut card, &dirty);
+            // (Another test may have turned unified_keep_stores on meanwhile.)
+            if left && (keep_before || crate::perf::UNIFIED_KEEP_STORES.on()) {
+                continue;
+            }
+            if whole {
+                assert!(
+                    dirty.iter().any(|&(a, b)| a <= at && at < b),
+                    "{name}: the block with the same-value store goes up (sent {dirty:?})"
+                );
+                assert_eq!(card[at], 0, "{name}: the card got the 0 title memory holds");
+                assert!(dirty.iter().all(|&(a, _)| a >= BLOCK), "{name}: the block not written is not sent: {dirty:?}");
+            } else {
+                assert!(dirty.is_empty(), "{name}: compared dword by dword, the same 0 is not sent: {dirty:?}");
+                assert_eq!(card[at], 7, "{name}: the card keeps what the shader left (the known limit)");
+            }
+        }
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
         crate::title_memory_section_gone(section);
     }
 
@@ -10757,16 +11067,18 @@ mod tests {
         let after = counts();
         assert_eq!([after[0] - before[0], after[1] - before[1], after[2] - before[2]], [1, 1, 1]);
         // A thread below normal priority.
-        let low = refused_count(R::Low);
+        // (Counted by the thread that met it: the counts of the process are
+        // the other tests' too.)
         std::thread::spawn(move || {
             use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+            let low = refused_count(R::Low);
             // SAFETY: a plain call on this thread.
             unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
             assert_eq!(put_beside(one / BLOCK, 1, |_| panic!("below normal")), Beside::Cannot);
+            assert_eq!(refused_count(R::Low), low + 1);
         })
         .join()
         .unwrap();
-        assert_eq!(refused_count(R::Low), low + 1);
         drop_views(section, &[one, two], BLOCK);
         crate::title_memory_section_gone(section);
         // A place of the code that filled a block.

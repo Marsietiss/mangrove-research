@@ -7243,6 +7243,25 @@ impl Shadow {
 /// For tests: copies with no host buffer behind them.
 #[cfg(test)]
 impl Shadow {
+    /// A card copy of title memory `[start, start + len)` kept by the guards
+    /// (as a refresh of a watched copy), over `data`.
+    pub(crate) fn unbacked_guarded(start: u64, data: *mut u8, len: u64) -> Arc<Shadow> {
+        let shadow = Shadow::unbacked(start, data, len, true);
+        shadow.watched.store(1, Ordering::Relaxed);
+        shadow
+    }
+
+    /// The CPU side's bytes of the copy at title address `at`.
+    pub(crate) fn cpu_side(&self, at: usize, n: usize) -> Vec<u8> {
+        // SAFETY: inside the copy's own buffer, which the tests own.
+        unsafe { std::slice::from_raw_parts(self.data.add(at - self.start as usize), n) }.to_vec()
+    }
+
+    /// As `unified_back` leaves a copy: shader writes stay on the card.
+    pub(crate) fn left_on_the_card(&self) {
+        self.ub_left.store(true, Ordering::Relaxed);
+    }
+
     /// A copy at `data` of title memory `[start, start + len)`, with a card
     /// side if `card`. It is never let go: there is no buffer to release.
     pub(crate) fn unbacked(start: u64, data: *mut u8, len: u64, card: bool) -> Arc<Shadow> {

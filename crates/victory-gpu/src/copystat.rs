@@ -1419,9 +1419,15 @@ pub(crate) fn log(frames: f64) {
     );
     let [copies, blocks, opened, stores, unknown, full, stayed, copied_same, records] =
         [0, 1, 2, 3, 4, 5, 6, 7, 8].map(|n| crate::titlewrite::DONE[n].load(std::sync::atomic::Ordering::Relaxed));
+    // (With both switches off the words are as they were.)
+    let same = if crate::watch::beside_cold() {
+        format!("told though they changed nothing: {stayed} stores, {copied_same} parts of copies; left out: {records} copies of descriptors")
+    } else {
+        format!("left out for changing nothing: {stayed} stores, {copied_same} parts of copies, {records} copies of descriptors")
+    };
     tracing::info!(
         "the title's writes beside the guards, since the start: {copies} copies (VICTORY_COPY_BESIDE=1), {blocks} blocks, {opened} opened; \
-         {stores} stores (VICTORY_STORE_BESIDE=1), {unknown} not understood, {full} blocks opened for too many; told though they changed nothing: {stayed} stores, {copied_same} parts of copies; left out: {records} copies of descriptors; \
+         {stores} stores (VICTORY_STORE_BESIDE=1), {unknown} not understood, {full} blocks opened for too many; {same}; \
          the busiest stores (left out/changed): {}",
         crate::titlewrite::busiest()
     );
