@@ -1927,6 +1927,35 @@ pub(crate) fn beside_cold() -> bool {
     BESIDE_COLD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A step of a put's tail (or what an asking does), run once by the test
+    /// that set it, on this thread: at the point between the two loads of an
+    /// asking ([`between_loads`]) or between a put's bits and its tell
+    /// ([`before_tell`]).
+    static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_TELL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test hook: the spot between the load of the puts in flight and the load of
+/// the BESIDE bits (in either order), where a put's tail may run.
+#[inline(always)]
+fn between_loads() {
+    #[cfg(test)]
+    if let Some(step) = BETWEEN.with(|h| h.borrow_mut().take()) {
+        step();
+    }
+}
+
+/// Test hook: after a put's bits are set, before the texture pass is told.
+#[inline(always)]
+fn before_tell() {
+    #[cfg(test)]
+    if let Some(step) = BEFORE_TELL.with(|h| h.borrow_mut().take()) {
+        step();
+    }
+}
+
 /// Puts under way at these views, until dropped.
 struct InFlight([usize; 8]);
 
@@ -2050,6 +2079,7 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     // bit is set, no mapping permit is held, no lock of the guards' is.
     drop(_reading);
     crate::titlewrite::longest_hold(held.elapsed());
+    before_tell();
     if fresh {
         told_beside(block);
     }
@@ -2411,7 +2441,10 @@ fn published(start: usize, end: usize) -> bool {
     // (In this order: who puts something in beside a guard sets the one bit,
     // then clears the other, which an asking that is publishing the block may
     // just be setting.)
-    light() && PUBLISHED.all(first, last) && !BESIDE.any(first, last) && !in_flight(first, last)
+    light() && PUBLISHED.all(first, last) && !BESIDE.any(first, last) && {
+        between_loads();
+        !in_flight(first, last)
+    }
 }
 
 /// Since the last frame line: what asking about title memory was. Kernel
@@ -3815,7 +3848,10 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         let g = asked_settled(held.take().unwrap_or_else(|| guards_timed()), first, last, skip, false);
         if (if one { g.clean.all(first, last) } else { g.clean.range(first..last).count() == last - first })
             && !BESIDE.any(first, last)
-            && !in_flight(first, last)
+            && {
+                between_loads();
+                !in_flight(first, last)
+            }
             && !(skip && g.arming.range(first..last).next().is_some())
         {
             // Nothing written, mapped or new since the range was last taken.
@@ -3897,7 +3933,9 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // (One look at the cold flag for the range, not one per word.)
     let flying = beside_cold();
     for word in first / 64..last.div_ceil(64) {
-        let mut known = g.clean.word(word) & !(BESIDE.word(word) | if flying { in_flight_word(word) } else { 0 }) | g.absent.word(word);
+        let beside = BESIDE.word(word);
+        between_loads();
+        let mut known = g.clean.word(word) & !(beside | if flying { in_flight_word(word) } else { 0 }) | g.absent.word(word);
         if skip {
             // (Being armed by another: told as written, `skip`.)
             known &= !g.arming.word(word);
@@ -10729,6 +10767,145 @@ mod tests {
         assert!(told.contains(&second(one)), "the block with a put in flight is told written: {told:?}");
         assert!(told.contains(&(one / PAGE)), "and the written first one");
         drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// The tail of a put, by hand: the bits of its views set (the BESIDE
+    /// claim), then PUBLISHED cleared, then the count lowered, in the order
+    /// of [`put_beside`]. Run by the hook between an asking's two loads
+    /// ([`between_loads`]): a put that finishes there.
+    fn finish_put(flight: InFlight, views: [usize; 2]) -> Box<dyn FnOnce()> {
+        Box::new(move || {
+            for view in views {
+                BESIDE.claim(view / BLOCK);
+            }
+            for view in views {
+                PUBLISHED.clear(view / BLOCK);
+            }
+            drop(flight);
+        })
+    }
+
+    fn put_in_flight(views: [usize; 2]) -> InFlight {
+        InFlight::raise(&[views[0], views[1], 0, 0, 0, 0, 0, 0])
+    }
+
+    fn reset_bits(views: [usize; 2]) {
+        for view in views {
+            BESIDE.take(view / BLOCK);
+            PUBLISHED.clear(view / BLOCK);
+        }
+    }
+
+    /// P1-D, the shortcut of `published`: a put that finishes between the
+    /// two loads of the asking (the bytes were seen, so its count was raised
+    /// before) is not missed: told "written", never "nothing written"
+    /// (CP-A25). Control: with no put in flight it is told "nothing written".
+    #[test]
+    fn published_sees_a_put_that_finishes_between_its_two_loads() {
+        let _cold = cold_flag(true);
+        let (section, one, two) = guarded_pair();
+        reset_bits([one, two]);
+        PUBLISHED.set(one / BLOCK);
+        assert!(published(one, one + BLOCK), "control: nothing in flight, nothing written");
+        let flight = put_in_flight([one, two]);
+        BETWEEN.with(|h| *h.borrow_mut() = Some(finish_put(flight, [one, two])));
+        let told_clean = published(one, one + BLOCK);
+        assert!(BETWEEN.with(|h| h.borrow().is_none()), "the put's tail ran between the loads");
+        assert!(!told_clean, "told nothing written for a put that finished between the loads");
+        assert!(BESIDE.any(one / BLOCK, one / BLOCK + 1), "and its bit is there for the next asking");
+        reset_bits([one, two]);
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// P1-D, the shortcut of `guard` (all clean, no bit, nothing in flight):
+    /// the same interleave must name the block written.
+    #[test]
+    fn guard_shortcut_sees_a_put_that_finishes_between_its_two_loads() {
+        let _cold = cold_flag(true);
+        let (section, one, two) = guarded_pair();
+        reset_bits([one, two]);
+        assert_eq!(guard(one, one + BLOCK), Some(Vec::new()), "control: clean and nothing in flight");
+        let flight = put_in_flight([one, two]);
+        BETWEEN.with(|h| *h.borrow_mut() = Some(finish_put(flight, [one, two])));
+        let told = guard(one, one + BLOCK).unwrap();
+        assert!(BETWEEN.with(|h| h.borrow().is_none()), "the put's tail ran between the loads");
+        assert!(told.contains(&(one / PAGE)), "the block of a put that finished between the loads is told written: {told:?}");
+        reset_bits([one, two]);
+        drop_views(section, &[one, two], BLOCK);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// P1-D, the per-word look of `guard` (the first block of the range
+    /// written, so the shortcut does not apply): the second block's put
+    /// finishes between the word's two loads and is named written.
+    #[test]
+    fn guard_per_word_sees_a_put_that_finishes_between_its_two_loads() {
+        const SIZE: usize = 2 * BLOCK;
+        let _cold = cold_flag(true);
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        reset_bits([one + BLOCK, two + BLOCK]);
+        // SAFETY: the first block of the view, opened by the handler.
+        unsafe { ((one + 8) as *mut u8).write_volatile(1) };
+        let flight = put_in_flight([one + BLOCK, two + BLOCK]);
+        BETWEEN.with(|h| *h.borrow_mut() = Some(finish_put(flight, [one + BLOCK, two + BLOCK])));
+        let told = guard(one, one + SIZE).unwrap();
+        assert!(BETWEEN.with(|h| h.borrow().is_none()), "the put's tail ran between the loads");
+        assert!(told.contains(&((one + BLOCK) / PAGE)), "the second block is told written: {told:?}");
+        assert!(told.contains(&(one / PAGE)), "and the written first one");
+        reset_bits([one + BLOCK, two + BLOCK]);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// P2-E: after a put has set its bits and before it has told the texture
+    /// pass, an asking (by another thread, here by the hook) takes the bit
+    /// and publishes the block; a second put of the block then tells
+    /// nobody (the bit was not new to it). The block must still read
+    /// "written" to the next asking until the first put's tell is made, so
+    /// that the submission is not told "nothing written" ahead of the tell.
+    /// Control: after the put returns, the count is down.
+    #[test]
+    fn a_block_stays_in_flight_until_its_tell_is_made() {
+        let _cold = cold_flag(true);
+        let (section, one, two) = guarded_pair();
+        reset_bits([one, two]);
+        let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+        let mut done = false;
+        for _ in 0..2000 {
+            put_count(one / BLOCK).store(0, std::sync::atomic::Ordering::Relaxed);
+            let said = seen.clone();
+            BEFORE_TELL.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move || {
+                    for view in [one, two] {
+                        BESIDE.take(view / BLOCK);
+                        PUBLISHED.set(view / BLOCK);
+                    }
+                    said.set(Some(published(one, one + BLOCK)));
+                }))
+            });
+            let result = put_beside(one / BLOCK, 1, |delta| {
+                // SAFETY: a byte of the section's page.
+                unsafe { ((one + 100).wrapping_add(delta) as *mut u8).write_volatile(9) };
+            });
+            if result == Beside::Done {
+                done = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(done, "a put was done");
+        assert_eq!(seen.get(), Some(false), "an asking before the tell is told nothing written");
+        assert!(!in_flight(one / BLOCK, one / BLOCK + 1), "control: the count is down once the put returned");
+        BEFORE_TELL.with(|h| h.borrow_mut().take());
+        reset_bits([one, two]);
+        drop_views(section, &[one, two], BLOCK);
         crate::title_memory_section_gone(section);
     }
 
