@@ -23,6 +23,12 @@
 //!   does a block's fifth store since it was taken, and one at a place in the
 //!   code most of whose blocks come to that ([`SITES`]): code that fills a
 //!   block would fault at every store.
+//!
+//! What a write changes nothing of (a counter set to the 0 it holds) is put
+//! in all the same and told like any other: the card's side of a copy may be
+//! ahead of title memory (a shader counted up there), and the console's write
+//! of the same value is a write (CP-A25, LD-A1). Only the stores a block may
+//! take are counted ([`MOST`]): beyond them the block is opened, as before.
 
 mod decode;
 
@@ -33,8 +39,29 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 /// the guards, blocks they did so in, blocks they opened instead; stores done
 /// beside the guards, faulting stores not understood, and blocks opened
 /// because too many came; stores and parts of copies that left the memory as
-/// it was, and were not made; descriptors copied onto themselves.
+/// it was, and were put in and told all the same; descriptors copied onto
+/// themselves (not made).
 pub(crate) static DONE: [AtomicU64; 9] = [const { AtomicU64::new(0) }; 9];
+
+/// Since the start, of the writes done beside the guards that set a block's
+/// bit anew: how many; how many of those told the texture pass
+/// (`VICTORY_GUARD_TELLS_TEXTURES=1`); the slots that made due; the
+/// nanoseconds spent in the tell (with the tell off: in the look at it).
+pub(crate) static TELL: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// A line for the log, lean builds too: what the writes beside the guards
+/// did, `None` while the switches are off and nothing was done.
+pub(crate) fn line() -> Option<String> {
+    let [copies, blocks, opened, stores, unknown, full, stayed, copied_same, _] = DONE.each_ref().map(|d| d.load(Relaxed));
+    let [fresh, told, due, ns] = TELL.each_ref().map(|d| d.load(Relaxed));
+    if !(stores_on() || copies_on() || fresh + copies + stores > 0) {
+        return None;
+    }
+    Some(format!(
+        "the title's writes beside the guards, since the start: {copies} copies ({blocks} blocks, {opened} opened),          {stores} stores ({unknown} not understood, {full} blocks opened for too many), told though they changed nothing:          {stayed} stores, {copied_same} parts of copies; {fresh} blocks newly written beside a guard, {told} told to the          texture pass ({due} slots made due), {:.2} ms in the tell",
+        ns as f64 / 1e6
+    ))
+}
 
 fn add(what: usize) {
     DONE[what].fetch_add(1, Relaxed);
@@ -205,8 +232,8 @@ fn overlap(to: usize, from: usize, n: usize) -> bool {
 /// Does `[to, to + n)` block by block: `put(at, offset, len)` with the
 /// address to write at, the title's or ours.
 ///
-/// What is there already (`same`, of a part in one guarded block) is not
-/// written.
+/// What is there already (`same`, of a part in one guarded block) is
+/// counted, and written and told as the rest.
 fn in_pieces(to: usize, n: usize, same: impl Fn(usize, usize, usize) -> bool, put: impl Fn(usize, usize, usize)) {
     const BLOCK: usize = crate::watch::PAGE;
     add(0);
@@ -215,14 +242,12 @@ fn in_pieces(to: usize, n: usize, same: impl Fn(usize, usize, usize) -> bool, pu
         let at = to + offset;
         let len = (BLOCK - at % BLOCK).min(n - offset);
         if crate::watch::guards_any(at, len) {
-            if same(at, offset, len) {
-                add(7);
-                offset += len;
-                continue;
-            }
+            // (What is there already is put in too, and told: the card's
+            // side of a copy may be ahead of title memory, CP-A25, LD-A1.)
+            let unchanged = same(at, offset, len);
             match crate::watch::put_beside(at / BLOCK, 1, |delta| put(at.wrapping_add(delta), offset, len)) {
                 Beside::Done => {
-                    add(1);
+                    add(if unchanged { 7 } else { 1 });
                     offset += len;
                     continue;
                 }
@@ -356,13 +381,23 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
         return false;
     }
     // SAFETY: a guarded block's, which can be read.
-    if let Some((same, flags)) = unsafe { store.same(context) } {
+    if let Some((same, _)) = unsafe { store.same(context) } {
         learn(rip, same, store.can_look(&code));
-        if same && crate::watch::nothing_put(store.at / BLOCK) {
-            context.EFlags = flags;
-            context.Rip += store.len as u64;
-            add(6);
-            return true;
+        if same {
+            // Changes nothing, and is told all the same (weight 1 of the
+            // block's share): the card's side of a copy left ahead of title
+            // memory needs the block at the next asking (CP-A25, LD-A1).
+            let mut done = false;
+            let put = crate::watch::put_beside(store.at / BLOCK, 1, |delta| {
+                // SAFETY: the bytes the title is storing to, at our view of them.
+                done = unsafe { store.run(context, store.at.wrapping_add(delta)) };
+            });
+            if put == Beside::Done && done {
+                context.Rip += store.len as u64;
+                add(6);
+                return true;
+            }
+            // Refused (or not done: told for nothing): as any store.
         }
     }
     if !sparse(counts) {

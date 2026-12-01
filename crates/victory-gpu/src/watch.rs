@@ -1933,22 +1933,43 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     };
     put(page.wrapping_sub(block * BLOCK));
     count.fetch_add(weight, Relaxed);
+    // (Whether any view's bit was not set yet: the pass is told then, and
+    // again after an asking took the bit.)
+    let mut fresh = false;
     for view in shown.iter().filter(|&&view| view != 0) {
-        BESIDE.set(view / BLOCK);
+        fresh |= BESIDE.claim(view / BLOCK);
     }
     for view in shown.iter().filter(|&&view| view != 0) {
         PUBLISHED.clear(view / BLOCK);
     }
+    // As a write that opens a guard: the bytes are visible and the block's
+    // bit is set, no mapping permit is held, no lock of the guards' is.
+    drop(_reading);
+    if fresh {
+        told_beside(block);
+    }
     Beside::Done
 }
 
-/// A faulting store of the title's leaves `block` as it is: whether it may be
-/// left out (until that has been so often, since the block was taken, that
-/// the faults cost more than opening it).
-pub(crate) fn nothing_put(block: usize) -> bool {
+/// Bytes were put in beside the guard of `block` and its bit is new: the
+/// texture pass is told as [`opened_for_writing`] tells it
+/// (`VICTORY_GUARD_TELLS_TEXTURES=1`), else it would read the old texels
+/// until a fingerprint look found the change (CP-A25, WT-A9). Counted
+/// (`crate::titlewrite::TELL`): bits new, told, slots made due by those, the
+/// nanoseconds spent here (with the tell off: the look at it).
+fn told_beside(block: usize) {
+    use crate::titlewrite::TELL;
     use std::sync::atomic::Ordering::Relaxed;
-    let count = put_count(block);
-    count.load(Relaxed) < crate::titlewrite::MOST && count.fetch_add(1, Relaxed) < crate::titlewrite::MOST
+    let began = std::time::Instant::now();
+    TELL[0].fetch_add(1, Relaxed);
+    if tells_textures() {
+        let due = &crate::descriptor::host::GUARD_TELLS[2];
+        let before = due.load(Relaxed);
+        tell_textures(block);
+        TELL[1].fetch_add(1, Relaxed);
+        TELL[2].fetch_add(due.load(Relaxed).saturating_sub(before), Relaxed);
+    }
+    TELL[3].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
 }
 
 /// The title is about to write block by block around `at`: as by a fault.
@@ -10264,14 +10285,22 @@ mod tests {
             }
         }
         assert!(kept > 10, "the guard stayed {kept} times: {:?}", crate::titlewrite::DONE);
-        // What is there already is not written: nothing to tell.
-        for k in 0..10 {
+        // What is there already is written all the same, and told: a copy
+        // whose card side is ahead needs the block (CP-A25, LD-A1). It
+        // stays guarded; the next asking says written, at every view.
+        // (Was: "nothing to tell", `guard` answering `Some(Vec::new())`.)
+        let mut stayed = 0;
+        for _ in 0..10 {
+            quiet();
             // SAFETY (all): as above.
             unsafe { ((one + 64) as *mut u32).write_volatile(198) };
             let same = unsafe { std::slice::from_raw_parts((one + BLOCK - 900) as *const u8, 1500) }.to_vec();
             unsafe { copy((one + BLOCK - 900) as *mut u8, same.as_ptr(), same.len()) };
-            assert!(!writable(one) && !writable(two), "{k}");
+            stayed += usize::from(!writable(one) && !writable(two));
         }
+        assert!(stayed > 5, "the guard stayed {stayed} times of 10");
+        assert_eq!(guard(one, one + SIZE), Some(pages(one)), "told though it changed nothing");
+        assert_eq!(guard(two, two + SIZE), Some(pages(two)), "at the other view too");
         assert_eq!(guard(one, one + SIZE), Some(Vec::new()));
         // Many stores to a block: it is opened.
         quiet();
@@ -10279,6 +10308,140 @@ mod tests {
             unsafe { ((one + 128 + k * 4) as *mut u32).write_volatile(7) };
         }
         assert!(writable(one));
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// Waits for a moment with no change of mapping under way (other tests'
+    /// moments of it make a store open its block, as before).
+    fn quiet_mapping() {
+        while title_memory_reading_now().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Guards both views of `size` bytes, then runs `store` (the title's
+    /// write at a view) until it was done beside the guard: the block at
+    /// `at` stayed read-only at both views. A store that opened the block
+    /// (a change of mapping meanwhile) is tried again with the guards made
+    /// anew; `before` runs before each try.
+    fn beside_try(one: usize, two: usize, size: usize, at: usize, before: impl Fn(), store: impl Fn()) {
+        for _ in 0..100 {
+            for view in [one, two] {
+                assert!(guard(view, view + size).is_some());
+                guard(view, view + size);
+            }
+            quiet_mapping();
+            before();
+            store();
+            if !writable(one + at) && !writable(two + at) {
+                return;
+            }
+        }
+        panic!("no store was ever done beside the guard: the block was opened each time");
+    }
+
+    /// A store of the title's done beside a guard tells the texture pass as
+    /// the fault that opens the block does (CP-A25: the pass reads the new
+    /// texels): at every view of the page, once while the bit stands, and
+    /// again after an asking took the bit. Of no other block.
+    #[test]
+    fn a_title_store_beside_a_guard_tells_the_texture_pass_at_every_view() {
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        let both = [(one, SIZE), (two, SIZE)];
+        crate::titlewrite::ON_IN_TEST.set(true);
+        TELLS_IN_TEST.set(true);
+        let at = BLOCK + 8;
+        // SAFETY (all): the view, read-only by our hand; the handler does it.
+        let store = |v: u64| unsafe { ((one + at) as *mut u64).write_volatile(v) };
+        let mut want = vec![one + BLOCK, two + BLOCK];
+        want.sort_unstable();
+        beside_try(one, two, SIZE, at, || drop(told_in(&both, true)), || store(0x1234));
+        assert_eq!(told_in(&both, false), want, "told at both views, and of the block written only");
+        store(0x1235);
+        assert!(!writable(one + at), "still beside the guard");
+        assert_eq!(told_in(&both, false), want, "the bit stands: told once");
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+        }
+        told_in(&both, true);
+        quiet_mapping();
+        store(0x1236);
+        assert_eq!(told_in(&both, false), want, "an asking took the bit: told again");
+        TELLS_IN_TEST.set(false);
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// Control: with the texture tell off (`VICTORY_GUARD_TELLS_TEXTURES=0`)
+    /// a store beside the guard tells the pass of nothing, as the opening
+    /// fault does not either.
+    #[test]
+    fn a_title_store_beside_a_guard_tells_nobody_with_the_texture_tell_off() {
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        let both = [(one, SIZE), (two, SIZE)];
+        crate::titlewrite::ON_IN_TEST.set(true);
+        TELLS_IN_TEST.set(false);
+        let at = BLOCK + 8;
+        // SAFETY: as above.
+        let store = || unsafe { ((one + at) as *mut u64).write_volatile(0x1234) };
+        beside_try(one, two, SIZE, at, || drop(told_in(&both, true)), store);
+        assert!(told_in(&both, false).is_empty());
+        crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A title write that leaves a value as it is (a counter set to the 0 it
+    /// holds, a `memset` of zeros) is told all the same: a copy whose card
+    /// side was left ahead of title memory (a shader counted up there:
+    /// `unified_back`, `WC_NO_BACK=2`, `fastcopy`) takes the block whole at
+    /// the next asking and the card gets the 0 (CP-A25, LD-A1). The copy
+    /// is modelled by what it does with the asking's answer: the blocks said
+    /// written go from title memory to the card whole.
+    #[test]
+    fn a_counter_reset_beside_the_guard_reaches_a_copy_left_on_the_card() {
+        unsafe extern "system-unwind" fn real_set(to: *mut u8, byte: i32, n: usize) -> *mut u8 {
+            // SAFETY: by the caller.
+            unsafe { std::ptr::write_bytes(to, byte as u8, n) };
+            to
+        }
+        type Set = unsafe extern "system-unwind" fn(*mut u8, i32, usize) -> *mut u8;
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        crate::titlewrite::ON_IN_TEST.set(true);
+        // SAFETY: of that signature.
+        let set: Set = unsafe { std::mem::transmute(crate::titlewrite::import("memset", real_set as *const () as usize)) };
+        assert_ne!(set as usize, real_set as *const () as usize, "ours is bound");
+        let at = BLOCK + 64;
+        // SAFETY (all): words of the views.
+        let held = || unsafe { ((two + at) as *const u32).read_volatile() };
+        let run = |form: &str, value: u32, write: &dyn Fn()| {
+            // Title memory holds what it holds, the card 7 (a shader counted).
+            let before = held();
+            let was_card = 7u32;
+            beside_try(one, two, SIZE, at, || (), write);
+            let pages = guard(one, one + SIZE).unwrap();
+            let card = if pages.contains(&((one + at) / PAGE)) { held() } else { was_card };
+            assert_eq!(card, value, "{form}: title memory held {before}, now {value}; the card kept {was_card}");
+            assert!(!pages.contains(&(one / PAGE)), "{form}: the block that was not written is not told");
+        };
+        run("store of the value held", 0, &|| unsafe { ((one + at) as *mut u32).write_volatile(0) });
+        run("memset of the value held", 0, &|| unsafe {
+            set((one + at) as *mut u8, 0, 4);
+        });
+        // Controls (the old code sends these too): a change, by both forms.
+        run("store of a new value", 5, &|| unsafe { ((one + at) as *mut u32).write_volatile(5) });
+        run("memset of a new value", 6 * 0x0101_0101, &|| unsafe {
+            set((one + at) as *mut u8, 6, 4);
+        });
         crate::titlewrite::ON_IN_TEST.set(false);
         drop_views(section, &[one, two], SIZE);
         crate::title_memory_section_gone(section);
