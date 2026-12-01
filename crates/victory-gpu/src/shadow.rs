@@ -5036,7 +5036,7 @@ impl Shadow {
     /// ([`crate::wcnoback::upstream`]). Nothing else is asked: windows,
     /// views of physical pages, shared copies, unwatched memory and lazy
     /// copies are left on the card too, no `keep_stores`, no spoiling.
-    fn wc_upstream_keeps(self: &Arc<Self>) -> bool {
+    pub(crate) fn wc_upstream_keeps(self: &Arc<Self>) -> bool {
         if !crate::wcnoback::upstream_launched() || !crate::wcnoback::upstream() {
             return false;
         }

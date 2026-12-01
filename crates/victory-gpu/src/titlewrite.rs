@@ -474,6 +474,9 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
         add(4);
         return false;
     }
+    // The put of a same-value store that was refused (or not done): it is not
+    // tried again, nor counted again, as any other store would be.
+    let mut tried: Option<(Beside, bool)> = None;
     // SAFETY: a guarded block's, which can be read.
     if let Some((same, _)) = unsafe { store.same(context) } {
         learn(rip, same, store.can_look(&code));
@@ -491,10 +494,11 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
                 add(6);
                 return true;
             }
-            // Refused (or not done: told for nothing): as any store.
+            // Refused (or not done: told for nothing): as any store, once.
+            tried = Some((put, done));
         }
     }
-    if !sparse(counts) {
+    if tried.is_none() && !sparse(counts) {
         refused(R::Dense);
         // Looked at anew some time.
         if site.fetch_add(1 << 32, Relaxed) >> 32 > 4096 {
@@ -502,10 +506,13 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
         }
         return false;
     }
-    let mut done = false;
-    let put = crate::watch::put_beside(store.at / BLOCK, A_STORE, |delta| {
-        // SAFETY: the bytes the title is storing to, at our view of them.
-        done = unsafe { store.run(context, store.at.wrapping_add(delta)) };
+    let (put, done) = tried.unwrap_or_else(|| {
+        let mut done = false;
+        let put = crate::watch::put_beside(store.at / BLOCK, A_STORE, |delta| {
+            // SAFETY: the bytes the title is storing to, at our view of them.
+            done = unsafe { store.run(context, store.at.wrapping_add(delta)) };
+        });
+        (put, done)
     });
     if put != Beside::Done {
         if put == Beside::Full {

@@ -1895,8 +1895,8 @@ fn put_count(block: usize) -> &'static std::sync::atomic::AtomicU32 {
 
 /// The puts of [`put_beside`] under way (raised before the bytes go in,
 /// lowered after the block's bits are set), by a few bits of the number of
-/// each view's block; a clash only makes another block count as written, the
-/// safe side. [`INFLIGHT_ANY`]: all of them, so that the askings look at none
+/// each view's block (lowered after the bits are set and the texture pass is
+/// told); a clash only makes another block count as written, the safe side. [`INFLIGHT_ANY`]: all of them, so that the askings look at none
 /// while no put is under way.
 ///
 /// Why: the bytes are visible to other threads the moment they are in, and
@@ -1987,6 +1987,21 @@ impl Drop for InFlight {
 
 /// Whether a put is under way at a block of `[first, last)` (of a very long
 /// range: any).
+///
+/// Read BEFORE the BESIDE and PUBLISHED bits, never after (P1-D). The put
+/// does: raise (RMW), bytes, BESIDE claim (RMW), PUBLISHED clear (RMW),
+/// lower (RMW, the release). An asking that saw the bytes, so that the raise
+/// is behind it, loads the count: still up, and it answers written; or down,
+/// and the lower it read is after the claim and the clear in the put's own
+/// order, so the loads of the bits that come after are bound to see them
+/// (acquire reading a release RMW; here all are SeqCst). Read the other way
+/// round, a put that does its whole tail between the two loads leaves a bit
+/// the asking did not look at and a count it finds down. On x86 loads are
+/// not reordered with loads and every RMW is a full fence, so the program
+/// order of the loads and of the put's RMWs is what the other thread sees;
+/// on a weaker memory (ARM) it is the acquire on the count's load and the
+/// release of the lower that carry it, and the asking's own edge from the
+/// bytes it saw to its loads (the title's call into the submission).
 fn in_flight(first: usize, last: usize) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     beside_cold() && INFLIGHT_ANY.load(SeqCst) != 0 && (last.saturating_sub(first) > 4096 || (first..last).any(|b| INFLIGHT[b % INFLIGHT.len()].load(SeqCst) != 0))
@@ -2060,8 +2075,9 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
         return Beside::Cannot;
     };
     let held = std::time::Instant::now();
-    // Counted from before the bytes are in until the bits are set: an asking
-    // that comes between finds the block written ([`INFLIGHT`]).
+    // Counted from before the bytes are in until the bits are set and the
+    // pass is told: an asking that comes between finds the block written
+    // ([`INFLIGHT`]).
     let flight = InFlight::raise(&shown);
     put(page.wrapping_sub(block * BLOCK));
     count.fetch_add(weight, Relaxed);
@@ -2074,7 +2090,6 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     for view in shown.iter().filter(|&&view| view != 0) {
         PUBLISHED.clear(view / BLOCK);
     }
-    drop(flight);
     // As a write that opens a guard: the bytes are visible and the block's
     // bit is set, no mapping permit is held, no lock of the guards' is.
     drop(_reading);
@@ -2083,6 +2098,12 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     if fresh {
         told_beside(block);
     }
+    // Lowered last, after the tell: a second put of the block that comes
+    // while this one is descheduled before its tell sets no new bit and tells
+    // nobody, and an asking may have taken the bit meanwhile; until the tell
+    // is made the block reads written to every asking (the tell takes no
+    // permit, so the count holds nothing up). Release for whoever reads it.
+    drop(flight);
     Beside::Done
 }
 
@@ -2438,13 +2459,19 @@ pub(crate) fn guarded(start: usize, end: usize) -> bool {
 /// noted it in the journal ([`PUBLISHED`]).
 fn published(start: usize, end: usize) -> bool {
     let (first, last) = (start / BLOCK, end.div_ceil(BLOCK));
-    // (In this order: who puts something in beside a guard sets the one bit,
-    // then clears the other, which an asking that is publishing the block may
-    // just be setting.)
-    light() && PUBLISHED.all(first, last) && !BESIDE.any(first, last) && {
-        between_loads();
-        !in_flight(first, last)
+    // (In this order: who puts something in beside a guard raises its count,
+    // puts the bytes in, sets the BESIDE bit, clears the other bit, and only
+    // then lowers the count. An asking that has seen the bytes finds the
+    // count up, or down after the bit and the clear, which the loads after
+    // it see; read last, a put finishing between the loads is lost. The
+    // asking that is publishing the block may just be setting the PUBLISHED
+    // bit; `publish` does so before it looks.)
+    if !light() {
+        return false;
     }
+    let flying = in_flight(first, last);
+    between_loads();
+    !flying && PUBLISHED.all(first, last) && !BESIDE.any(first, last)
 }
 
 /// Since the last frame line: what asking about title memory was. Kernel
@@ -3847,10 +3874,11 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     let unsure: Vec<usize> = {
         let g = asked_settled(held.take().unwrap_or_else(|| guards_timed()), first, last, skip, false);
         if (if one { g.clean.all(first, last) } else { g.clean.range(first..last).count() == last - first })
-            && !BESIDE.any(first, last)
             && {
+                // (The puts in flight first, then the bits: see `published`.)
+                let flying = in_flight(first, last);
                 between_loads();
-                !in_flight(first, last)
+                !flying && !BESIDE.any(first, last)
             }
             && !(skip && g.arming.range(first..last).next().is_some())
         {
@@ -3933,9 +3961,10 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // (One look at the cold flag for the range, not one per word.)
     let flying = beside_cold();
     for word in first / 64..last.div_ceil(64) {
-        let beside = BESIDE.word(word);
+        // (The puts in flight first, then the bits: see `published`.)
+        let in_air = if flying { in_flight_word(word) } else { 0 };
         between_loads();
-        let mut known = g.clean.word(word) & !(beside | if flying { in_flight_word(word) } else { 0 }) | g.absent.word(word);
+        let mut known = g.clean.word(word) & !(BESIDE.word(word) | in_air) | g.absent.word(word);
         if skip {
             // (Being armed by another: told as written, `skip`.)
             known &= !g.arming.word(word);
@@ -11077,6 +11106,119 @@ mod tests {
             }
         }
         crate::titlewrite::ON_IN_TEST.set(false);
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// A refused same-value store is counted once: the put of weight 1 was
+    /// refused (the block's share is used up) and the store opens the block
+    /// as any; the second put of weight 8 that followed counted the same
+    /// refusal again.
+    #[test]
+    fn a_refused_same_value_store_is_counted_once() {
+        use crate::titlewrite::{R, refused_count};
+        const SIZE: usize = 2 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        crate::titlewrite::ON_IN_TEST.set(true);
+        let at = BLOCK + 64;
+        let mut seen = None;
+        for _ in 0..100 {
+            for view in [one, two] {
+                assert!(guard(view, view + SIZE).is_some());
+                guard(view, view + SIZE);
+            }
+            quiet_mapping();
+            put_count((one + at) / BLOCK).store(crate::titlewrite::MOST, std::sync::atomic::Ordering::Relaxed);
+            let before = refused_count(R::Full);
+            // SAFETY: the view, read-only by our hand; the handler does it. The
+            // section holds zeros: the same value.
+            unsafe { ((one + at) as *mut u32).write_volatile(0) };
+            let counted = refused_count(R::Full) - before;
+            if counted > 0 {
+                seen = Some(counted);
+                break;
+            }
+        }
+        crate::titlewrite::ON_IN_TEST.set(false);
+        assert_eq!(seen, Some(1), "one refusal, counted once");
+        assert!(writable(one + at), "the refused store opened its block, as any");
+        drop_views(section, &[one, two], SIZE);
+        crate::title_memory_section_gone(section);
+    }
+
+    /// The same-value gap of [`a_same_value_store_reaches_a_card_that_is_ahead_through_the_copy`]
+    /// closed for the real thing: a copy that upstream's rule keeps on the
+    /// card (`WC_NO_BACK=2`, found by `Shadow::wc_upstream_keeps` itself in
+    /// write-combined title memory, the flag `wcnb_up` it sets), asked through
+    /// `watch::nothing_new` (the journal route's check, as `Shadow::nothing_new` asks it)
+    /// and refreshed through `update`/`take_dirty`. A shader counted up to 7 on
+    /// the card; the title stores the 0 title memory holds, beside the guard:
+    /// `nothing_new` says "something new", the block goes up whole, the card
+    /// has the 0. Control: before the store `nothing_new` says "nothing new"
+    /// and nothing is sent.
+    #[test]
+    fn a_same_value_store_reaches_a_card_that_is_ahead_under_the_real_wc_no_back_flag() {
+        use crate::shadow::Shadow;
+        use std::sync::atomic::Ordering::Relaxed;
+        const SIZE: usize = 16 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        crate::title_memory_section(section, SIZE as u64, true);
+        crate::titlewrite::ON_IN_TEST.set(true);
+        crate::wcnoback::title_memory_write_combined(one, SIZE);
+        crate::wcnoback::TEST_UPSTREAM.store(true, Relaxed);
+        crate::wcnoback::TEST_RT.store(false, Relaxed);
+        crate::perf::WC_NO_BACK.set("2").unwrap();
+        let at = BLOCK + 64;
+        let mut card = vec![0u8; SIZE];
+        let data = Box::leak(vec![0u8; SIZE].into_boxed_slice()).as_mut_ptr();
+        let copy = Shadow::unbacked_guarded(one as u64, data, SIZE as u64);
+        assert!(copy.wc_upstream_keeps(), "the real flag: kept on the card (the 0.4.5 config)");
+        assert!(!copy.stores_kept(), "and no keep_stores: whole blocks go up");
+        let send = |card: &mut Vec<u8>, dirty: &[(usize, usize)]| {
+            for &(a, b) in dirty {
+                card[a..b].copy_from_slice(&copy.cpu_side(one + a, b - a));
+            }
+        };
+        for view in [one, two] {
+            assert!(guard(view, view + SIZE).is_some());
+            guard(view, view + SIZE);
+        }
+        copy.update(one, SIZE);
+        let first = copy.take_dirty();
+        send(&mut card, &first);
+        // The title writes 5 there (a first store, beside the guard); the
+        // asking that finds it publishes the block.
+        // SAFETY (both): the view, read-only by our hand; the handler does it.
+        beside_try(one, two, SIZE, at, || (), || unsafe { ((one + at) as *mut u32).write_volatile(5) });
+        copy.update(one, SIZE);
+        let second = copy.take_dirty();
+        send(&mut card, &second);
+        assert_eq!(card[at], 5);
+        // A shader counts up on the card, left there.
+        card[at] = 7;
+        assert_eq!(copy.update(one, SIZE), 0);
+        // (What `Shadow::nothing_new` asks the journal, the copy taken whole
+        // after every asking so far.)
+        // (The block the title wrote: only the blocks an asking found written
+        // are published.)
+        let taken = vec![u64::MAX; SIZE / PAGE];
+        let nothing_new = || nothing_new(one + BLOCK, one + 2 * BLOCK, one / PAGE, &taken, u64::MAX);
+        assert!(nothing_new(), "control: nothing written, nothing new");
+        assert!(copy.take_dirty().is_empty(), "control: nothing is sent");
+        // The title stores the 5 it holds again: the same value.
+        beside_try(one, two, SIZE, at, || (), || unsafe { ((one + at) as *mut u32).write_volatile(5) });
+        assert!(!nothing_new(), "the same-value store beside the guard is something new");
+        copy.update(one, SIZE);
+        let dirty = copy.take_dirty();
+        send(&mut card, &dirty);
+        crate::titlewrite::ON_IN_TEST.set(false);
+        crate::wcnoback::TEST_UPSTREAM.store(false, Relaxed);
+        crate::perf::WC_NO_BACK.set("0").unwrap();
+        crate::wcnoback::title_memory_write_combined_released(one, SIZE);
+        assert!(dirty.iter().any(|&(a, b)| a <= at && at < b), "the block goes up whole: {dirty:?}");
+        assert_eq!(card[at], 5, "the card got the 5 title memory holds");
+        assert!(nothing_new(), "taken: nothing new again");
         drop_views(section, &[one, two], SIZE);
         crate::title_memory_section_gone(section);
     }
