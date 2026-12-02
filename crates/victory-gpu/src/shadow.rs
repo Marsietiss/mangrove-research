@@ -1005,9 +1005,10 @@ fn windows_own() -> bool {
 //
 // The gate is strict and per run (`Shadow::card_l0_dma_allows`): a buffer
 // the title made shader-writable (a D3D12 resource with
-// ALLOW_UNORDERED_ACCESS) never opens the heap at all, and a run is not
-// sent directly when the copy sends only changed dwords or when a shader
-// write was ever declared in it. What it trades, and why it is off by
+// ALLOW_UNORDERED_ACCESS) opens the heap only if some part is GPU read-only
+// by the title's own protection, and only those GPU-RO subranges go straight
+// (procotos-art's hardened per-range gate, foxhound #413); a run is not sent directly
+// when the copy sends only changed dwords. What it trades, and why it is off by
 // default: the copy reads title memory when the submission runs, not when it
 // was prepared, so a title CPU store after the submit call reaches that
 // submission (CP-A25 is weaker; `VICTORY_SEND_OWN`'s snapshot is what the
@@ -1047,8 +1048,9 @@ pub(crate) struct L0Dma {
     gone: AtomicBool,
     /// Bytes from the buffer's first byte to the title memory's first.
     pub(crate) bias: u64,
-    /// The resource is shader-writable: never opened today (the gate above
-    /// refuses it); kept so that the per-run gate says why.
+    /// The resource is shader-writable: the heap is opened only if some part
+    /// is GPU read-only, and only those subranges go straight (the per-run
+    /// gate [`l0_run_allowed`]); kept so the gate can tell.
     pub(crate) allow_uav: bool,
 }
 
@@ -1069,12 +1071,27 @@ pub(crate) static L0_DMA_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4
 pub(crate) static L0_OPENED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// Opens a heap on title memory `[start, start + len)` for
-/// [`low_l0_dma`], if the switch is on, the buffer is not shader-writable
-/// and the memory can be opened ([`crate::inplace::place_part`]).
+/// [`low_l0_dma`], if the switch is on, the range is in the 32-bit graphics
+/// reservation (`start < 4 GiB`: never the 64-bit copy-back heaps, which are
+/// views and aliased), large enough ([`L0_DMA_MIN`]), and the memory can be
+/// opened ([`crate::inplace::place_part`]).
+///
+/// A shader-writable buffer (`allow_uav`) is no longer refused here: procotos-art's
+/// hardened gate routes only its GPU-read-only subranges straight
+/// ([`l0_run_allowed`], [`range_is_gpu_readonly`]). It is opened only if some
+/// part is GPU-RO ([`buffer_has_gpu_ro`]), so a heap is never locked into the
+/// PC's memory for a buffer no run of which could take the path. Before the
+/// open, [`crate::watch::prepare_for_l0_dma`] restores read-write on any stale
+/// write-guard read-only page inside the range, so one `VirtualQuery` sees it
+/// whole (a read-only page splits the region and `private_whole` refuses).
 fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
-    if !low_l0_dma() || allow_uav || len < L0_DMA_MIN {
+    if !low_l0_dma() || len < L0_DMA_MIN || start >= (1 << 32) {
         return None;
     }
+    if allow_uav && !buffer_has_gpu_ro(start, len) {
+        return None;
+    }
+    crate::watch::prepare_for_l0_dma(start, len);
     let host = host()?;
     match crate::inplace::place_part(&host.device, start, len) {
         Ok(placed) => {
@@ -1104,6 +1121,19 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
 /// [`Shadow::card_l0_dma_allows`]'s rule, pure for its test: a run may go
 /// straight from the title's memory only when nothing can make the card and
 /// the title's bytes differ there.
+///
+/// `gpu_ro`: the title's own protection for this run says the GPU reads it
+/// only ([`crate::memclass::GPU_RO`]). Then shaders cannot write it (the
+/// console's contract for GPU read-only graphics memory), so a shader-writable
+/// resource (`allow_uav`) or a shader write declared elsewhere in the copy
+/// (`written`) does not block THIS run: the bytes that differ there are the
+/// title's CPU stores, which the write watch found. This is procotos-art's hardened
+/// per-range gate (@procotos-art, foxhound #413, THEIRS until measured here):
+/// the 174 MiB Card buffer is `allow_uav` with a GPU-read-only subrange, and
+/// only that subrange goes straight. A run that is not GPU-RO keeps the strict
+/// rule (no UAV resource, no declared write). `changes_only` / `send_changed`
+/// refuse either way: the page-level write watch cannot tell an `X -> Y -> X`
+/// store, so a copy sending only changed dwords would keep a stale value.
 #[allow(clippy::too_many_arguments)]
 fn l0_run_allowed(
     has_heap: bool,
@@ -1111,17 +1141,43 @@ fn l0_run_allowed(
     changes_only: bool,
     send_changed: bool,
     written: bool,
+    gpu_ro: bool,
     from: usize,
     to: usize,
     len: u64,
 ) -> bool {
     has_heap
-        && !allow_uav
         && !changes_only
         && !send_changed
-        && !written
+        && (gpu_ro || (!allow_uav && !written))
         && from < to
         && (to as u64) <= len
+}
+
+/// Whether the title's protection for `[start + from, start + to)` says the
+/// GPU reads it only, whole ([`crate::memclass::GPU_RO`]): the run's resource
+/// may be shader-writable (`allow_uav`) yet this subrange is GPU read-only, so
+/// shaders cannot write it and its dirty bytes are the title's CPU stores.
+/// `false` if any part is not GPU-RO (or no protection is known: [`UNKNOWN`]).
+fn range_is_gpu_readonly(start: u64, from: usize, to: usize) -> bool {
+    if from >= to {
+        return false;
+    }
+    let a = start.saturating_add(from as u64);
+    let len = (to - from) as u64;
+    let pieces = crate::memclass::pieces(a, len);
+    // `pieces` covers `[a, a + len)` whole, cutting where the class changes and
+    // filling what no record covers with UNKNOWN: all GPU_RO means the whole
+    // run is GPU read-only by the title's own word.
+    !pieces.is_empty() && pieces.iter().all(|&(_, _, class)| class == crate::memclass::GPU_RO)
+}
+
+/// Whether any part of `[start, start + len)` is GPU read-only by the title's
+/// protection: a shader-writable buffer with no GPU-RO part would never route
+/// a run straight ([`l0_run_allowed`]), so opening a heap on it (which locks
+/// the range into the PC's memory) would be for nothing.
+fn buffer_has_gpu_ro(start: u64, len: u64) -> bool {
+    crate::memclass::pieces(start, len).iter().any(|&(_, _, class)| class == crate::memclass::GPU_RO)
 }
 
 /// `VICTORY_LOW_PRIVATE_WATCH` + `VICTORY_LOW_L0_DMA`: the title memory
@@ -7445,16 +7501,21 @@ impl Shadow {
     /// Whether a dirty run `[from, to)` (offsets in the copy) may go straight
     /// from the title's memory to the card's side (`VICTORY_LOW_L0_DMA`).
     ///
-    /// Strict, per run (after our review of the posted patch, its 05/06):
-    /// - the buffer's D3D12 resource must not be shader-writable
-    ///   (`allow_uav` is refused at open: a buffer shaders write never opens
-    ///   the heap, so no run of it takes this path);
+    /// Strict, per run (procotos-art's hardened gate, foxhound #413, THEIRS until
+    /// measured here; see [`l0_run_allowed`]):
+    /// - a shader-writable resource (`allow_uav`) takes this path only for a
+    ///   run the title's own protection marks GPU read-only
+    ///   ([`range_is_gpu_readonly`]): shaders cannot write that subrange, so
+    ///   its dirty bytes are the title's CPU stores. A run that is not GPU-RO
+    ///   of an `allow_uav` buffer never goes straight;
     /// - the copy must send whole pages: with `VICTORY_SEND_CHANGED` or a
     ///   copy keeping stores, a refresh sends only changed dwords, and the
     ///   page-level write watch cannot tell an `X -> Y -> X` store, so the
     ///   card would keep a stale value;
-    /// - no shader write must ever have been declared in the copy (belt and
-    ///   braces: the gate above already refuses those buffers).
+    /// - for a run that is not GPU-RO, no shader write may ever have been
+    ///   declared in the copy (belt and braces). A GPU-RO run is exempt: by
+    ///   the console's contract shaders cannot write it, whatever was declared
+    ///   elsewhere in the buffer.
     #[inline]
     pub(crate) fn card_l0_dma_allows(&self, from: usize, to: usize) -> bool {
         let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else {
@@ -7464,12 +7525,17 @@ impl Shadow {
         // no new direct send (the CPU's side goes up as before). The heap stays
         // for a submission already laid out until its flights finish.
         let has_heap = !l0.gone.load(Ordering::Relaxed);
+        // Only a shader-writable buffer needs the per-range GPU-RO look: an
+        // ordinary read-only buffer takes the `!allow_uav && !written` branch,
+        // so the memclass record is not consulted for it (the common case).
+        let gpu_ro = l0.allow_uav && range_is_gpu_readonly(self.start, from, to);
         l0_run_allowed(
             has_heap,
             l0.allow_uav,
             self.changes_only.load(Ordering::Relaxed),
             send_changed(),
             self.written.load(Ordering::Relaxed),
+            gpu_ro,
             from,
             to,
             self.len,
@@ -11774,7 +11840,7 @@ mod unified_back_tests {
 /// that must fail if the gate is dropped.
 #[cfg(test)]
 mod fox_zerocopy_tests {
-    use super::{l0_run_allowed, wc_bar_allowed, wc_bar_wants_mode, wc_room_ok};
+    use super::{buffer_has_gpu_ro, l0_run_allowed, range_is_gpu_readonly, wc_bar_allowed, wc_bar_wants_mode, wc_room_ok};
     use crate::wcnoback;
 
     /// MUST FAIL on a build that places every write-combined buffer: a
@@ -11826,16 +11892,61 @@ mod fox_zerocopy_tests {
     /// a declared shader write, or a run outside the buffer all refuse.
     #[test]
     fn l0_dma_refuses_anything_a_shader_writes() {
-        let ok = |allow_uav, changes_only, send_changed, written| {
-            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, 0, 4096, 1 << 20)
+        let ok = |allow_uav, changes_only, send_changed, written, gpu_ro| {
+            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, gpu_ro, 0, 4096, 1 << 20)
         };
-        assert!(ok(false, false, false, false));
-        assert!(!ok(true, false, false, false), "a shader-written buffer must not use the direct send (MUST FAIL)");
-        assert!(!ok(false, true, false, false), "a copy keeping stores must not (an X->Y->X store is invisible)");
-        assert!(!ok(false, false, true, false), "a copy sending changed dwords must not");
-        assert!(!ok(false, false, false, true), "a copy with a declared shader write must not");
-        assert!(!l0_run_allowed(false, false, false, false, false, 0, 4096, 1 << 20), "no heap, no direct send");
-        assert!(!l0_run_allowed(true, false, false, false, false, 4096, 4096, 1 << 20), "an empty run");
-        assert!(!l0_run_allowed(true, false, false, false, false, 0, (1 << 20) + 1, 1 << 20), "past the copy");
+        assert!(ok(false, false, false, false, false));
+        assert!(!ok(true, false, false, false, false), "a shader-written buffer's non-GPU-RO run must not use the direct send (MUST FAIL)");
+        assert!(!ok(false, true, false, false, false), "a copy keeping stores must not (an X->Y->X store is invisible)");
+        assert!(!ok(false, false, true, false, false), "a copy sending changed dwords must not");
+        assert!(!ok(false, false, false, true, false), "a copy with a declared shader write must not (non-GPU-RO run)");
+        assert!(!l0_run_allowed(false, false, false, false, false, false, 0, 4096, 1 << 20), "no heap, no direct send");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, 4096, 4096, 1 << 20), "an empty run");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, 0, (1 << 20) + 1, 1 << 20), "past the copy");
+    }
+
+    /// MUST FAIL on a build that keeps the blanket `allow_uav` refusal at the
+    /// per-run gate: the 174 MiB Card buffer is shader-writable (`allow_uav`)
+    /// with a GPU-read-only subrange (procotos-art, foxhound #413). That subrange goes
+    /// straight even though a shader write was declared elsewhere in the copy
+    /// (shaders cannot write GPU-RO memory by the console's contract). A
+    /// non-GPU-RO run of the same buffer does not, and changed-dword sends are
+    /// refused either way.
+    #[test]
+    fn l0_dma_routes_the_gpu_ro_subrange_of_a_shader_writable_buffer() {
+        assert!(
+            l0_run_allowed(true, true, false, false, false, true, 0, 4096, 1 << 20),
+            "a GPU-RO run of a shader-writable buffer must go straight (MUST FAIL with the blanket allow_uav refusal)"
+        );
+        assert!(
+            l0_run_allowed(true, true, false, false, true, true, 0, 4096, 1 << 20),
+            "a GPU-RO run cannot receive shader writes: a declared write elsewhere in the copy does not block it"
+        );
+        assert!(
+            !l0_run_allowed(true, true, false, false, false, false, 0, 4096, 1 << 20),
+            "a non-GPU-RO run of a shader-writable buffer must not go straight (MUST FAIL if the GPU-RO gate is dropped)"
+        );
+        assert!(!l0_run_allowed(true, true, true, false, false, true, 0, 4096, 1 << 20), "changes_only refuses even a GPU-RO run");
+        assert!(!l0_run_allowed(true, true, false, true, false, true, 0, 4096, 1 << 20), "send_changed refuses even a GPU-RO run");
+    }
+
+    /// `range_is_gpu_readonly` reads the title's own protection (memclass):
+    /// a GPU-RO subrange is told from a write-combined one, and a run spanning
+    /// both is not whole GPU-RO. MUST FAIL if the class look is dropped (then
+    /// every run of an `allow_uav` buffer would go straight).
+    #[test]
+    fn range_is_gpu_readonly_reads_the_titles_protection() {
+        let base = 0x2000_0000u64;
+        let mib = 1u64 << 20;
+        // GPU-RO protection (0x1404) over the first 2 MiB, WC (0x2404) over the next 2.
+        crate::memclass::title_memory_protection(base as usize, (2 * mib) as usize, 0x1404, 0x283, true, false);
+        crate::memclass::title_memory_protection((base + 2 * mib) as usize, (2 * mib) as usize, 0x2404, 0x283, true, false);
+        assert!(range_is_gpu_readonly(base, 0, mib as usize), "the GPU-RO subrange");
+        assert!(!range_is_gpu_readonly(base, (2 * mib) as usize, (3 * mib) as usize), "the WC subrange is not GPU-RO");
+        assert!(!range_is_gpu_readonly(base, 0, (3 * mib) as usize), "a run spanning GPU-RO and WC is not whole GPU-RO");
+        assert!(!range_is_gpu_readonly(base, mib as usize, mib as usize), "an empty run is not GPU-RO");
+        assert!(buffer_has_gpu_ro(base, 4 * mib), "the buffer has a GPU-RO part");
+        assert!(!buffer_has_gpu_ro(base + 2 * mib, 2 * mib), "the WC-only buffer has none");
+        crate::memclass::title_memory_protection_freed(base as usize, (4 * mib) as usize, true);
     }
 }
