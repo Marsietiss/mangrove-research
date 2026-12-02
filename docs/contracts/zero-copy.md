@@ -79,16 +79,28 @@ Every rule has a must-fail test (named in the canary/test suite).
 - PB-18 (FLIGHT-SNAPSHOT / source-epoch) every direct L0 copy consumes bytes of its
   submission epoch; a title write after that epoch belongs to a later flight and must not
   alter the earlier destination. A live-memory read at GPU execution violates this when the
-  source ring is reused between record and execution. MEASURED (card canary FAIL for live
-  L0; upload-snapshot control PASS); THEIRS native assumed serialized flights; Classification (HARD rule): NOT H_Lim. The wrong-epoch live read is I_Lim (our D3D12/host
-  implementation: placed-heap GPU VA fixed at open, protect/release fail under a standing
-  heap, deferred queue backlog, per-page guard cost) plus U_Lim (a cheaper freeze/rename/
-  remap mechanism not yet known or measured). Hardware does not forbid freezing or renaming
-  the source; our current mechanisms make it costly. => mutable sources use a flight-private
-  epoch-frozen snapshot (exact offsets, retain to consuming fence, recheck before submit /
-  refuse+rebuild, never refresh while active); L0 live only provably-immutable. The ring-book
-  give-back hook (memory-at-the-source) is the candidate cheap epoch event (I_Lim work). Must-fail: record, pause, reuse ring, resume;
-  earlier destination holds later bytes.
+  source is reused between record and execution. MEASURED (card canary FAIL for live L0,
+  run 070512; upload-snapshot control PASS); THEIRS native assumed serialized flights.
+  Classification (HARD rule): NOT H_Lim. I_Lim (our placed-heap VA fixed at open, protect/
+  release fail under a standing heap, queue backlog, guard cost) + U_Lim (epoch route below
+  not measured). A source is legal only by ONE of:
+  (a) SNAPSHOT: flight-private bytes frozen before the submit call returns (exact offsets,
+      kept to the consuming fence, recheck before submit / refuse+rebuild, never refreshed
+      while active). A GPU copy RECORDED from live memory and read at execution is NOT a
+      snapshot (ring-pool refute A P0-1: mode S = the measured FAIL config).
+  (b) IMMUTABLE: memory provably unchanged until the consuming fence (GPU-RO alone is not
+      proof: the title rewrites GPU-RO ring slots).
+  (c) EPOCH (ring book; U_Lim, NOT MEASURED): a ring chunk may be read live only if the book
+      proves it is not given back and taken again before the reading submission finished.
+      Preconditions: every give-back/release site hooked (two are; a third release site is
+      not), chunks read through the watch counted, the reader-vs-finished boundary pinned by
+      a test, a positive canary. The one live ring-book run (121341) logged no book line, so
+      no reuse figure exists. Holding a give-back until the fence changes title-visible
+      timing: SILENT, counted first, needs the user's sign-off.
+  Run-ahead (MEASURED 191042, shop): the title is at most 1 present ahead at the origin, no
+  early tokens: a PresentX hold (README row 4) does not close PB-18 at the shop; road not
+  measured. Must-fail: record, pause, reuse ring, resume -> earlier destination holds later
+  bytes; a queued live GPU copy offered as (a); (c) with a re-take before the reader's fence.
 - PB-19 (overlap identity) descriptor/table and buffer views sharing backing use one backing
   identity + generation, exact inner offsets. Keeps AL-1/3, MEM-A16, PB-1/2/5. Must-fail:
   overlapping views resolve different bytes or wrongly invalidate each other.
