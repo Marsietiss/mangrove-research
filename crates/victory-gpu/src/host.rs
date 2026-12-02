@@ -7310,6 +7310,17 @@ fn late_line(frames: f64) {
             bytes / (1 << 20) as f64
         );
     }
+    if crate::shadow::low_l0_dma() {
+        let [bytes, runs, ..] = crate::shadow::L0_DMA_STATS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
+        let [opened, opened_bytes] = crate::shadow::L0_OPENED.each_ref().map(|n| n.load(Ordering::Relaxed));
+        tracing::info!(
+            "L0_DMA per frame (VICTORY_LOW_L0_DMA=1): {:.1} MB in {:.0} runs sent straight from the title's memory to the \
+             card's side; since the start a heap opened on {opened} card copies ({opened_bytes} MB); title memory under write \
+             guards is not private memory committed whole and is not opened",
+            bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
+            runs as f64 / frames.max(1.0),
+        );
+    }
 }
 
 pub(crate) mod aside;

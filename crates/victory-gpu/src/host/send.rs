@@ -186,10 +186,13 @@ pub(super) fn give_back(memory: Memory) {
 pub(super) static STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// One copy's sends: ranges copied (offset in the copy, in the memory,
-/// bytes), and its pairs (where in the memory, how many).
+/// bytes), ranges sent straight from the title's memory (offset in the
+/// copy, bytes; `VICTORY_LOW_L0_DMA`), and its pairs (where in the memory,
+/// how many).
 #[cfg_attr(test, derive(Debug, PartialEq))]
 struct Copy {
     runs: Vec<(usize, u64, usize)>,
+    l0_runs: Vec<(usize, usize)>,
     pairs: (u64, u32),
 }
 
@@ -231,7 +234,20 @@ const RUNS_AT_A_TIME: usize = 4096;
 /// is moved past both), and the pieces of work that store the pairs (their
 /// ranges, where in the memory their pairs begin, as offsets).
 fn laid_out<'a>(ranges: &'a [(usize, usize)], at: &mut u64) -> (Copy, Vec<(&'a [(usize, usize)], usize)>) {
+    laid_out_with(ranges, at, |_, _| false)
+}
+
+/// [`laid_out`], with `l0(a, b)` saying whether the run `[a, b)` of the copy
+/// goes straight from the title's memory to the card's side
+/// (`Shadow::card_l0_dma_allows`). Such runs take no room in the memory and
+/// are no pairs.
+fn laid_out_with<'a>(
+    ranges: &'a [(usize, usize)],
+    at: &mut u64,
+    l0: impl Fn(usize, usize) -> bool,
+) -> (Copy, Vec<(&'a [(usize, usize)], usize)>) {
     let mut runs = Vec::new();
+    let mut l0_runs = Vec::new();
     // (80,000 runs of some words a frame: in pieces of work. Each with the
     // words of the pieces before it, until the pairs' place is known.)
     let mut pieces = Vec::new();
@@ -242,6 +258,8 @@ fn laid_out<'a>(ranges: &'a [(usize, usize)], at: &mut u64) -> (Copy, Vec<(&'a [
             // beside them in a word may be the card's.)
             if short(a, b - a) {
                 words += (b - a) / 4;
+            } else if b - a >= crate::shadow::L0_RUN_MIN && l0(a, b) {
+                l0_runs.push((a, b - a));
             } else {
                 runs.push((a, *at, b - a));
                 *at += ((b - a) as u64).next_multiple_of(16);
@@ -257,7 +275,7 @@ fn laid_out<'a>(ranges: &'a [(usize, usize)], at: &mut u64) -> (Copy, Vec<(&'a [
         piece.1 = pairs as usize + piece.1 * 8;
     }
     *at += (words as u64 * 8).next_multiple_of(16);
-    (Copy { runs, pairs: (pairs, words as u32) }, pieces)
+    (Copy { runs, l0_runs, pairs: (pairs, words as u32) }, pieces)
 }
 
 /// Takes what `dirty` sends up out of the CPU sides.
@@ -382,33 +400,50 @@ pub(super) fn prepare<'a>(
     // With [`crate::perf::send_one_pass`]: the pieces of work, their pairs'
     // places as offsets into the memory (made once its size is known).
     let mut laid: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
+    let mut l0_total = 0u64;
     for (shadow, ranges) in dirty {
+        // `VICTORY_LOW_L0_DMA`: this copy's large runs may go straight from
+        // the title's memory to the card's side (`Shadow::card_l0_dma_allows`).
+        let l0 = |a: usize, b: usize| shadow.card_l0_dma_allows(a, b);
         if one_pass {
-            let (copy, pieces) = laid_out(ranges, &mut at);
+            let (copy, pieces) = laid_out_with(ranges, &mut at, l0);
+            l0_total += copy.l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
             let from = shadow.card_data() as usize;
             laid.extend(pieces.into_iter().map(|(ranges, to)| (from, ranges, to)));
             copies.push(copy);
             continue;
         }
         let mut runs = Vec::new();
+        let mut l0_runs = Vec::new();
         let mut words = 0usize;
         for &(a, b) in ranges.iter() {
             let len = b - a;
             if short(&(a, b)) {
                 words += len / 4;
+            } else if len >= crate::shadow::L0_RUN_MIN && l0(a, b) {
+                l0_runs.push((a, len));
             } else {
                 runs.push((a, at, len));
                 at += (len as u64).next_multiple_of(16);
             }
         }
-        copies.push(Copy { runs, pairs: (at, words as u32) });
+        l0_total += l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
+        copies.push(Copy { runs, l0_runs, pairs: (at, words as u32) });
         at += (words as u64 * 8).next_multiple_of(16);
     }
-    if at == 0 {
+    if at == 0 && l0_total == 0 {
         return None;
     }
+    if l0_total > 0 {
+        crate::shadow::L0_DMA_STATS[0].fetch_add(l0_total, Ordering::Relaxed);
+        crate::shadow::L0_DMA_STATS[1].fetch_add(
+            copies.iter().map(|c| c.l0_runs.len() as u64).sum::<u64>(),
+            Ordering::Relaxed,
+        );
+    }
     let roomed = std::time::Instant::now();
-    let memory = memory(host, at)?;
+    // (16 bytes when every run went straight: nothing to copy into it.)
+    let memory = memory(host, at.max(16))?;
     TAKE_NS[0].fetch_add(roomed.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let mut moves: Vec<(usize, usize, usize)> = Vec::with_capacity(copies.iter().map(|c| c.runs.len()).sum());
     let mut work: Vec<(usize, &'a [(usize, usize)], usize)> = Vec::new();
@@ -479,7 +514,18 @@ impl Own {
                 // SAFETY: the caller's; live buffers, ranges inside them.
                 unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &self.memory.buffer, from, n as u64) };
             }
-            let mut state = (looked(shadow) || !copy.runs.is_empty()).then_some(dest);
+            // `VICTORY_LOW_L0_DMA`: straight from the title's memory. The run
+            // is still inside the copy, and the heap was opened for the
+            // buffer's whole length.
+            if let Some((l0, bias)) = shadow.card_l0_dma() {
+                for &(a, n) in &copy.l0_runs {
+                    // SAFETY: live heap-placed buffer over the title buffer's
+                    // memory; the run lies inside the buffer.
+                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, l0, bias + a as u64, n as u64) };
+                }
+            }
+            let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
+            let mut state = (looked(shadow) || copied_any).then_some(dest);
             if copy.pairs.1 > 0 {
                 if let Some(was) = state {
                     first.push(transition(&shadow.buffer, was, write));
@@ -489,7 +535,7 @@ impl Own {
             let hashed = shadow.card_sides().is_some_and(|(_, before, _)| before.is_some());
             if let Some(was) = state
                 && hashed
-                && (!copy.runs.is_empty() || copy.pairs.1 > 0)
+                && (copied_any || copy.pairs.1 > 0)
             {
                 last.push(transition(&shadow.buffer, was, read));
             }
@@ -595,7 +641,7 @@ mod tests {
                     .collect();
                 let (runs, pairs, pieces, end) = in_three_passes(&ranges, at);
                 let (copy, work) = laid_out(&ranges, &mut at);
-                assert_eq!(copy, super::Copy { runs: runs.clone(), pairs });
+                assert_eq!(copy, super::Copy { runs: runs.clone(), l0_runs: Vec::new(), pairs });
                 assert_eq!(copy.runs, runs);
                 assert_eq!(copy.pairs, pairs);
                 let work: Vec<(usize, usize, usize)> = work
@@ -615,6 +661,34 @@ mod tests {
         }
         assert!(pairs_seen > 0 && runs_seen > 0 && several > 0);
     }
+    /// `VICTORY_LOW_L0_DMA`: a run the gate allows takes no room in the
+    /// submission's memory and is no pair; a run it refuses goes up as
+    /// before. MUST FAIL on a build that sends a refused run straight.
+    #[test]
+    fn l0_runs_take_no_upload_room_and_refused_runs_do_not() {
+        let ranges = [(0usize, 4096usize), (4096, 4396), (8192, 8792), (9000, 10000)];
+        let mut at = 0u64;
+        let (copy, _) = super::laid_out_with(&ranges, &mut at, |a: usize, b: usize| b - a >= 512);
+        // 0..4096 and 8192..8792 and 9000..10000 are long (the predicate says
+        // yes: the gate is the caller's); 4096..4396 (300 bytes) is neither
+        // short (pairs) nor long enough for the direct send.
+        assert_eq!(copy.l0_runs, vec![(0, 4096), (8192, 600), (9000, 1000)]);
+        assert_eq!(copy.runs, vec![(4096, 0, 300)]);
+        assert_eq!(copy.pairs.1, 0);
+        assert_eq!(at, 304);
+        // Refused: every run goes through the memory, as before.
+        let mut at = 0u64;
+        let (copy, _) = super::laid_out_with(&ranges, &mut at, |_, _| false);
+        assert!(copy.l0_runs.is_empty());
+        assert_eq!(copy.runs.len(), 4);
+        assert_eq!(copy.runs[0], (0, 0, 4096));
+        // Short runs stay pairs whatever the gate says.
+        let mut at = 0u64;
+        let (copy, _) = super::laid_out_with(&[(0usize, 64usize)], &mut at, |_, _| true);
+        assert!(copy.l0_runs.is_empty());
+        assert_eq!(copy.pairs.1, 16);
+    }
+
     /// Chunked copies cover exactly the bytes of the whole ones, each chunk
     /// group within the limit unless one copy piece alone is.
     #[test]

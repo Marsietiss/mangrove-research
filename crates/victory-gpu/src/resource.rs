@@ -129,6 +129,10 @@ const _: () = assert!(size_of::<ResourceDesc>() == 56);
 
 const BUFFER: u32 = 1;
 const TEXTURE_3D: u32 = 4;
+/// `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`: shaders may write the
+/// resource. Such a buffer is never placed in CPU-mapped card memory and
+/// never sent from the title's memory directly (`crate::shadow`).
+const ALLOW_UNORDERED_ACCESS: u32 = 4;
 
 /// Bytes per element and the element's width in texels (4 for block
 /// compression), by DXGI format number. `None` for 1-bit and video
@@ -3205,7 +3209,7 @@ fn hand_out_resource(
     #[cfg(windows)]
     if desc.dimension == BUFFER {
         let at = std::ptr::from_ref::<Resource>(&resource) as usize;
-        crate::shadow::register(at, resource.data() as u64, desc.width);
+        crate::shadow::register(at, resource.data() as u64, desc.width, desc.flags & ALLOW_UNORDERED_ACCESS != 0);
     }
     object::hand_out(RESOURCE, resource, iid, &RESOURCE_IIDS, out)
 }

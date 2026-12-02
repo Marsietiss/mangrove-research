@@ -188,7 +188,7 @@ impl Upload {
                 // stays for the next.
                 let made = || {
                     let at = reserve(blocks * BLOCK)?;
-                    crate::shadow::register(at, at as u64, (blocks * BLOCK) as u64);
+                    crate::shadow::register(at, at as u64, (blocks * BLOCK) as u64, false);
                     tracing::info!(at = format_args!("{at:#x}"), bytes = blocks * BLOCK, "memory for lists' uploads, where shaders reach it by address");
                     Some(at)
                 };
