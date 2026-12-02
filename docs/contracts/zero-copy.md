@@ -92,15 +92,26 @@ Every rule has a must-fail test (named in the canary/test suite).
       proof: the title rewrites GPU-RO ring slots).
   (c) EPOCH (ring book; U_Lim, NOT MEASURED): a ring chunk may be read live only if the book
       proves it is not given back and taken again before the reading submission finished.
-      Preconditions: every give-back/release site hooked (two are; a third release site is
-      not), chunks read through the watch counted, the reader-vs-finished boundary pinned by
-      a test, a positive canary. The one live ring-book run (121341) logged no book line, so
-      no reuse figure exists. Holding a give-back until the fence changes title-visible
-      timing: SILENT, counted first, needs the user's sign-off.
-  Run-ahead (MEASURED 191042, shop): the title is at most 1 present ahead at the origin, no
-  early tokens: a PresentX hold (README row 4) does not close PB-18 at the shop; road not
-  measured. Must-fail: record, pause, reuse ring, resume -> earlier destination holds later
-  bytes; a queued live GPU copy offered as (a); (c) with a re-take before the reader's fence.
+      The book is an OBSERVER, not an authority, until its COVERAGE is established: zero
+      observed premature reuses is not zero premature reuses. Coverage = every path that
+      takes, writes, gives back, releases or reads a ring chunk is enumerated and hooked
+      (today: two give-backs hooked, a third release site not; chunks read through the watch
+      record no reader), each with a positive control (an injected premature reuse on that
+      path MUST be reported), and the book cross-checked against an independent detector
+      (card canary / destination byte compare): canary FAIL while the book reports 0 =
+      coverage gap, route closed. Also: the reader-vs-finished boundary pinned by a test.
+      The one live ring-book run (121341) logged no book line: no reuse figure exists.
+      Holding a give-back until the fence changes title-visible timing: SILENT, counted
+      first, needs the user's sign-off.
+  FRAME-LEVEL SYNC IS TOO COARSE: PB-18 is a per-chunk rule. Pacing (PresentX hold, origin
+  gating, present drain) bounds frames, not chunks: with even one frame of CPU lead a ring
+  chunk can be rewritten before the card reads it (CODE/GUESS: holds whenever a chunk is
+  given back and taken again inside one frame; not measured). MEASURED 191042 (shop): the
+  title is at most 1 present ahead at the origin, no early tokens, so no PresentX hold
+  could have closed it there; road not measured. Must-fail: record, pause, reuse ring,
+  resume -> earlier destination holds later bytes; a queued live GPU copy offered as (a);
+  (c) with a re-take before the reader's fence; (c) accepted while any coverage path lacks
+  its positive control.
 - PB-19 (overlap identity) descriptor/table and buffer views sharing backing use one backing
   identity + generation, exact inner offsets. Keeps AL-1/3, MEM-A16, PB-1/2/5. Must-fail:
   overlapping views resolve different bytes or wrongly invalidate each other.
