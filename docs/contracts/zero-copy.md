@@ -159,6 +159,21 @@ Every rule has a must-fail test (named in the canary/test suite).
   later bytes is a later flight's epoch and must never be shipped as this one. Such a
   case is counted as a violation (fail loud); the cure is prevention (copy, or hold the
   done signal, before the window closes).
+  MEASURING IT (event ladder; a count names which rung it saw):
+    source read completes before done ............ legal
+    consuming fence retires before done .......... proven safe (if the fence covers the read)
+    done before the consuming fence .............. POTENTIAL violation only (the card may
+                                                   have read the source already)
+    source read after the relevant done .......... CONFIRMED violation
+    title reuses the source after done, before
+    the read ..................................... CONFIRMED hazardous reuse
+  'Relevant done' must be ESTABLISHED, not assumed: the signal counts only for memory whose
+  reuse the title actually keys on it (which fence or frame token authorizes reuse of a
+  given source is U_Lim until shown). A submission in flight after a later frame's token
+  is a potential violation, never a confirmed one by itself.
+  INTERNAL vs CONSOLE: a missing protection of ours (no second ask, no retention, admission
+  on GPU-RO alone) means safety is NOT PROVEN (an internal design violation); it is a
+  console-contract violation only when a confirmed rung above shows it observable.
   FRAME-LEVEL SYNC IS TOO COARSE: PB-18 is a per-chunk rule. Pacing (PresentX hold, origin
   gating, present drain) bounds frames, not chunks: with even one frame of CPU lead a ring
   chunk can be rewritten before the card reads it (CODE/GUESS: holds whenever a chunk is
