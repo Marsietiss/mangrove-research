@@ -7550,6 +7550,28 @@ fn late_line(frames: f64) {
                 share(n(r::LAND_BYTES), n(r::LAND_ALL_BYTES)),
             );
         }
+        if crate::shadow::l0_prompt() {
+            use crate::shadow::{L0_PROMPT_STATS, prompt_stat as p};
+            // Read each counter once, for the same reason as the ring line.
+            let once: Vec<f64> = (0..p::COUNT)
+                .map(|i| L0_PROMPT_STATS[i].swap(0, Ordering::Relaxed) as f64 / frames.max(1.0))
+                .collect();
+            let n = |i: usize| once[i];
+            tracing::info!(
+                "L0 prompt per frame (VICTORY_L0_PROMPT=1): {:.0} lists, {:.0} runs, {:.1} MB sent at once ahead of the \
+                 submissions' lists; {:.2} ms from submit to the fence seen complete (an upper bound: the value is read \
+                 when a slot or the canary next looks), {:.0} lists seen complete; {:.0} submissions fell back to the \
+                 deferred list; canary (VICTORY_L0_PROMPT_CANARY=1) {:.0} runs compared, {:.0} not the record-time bytes",
+                n(p::LISTS),
+                n(p::RUNS),
+                n(p::BYTES) / (1 << 20) as f64,
+                n(p::US) / 1000.0,
+                n(p::EXECUTED),
+                n(p::FALLBACK),
+                n(p::CANARY_RUNS),
+                n(p::CANARY_MISMATCH),
+            );
+        }
     }
 }
 
@@ -7571,6 +7593,18 @@ mod panel;
 pub(crate) mod place;
 mod send;
 pub(crate) use send::{goes_as_words, words_under};
+
+/// `VICTORY_L0_PROMPT`: the newest prompt list's fence value
+/// ([`crate::shadow::l0_dma_let_go`] waits for it).
+pub(crate) fn l0_prompt_value() -> u64 {
+    send::prompt_value()
+}
+
+/// `VICTORY_L0_PROMPT`: the prompt fence's completed value (`u64::MAX`: no
+/// prompt list ever ran).
+pub(crate) fn l0_prompt_completed() -> u64 {
+    send::prompt_completed()
+}
 #[cfg(feature = "diagnostics")]
 pub(crate) mod spans;
 mod torn;

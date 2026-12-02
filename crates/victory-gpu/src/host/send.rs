@@ -244,6 +244,349 @@ impl Drop for L0InLayout {
     }
 }
 
+/// One direct run the prompt list sends at once (`VICTORY_L0_PROMPT`): the
+/// card buffer and offset it goes to, the heap and its offset it comes from,
+/// its length, and (with [`crate::shadow::l0_prompt_canary`]) the title's
+/// bytes at record.
+pub(super) struct PromptRun {
+    pub(super) dest: ID3D12Resource,
+    pub(super) at: u64,
+    pub(super) src: ID3D12Resource,
+    pub(super) from: u64,
+    pub(super) len: u64,
+    pub(super) sample: Option<Vec<u8>>,
+}
+
+/// The prompt list's allocator and list, the fence value its last send
+/// signalled, and when (0: free, its send has run).
+struct PromptSlot {
+    allocator: ID3D12CommandAllocator,
+    list: ID3D12GraphicsCommandList,
+    value: u64,
+    began: Option<std::time::Instant>,
+}
+
+/// The prompt lists' own objects (`VICTORY_L0_PROMPT`): one fence for every
+/// slot, and the canary's event and readback buffer.
+struct PromptGear {
+    fence: ID3D12Fence,
+    slots: Vec<PromptSlot>,
+    value: u64,
+    event: HANDLE,
+    readback: Option<(ID3D12Resource, u64)>,
+}
+
+// SAFETY: D3D12 objects are free-threaded; the event is used under the lock.
+unsafe impl Send for PromptGear {}
+
+/// The prompt gear, one for the process (the host has one device).
+static PROMPT: Mutex<Option<PromptGear>> = Mutex::new(None);
+/// The newest fence value signalled on the prompt gear ([`crate::shadow::l0_dma_let_go`]).
+static PROMPT_VALUE: AtomicU64 = const { AtomicU64::new(0) };
+
+/// At most this many prompt lists in the air: a slot is reused only when its
+/// fence value has completed, so a list is never reset under the card. No
+/// free slot sends the runs the deferred way instead (counted).
+const PROMPT_SLOTS: usize = 4;
+
+/// The canary's readback buffer is at least this many bytes.
+const CANARY_BYTES: u64 = 8 << 20;
+
+/// The newest prompt fence value, for [`crate::shadow::l0_dma_let_go`].
+pub(super) fn prompt_value() -> u64 {
+    PROMPT_VALUE.load(Ordering::Acquire)
+}
+
+/// The prompt fence's completed value (`u64::MAX`: no prompt list ever ran).
+pub(super) fn prompt_completed() -> u64 {
+    let guard = PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_ref() {
+        // SAFETY: a plain query on our fence.
+        Some(gear) => unsafe { gear.fence.GetCompletedValue() },
+        None => u64::MAX,
+    }
+}
+
+fn prompt_slot(device: &ID3D12Device) -> Option<PromptSlot> {
+    // SAFETY: plain object creation.
+    let made: windows::core::Result<PromptSlot> = unsafe {
+        (|| {
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+            list.Close()?;
+            Ok(PromptSlot { allocator, list, value: 0, began: None })
+        })()
+    };
+    match made {
+        Ok(slot) => Some(slot),
+        Err(e) => {
+            tracing::warn!(error = %e, "no list for the prompt L0 sends (VICTORY_L0_PROMPT)");
+            None
+        }
+    }
+}
+
+impl PromptGear {
+    /// A slot whose last list has run (or a new one): its allocator may be
+    /// reset. A finished slot counts as executed, with the time from its
+    /// submit to now (an upper bound on submit->fence). `None`: every slot is
+    /// still in the air.
+    fn free_slot(&mut self, device: &ID3D12Device) -> Option<usize> {
+        // SAFETY: a plain query.
+        let completed = unsafe { self.fence.GetCompletedValue() };
+        for slot in &mut self.slots {
+            if slot.value != 0 && completed >= slot.value {
+                if let Some(began) = slot.began.take() {
+                    crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::US]
+                        .fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+                    crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::EXECUTED]
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                slot.value = 0;
+            }
+        }
+        if let Some(i) = self.slots.iter().position(|s| s.value == 0) {
+            return Some(i);
+        }
+        if self.slots.len() >= PROMPT_SLOTS {
+            return None;
+        }
+        let slot = prompt_slot(device)?;
+        self.slots.push(slot);
+        Some(self.slots.len() - 1)
+    }
+}
+
+/// Records `runs` into a list of the gear's own and sends it at once on
+/// `queue`, before the submission's lists, then signals `gear.value`. A
+/// slot is never reset under a list the card may still run: only a value the
+/// fence has completed frees it. `false`: the runs stayed in the deferred
+/// list (counted by the caller).
+fn prompt_send(
+    device: &ID3D12Device,
+    queue: &ID3D12CommandQueue,
+    gear: &mut PromptGear,
+    runs: &[PromptRun],
+) -> bool {
+    let Some(index) = gear.free_slot(device) else {
+        return false;
+    };
+    gear.value += 1;
+    let value = gear.value;
+    // SAFETY: a slot whose last list ran (or a fresh one) reset with its own
+    // allocator; live buffers, the ranges inside them.
+    let sent = unsafe {
+        (|| -> windows::core::Result<()> {
+            let slot = &mut gear.slots[index];
+            slot.allocator.Reset()?;
+            slot.list.Reset(&slot.allocator, None)?;
+            for run in runs {
+                slot.list.CopyBufferRegion(&run.dest, run.at, &run.src, run.from, run.len);
+            }
+            slot.list.Close()?;
+            queue.ExecuteCommandLists(&[Some(slot.list.cast()?)]);
+            Ok(())
+        })()
+    };
+    // The slot is the fence's from here on whether or not the signal below
+    // lands, so it is never reset under a list the card may still run.
+    {
+        let slot = &mut gear.slots[index];
+        slot.value = value;
+        slot.began = Some(std::time::Instant::now());
+    }
+    if let Err(e) = sent {
+        tracing::warn!(error = %e, "the prompt L0 list could not be recorded or sent (VICTORY_L0_PROMPT); its runs go the deferred way too");
+        return false;
+    }
+    // SAFETY: our queue and fence.
+    if let Err(e) = unsafe { queue.Signal(&gear.fence, value) } {
+        tracing::warn!(error = %e, "the prompt L0 list's fence could not be signalled (VICTORY_L0_PROMPT)");
+        return false;
+    }
+    PROMPT_VALUE.store(value, Ordering::Release);
+    crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS].fetch_add(1, Ordering::Relaxed);
+    crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::RUNS].fetch_add(runs.len() as u64, Ordering::Relaxed);
+    crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::BYTES]
+        .fetch_add(runs.iter().map(|r| r.len).sum(), Ordering::Relaxed);
+    canary(device, queue, gear, index, runs, value);
+    true
+}
+
+/// The prompt canary (`VICTORY_L0_PROMPT_CANARY`): wait for the prompt
+/// list, copy the destinations back, and count the runs whose bytes are not
+/// the source's at record. Diagnostic: it stalls the submitting thread.
+fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGear, index: usize, runs: &[PromptRun], value: u64) {
+    if !crate::shadow::l0_prompt_canary() {
+        return;
+    }
+    let total: u64 = runs.iter().filter(|r| r.sample.is_some()).map(|r| r.len).sum();
+    if total == 0 {
+        return;
+    }
+    let event = gear.event;
+    // SAFETY: our fence and event; the prompt list is on the queue.
+    unsafe {
+        if gear.fence.SetEventOnCompletion(value, event).is_err() || WaitForSingleObject(event, 10_000).0 != 0 {
+            tracing::warn!("the prompt canary could not wait for the prompt list's fence (VICTORY_L0_PROMPT_CANARY)");
+            return;
+        }
+    }
+    // The handle is cloned so that the gear's slot below can be borrowed.
+    let Some((back, size)) = canary_back(device, gear, total).map(|(back, size)| (back.clone(), size)) else {
+        return;
+    };
+    // The copy's card buffer is in COPY_DEST (the prompt list left it so, as
+    // the deferred list expects); the readback needs COPY_SOURCE and back.
+    let mut seen: Vec<*mut core::ffi::c_void> = Vec::new();
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let mut placed: Vec<(usize, u64, u64)> = Vec::new();
+    let mut at = 0u64;
+    for (i, run) in runs.iter().enumerate() {
+        let Some(sample) = run.sample.as_ref() else { continue };
+        let n = sample.len() as u64;
+        if n == 0 || at + n > size {
+            continue;
+        }
+        let raw = run.dest.as_raw();
+        if !seen.contains(&raw) {
+            seen.push(raw);
+            before.push(transition(&run.dest, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE));
+            after.push(transition(&run.dest, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST));
+        }
+        placed.push((i, at, n));
+        at += n;
+    }
+    if placed.is_empty() {
+        return;
+    }
+    // SAFETY: the slot's last list (the prompt one) has run, so its
+    // allocator may be reset; live buffers, ranges inside them.
+    let read = unsafe {
+        (|| -> windows::core::Result<()> {
+            let slot = &mut gear.slots[index];
+            slot.allocator.Reset()?;
+            slot.list.Reset(&slot.allocator, None)?;
+            if !before.is_empty() {
+                slot.list.ResourceBarrier(&before);
+            }
+            for &(i, to, n) in &placed {
+                slot.list.CopyBufferRegion(&back, to, &runs[i].dest, runs[i].at, n);
+            }
+            if !after.is_empty() {
+                slot.list.ResourceBarrier(&after);
+            }
+            slot.list.Close()?;
+            queue.ExecuteCommandLists(&[Some(slot.list.cast()?)]);
+            Ok(())
+        })()
+    };
+    if let Err(e) = read {
+        tracing::warn!(error = %e, "the prompt canary could not read the destinations back");
+        return;
+    }
+    gear.value += 1;
+    let done = gear.value;
+    // SAFETY: our queue and fence.
+    unsafe {
+        if queue.Signal(&gear.fence, done).is_err()
+            || gear.fence.SetEventOnCompletion(done, event).is_err()
+            || WaitForSingleObject(event, 10_000).0 != 0
+        {
+            tracing::warn!("the prompt canary could not wait for its readback");
+            return;
+        }
+    }
+    let mut data = std::ptr::null_mut();
+    // SAFETY: the readback resource, mapped until unmapped below.
+    unsafe {
+        if back.Map(0, None, Some(&mut data)).is_err() {
+            tracing::warn!("the prompt canary could not map its readback buffer");
+            return;
+        }
+        let bytes = std::slice::from_raw_parts(data.cast::<u8>().cast_const(), size as usize);
+        let mut compared = 0u64;
+        let mut mismatched = 0u64;
+        for &(i, to, n) in &placed {
+            let Some(sample) = runs[i].sample.as_ref() else { continue };
+            let dest = &bytes[to as usize..to as usize + n as usize];
+            compared += 1;
+            if !crate::shadow::prompt_matches(sample, dest) {
+                mismatched += 1;
+                if mismatched <= 4 {
+                    tracing::warn!(
+                        at = runs[i].at,
+                        len = n,
+                        "prompt L0 canary: the destination is not the source's bytes at record (PB-18: the epoch was reused before the copy ran)"
+                    );
+                }
+            }
+        }
+        back.Unmap(0, None);
+        crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::CANARY_RUNS].fetch_add(compared, Ordering::Relaxed);
+        crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::CANARY_MISMATCH].fetch_add(mismatched, Ordering::Relaxed);
+    }
+}
+
+/// The canary's readback buffer, at least `total` bytes ([`CANARY_BYTES`]
+/// when made). Kept between submits; grown when a submission's runs are
+/// bigger.
+fn canary_back(device: &ID3D12Device, gear: &mut PromptGear, total: u64) -> Option<(&ID3D12Resource, u64)> {
+    if let Some((back, had)) = &gear.readback
+        && *had >= total
+    {
+        return Some((back, *had));
+    }
+    let size = total.max(CANARY_BYTES).next_multiple_of(4096);
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: size,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let mut back: Option<ID3D12Resource> = None;
+    // SAFETY: plain creation of a readback buffer of the canary's own.
+    unsafe {
+        device
+            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut back)
+            .ok()?;
+    }
+    let back = back?;
+    gear.readback = Some((back, size));
+    gear.readback.as_ref().map(|(b, s)| (b, *s))
+}
+
+/// Records and sends a submission's direct runs at once (`VICTORY_L0_PROMPT`).
+/// `false`: they stay in the deferred list (the caller counts the fallback).
+fn prompt_submit(host: &Host, runs: &[PromptRun]) -> bool {
+    let mut guard = PROMPT.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        // SAFETY: plain object creation.
+        let made = unsafe {
+            (|| -> windows::core::Result<PromptGear> {
+                let fence: ID3D12Fence = host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+                let event = CreateEventW(None, false, false, None)?;
+                Ok(PromptGear { fence, slots: Vec::new(), value: 0, event, readback: None })
+            })()
+        };
+        match made {
+            Ok(gear) => *guard = Some(gear),
+            Err(e) => {
+                tracing::warn!(error = %e, "no fence for the prompt L0 lists (VICTORY_L0_PROMPT); their runs go the deferred way");
+                return false;
+            }
+        }
+    }
+    let gear = guard.as_mut().expect("made above");
+    prompt_send(&host.device, &host.queue, gear, runs)
+}
+
 /// Whether a submission's sends are copied out on several threads from
 /// [`WIDE_FROM`] bytes on (`VICTORY_SEND_WIDE=1`, or `VICTORY_CPU_CARD=1`;
 /// off by default: from 4 MiB, as every [`crate::shadow::copy_all`]).
@@ -558,8 +901,20 @@ impl Own {
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         let dest = D3D12_RESOURCE_STATE_COPY_DEST;
+        // `VICTORY_L0_PROMPT`: the direct runs go in a list of their own,
+        // sent at once ahead of this one; this list must not copy them again.
+        let (prompt, took) = self.prompt_runs(dirty);
+        let took = if !prompt.is_empty() && prompt_submit(host, &prompt) {
+            took
+        } else {
+            if !prompt.is_empty() {
+                crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::FALLBACK]
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            vec![false; self.copies.len()]
+        };
         let (mut first, mut last) = (Vec::new(), Vec::new());
-        for ((shadow, _), copy) in dirty.iter().zip(&self.copies) {
+        for (index, ((shadow, _), copy)) in dirty.iter().zip(&self.copies).enumerate() {
             for &(a, from, n) in &copy.runs {
                 // SAFETY: the caller's; live buffers, ranges inside them.
                 unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &self.memory.buffer, from, n as u64) };
@@ -568,10 +923,12 @@ impl Own {
             // lies inside the opened span (`card_l0_dma_allows`), so its
             // source offset is `bias + a - off` (not `bias + a`: a per-run
             // heap does not start at the buffer's first byte).
-            if copy.l0_runs.is_empty() {
-                // Nothing was laid out against the heap.
+            let direct = deferred_l0(&copy.l0_runs, took[index]);
+            if direct.is_empty() {
+                // Nothing was laid out against the heap (or the prompt list
+                // took them, and copied them once, earlier on the queue).
             } else if let Some((l0, bias, off)) = shadow.card_l0_dma() {
-                for &(a, n) in &copy.l0_runs {
+                for &(a, n) in direct {
                     // SAFETY: live heap-placed buffer over the title memory's
                     // span; the run lies inside that span, whose first byte is
                     // at `bias` in the resource. The heap stays until this
@@ -586,7 +943,7 @@ impl Own {
                 // changed ranges again, so the next refresh sends them the
                 // CPU way, and it is counted. A legitimate state (S2-REVIEW-1
                 // P2-4), so a counter, not an assertion.
-                shadow.card_l0_again(&copy.l0_runs);
+                shadow.card_l0_again(direct);
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
             let mut state = (looked(shadow) || copied_any).then_some(dest);
@@ -641,10 +998,53 @@ impl Own {
         }
     }
 
+    /// The direct runs the prompt list would send at once
+    /// (`VICTORY_L0_PROMPT`), and per copy whether it took them. A copy
+    /// whose heap is gone is not taken: its runs stay in the deferred list
+    /// (counted there, never skipped).
+    fn prompt_runs(
+        &self,
+        dirty: &[(std::sync::Arc<Shadow>, crate::shadow::DirtyRanges)],
+    ) -> (Vec<PromptRun>, Vec<bool>) {
+        let mut runs = Vec::new();
+        let mut took = vec![false; self.copies.len()];
+        if !crate::shadow::l0_prompt() {
+            return (runs, took);
+        }
+        let canary = crate::shadow::l0_prompt_canary();
+        for (index, ((shadow, _), copy)) in dirty.iter().zip(&self.copies).enumerate() {
+            if copy.l0_runs.is_empty() {
+                continue;
+            }
+            let Some((l0, bias, off)) = shadow.card_l0_dma() else { continue };
+            for &(a, n) in &copy.l0_runs {
+                let from = crate::shadow::l0_source_offset(bias, off, a);
+                let sample = canary.then(|| shadow.l0_prompt_sample(a, n));
+                runs.push(PromptRun {
+                    dest: shadow.buffer.clone(),
+                    at: a as u64,
+                    src: l0.clone(),
+                    from,
+                    len: n as u64,
+                    sample,
+                });
+            }
+            took[index] = true;
+        }
+        (runs, took)
+    }
+
     /// The memory, to be kept until the submission has run.
     pub(super) fn memory(self) -> Memory {
         self.memory
     }
+}
+
+/// The direct runs a deferred list still records: none for a copy the prompt
+/// list took (`VICTORY_L0_PROMPT`). A copy in two lists is two reads of one
+/// epoch, and the must-fail test's subject.
+fn deferred_l0(runs: &[(usize, usize)], took: bool) -> &[(usize, usize)] {
+    if took { &[] } else { runs }
 }
 
 #[cfg(test)]
@@ -824,5 +1224,70 @@ mod tests {
         assert!(absent, "MUST FAIL if the snapshot could be refreshed while its flight is active");
         super::give_back(taken);
         assert!(super::spare_held()[0] > flying[0], "its next fence returns it");
+    }
+
+    /// `VICTORY_L0_PROMPT`: a copy the prompt list took keeps no run in the
+    /// deferred list (one copy of one epoch); off or not taken, every direct
+    /// run stays there, as before. MUST FAIL if a prompted copy's runs are
+    /// recorded again.
+    #[test]
+    fn a_prompted_copy_keeps_no_run_in_the_deferred_list() {
+        let runs = [(0usize, 4096usize), (8192, 600)];
+        assert_eq!(super::deferred_l0(&runs, false), runs.as_slice(), "off: the deferred list records every direct run");
+        assert!(super::deferred_l0(&runs, true).is_empty(), "MUST FAIL if a prompted copy is copied twice");
+        assert!(super::deferred_l0(&[], true).is_empty());
+        assert!(super::deferred_l0(&[], false).is_empty());
+    }
+
+    /// The prompt list's own path on a WARP device: it is sent at once and
+    /// its fence retires; the slot it used is free only after that. MUST FAIL
+    /// if the fence is never signalled or a slot is handed out under a list
+    /// still on the card.
+    #[test]
+    fn the_prompt_list_sends_at_once_and_its_fence_retires() {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_DESC, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
+        };
+        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+        let Some(device) = crate::inplace::tests::warp() else { return };
+        let rig = crate::inplace::Rig::new(&device).expect("a rig");
+        let src = rig.committed(D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_STATE_COPY_SOURCE).expect("a source");
+        let dest = rig.committed(D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_STATE_COPY_DEST).expect("a destination");
+        // SAFETY: a queue, a fence and an event of the test's own.
+        let (queue, fence, event) = unsafe {
+            (
+                device
+                    .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                    .expect("a queue"),
+                device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence"),
+                CreateEventW(None, false, false, None).expect("an event"),
+            )
+        };
+        let mut gear = super::PromptGear { fence: fence.clone(), slots: Vec::new(), value: 0, event, readback: None };
+        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None }];
+        let counted = crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let before = gear.value;
+        assert!(super::prompt_send(&device, &queue, &mut gear, &runs), "the prompt list is sent");
+        let value = gear.value;
+        assert!(value > before, "the fence value counts the list");
+        assert!(
+            crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
+                .load(std::sync::atomic::Ordering::Relaxed)
+                > counted,
+            "the list is counted"
+        );
+        assert_eq!(gear.slots[0].value, value, "the slot is the fence's until it retires");
+        // SAFETY: our fence and event.
+        unsafe {
+            fence.SetEventOnCompletion(value, event).expect("the event");
+            assert_eq!(WaitForSingleObject(event, 10_000).0, 0, "MUST FAIL if the prompt fence never retires");
+            assert!(fence.GetCompletedValue() >= value);
+            let _ = CloseHandle(event);
+        }
+        assert!(gear.free_slot(&device).is_some(), "the slot is free once its fence retired");
+        assert_eq!(gear.slots[0].value, 0, "MUST FAIL if a list still on the card keeps its allocator for a reset");
     }
 }

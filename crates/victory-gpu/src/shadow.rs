@@ -1044,6 +1044,67 @@ thread_local! {
 
 victory_core::launch_var!("VICTORY_LOW_L0_DMA", "", "Send a card copy's large dirty runs straight from the title's own memory to the card (needs private, unguarded title memory; default off)");
 
+/// `VICTORY_L0_PROMPT=1` (`VICTORY_LOW_L0_DMA` on, default off): a
+/// submission's direct runs are recorded into a list of their own and sent
+/// at once, ahead of the submission's lists, with a fence of their own; the
+/// deferred list does not copy them again. Off: the old path, byte-identical.
+pub(crate) fn l0_prompt() -> bool {
+    #[cfg(test)]
+    if let Some(on) = L0_PROMPT_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| low_l0_dma() && std::env::var_os("VICTORY_L0_PROMPT").is_some_and(|v| v == "1"))
+}
+victory_core::launch_var!("VICTORY_L0_PROMPT", "", "Send each submission's direct L0 copies at once, in a list of their own ahead of its lists, with a fence; the deferred list does not copy them again (needs VICTORY_LOW_L0_DMA; default off)");
+
+/// `VICTORY_L0_PROMPT_CANARY=1` (`VICTORY_L0_PROMPT` on, default off): at
+/// record, sample each direct run's source bytes; after the prompt fence,
+/// read the destination back and count the runs whose bytes differ (PB-18's
+/// mismatch, a wrong epoch). Stalls the submitting thread; diagnostic only.
+pub(crate) fn l0_prompt_canary() -> bool {
+    #[cfg(test)]
+    if let Some(on) = L0_PROMPT_CANARY_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| l0_prompt() && std::env::var_os("VICTORY_L0_PROMPT_CANARY").is_some_and(|v| v == "1"))
+}
+victory_core::launch_var!("VICTORY_L0_PROMPT_CANARY", "", "Compare the prompt L0 copies' destinations with a record-time CPU sample and count mismatches (stalls the submitting thread; needs VICTORY_L0_PROMPT; diagnostic, default off)");
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`l0_prompt`] for this thread, whatever the variable says.
+    pub(crate) static L0_PROMPT_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// Tests: [`l0_prompt_canary`] for this thread.
+    pub(crate) static L0_PROMPT_CANARY_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`L0_PROMPT_STATS`]'s places.
+pub(crate) mod prompt_stat {
+    /// Lists sent ahead of the submissions' lists.
+    pub(crate) const LISTS: usize = 0;
+    /// Runs copied by them and their bytes.
+    pub(crate) const RUNS: usize = 1;
+    pub(crate) const BYTES: usize = 2;
+    /// Microseconds from a list's submit to its fence seen complete (an
+    /// upper bound: the value is read when a slot is next looked at, or the
+    /// canary waits for it).
+    pub(crate) const US: usize = 3;
+    /// Lists seen complete.
+    pub(crate) const EXECUTED: usize = 4;
+    /// Canary runs compared, and the ones whose destination differed.
+    pub(crate) const CANARY_RUNS: usize = 5;
+    pub(crate) const CANARY_MISMATCH: usize = 6;
+    /// Submissions whose direct runs the prompt list did not take, so the
+    /// deferred list kept them (counted only while the switch is on).
+    pub(crate) const FALLBACK: usize = 7;
+    pub(crate) const COUNT: usize = 8;
+}
+
+/// [`prompt_stat`] counters, since the last frame line.
+pub(crate) static L0_PROMPT_STATS: [AtomicU64; prompt_stat::COUNT] = [const { AtomicU64::new(0) }; prompt_stat::COUNT];
+
 /// The heap and placed buffer over a card copy's title memory, with the
 /// buffer's first byte at the copy's first.
 pub(crate) struct L0Dma {
@@ -1498,6 +1559,29 @@ pub(crate) fn l0_source_offset(bias: u64, off: u64, a: usize) -> u64 {
     bias + a as u64 - off
 }
 
+/// The prompt canary's one test (`VICTORY_L0_PROMPT_CANARY`): the
+/// destination's bytes are the source's bytes sampled at record. `false` is
+/// a PB-18 mismatch. Pure for its test, whose control must fail.
+pub(crate) fn prompt_matches(sample: &[u8], dest: &[u8]) -> bool {
+    sample.len() == dest.len() && sample == dest
+}
+
+/// Waits until `completed` reaches `target`, or `until`
+/// ([`l0_dma_let_go`]'s prompt fence, [`l0_prompt`]). The closure is the
+/// fence's completed value; pure for its test, so a wait that does not look
+/// at `target` can be caught.
+fn wait_prompt(mut completed: impl FnMut() -> u64, target: u64, until: std::time::Instant) -> bool {
+    loop {
+        if completed() >= target {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// [`Shadow::card_l0_dma_allows`]'s rule, pure for its test: a run may go
 /// straight from the title's memory only when nothing can make the card and
 /// the title's bytes differ there.
@@ -1677,6 +1761,16 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // (b2) `VICTORY_L0_PROMPT`: the prompt lists' own fence. The hold above
+    // says every layout is recorded, so the newest value signalled now covers
+    // every prompt copy that named the heap. Waiting for it keeps the slot
+    // from being taken under a list the card may still run.
+    if !timed_out && l0_prompt() {
+        let target = crate::host::l0_prompt_value();
+        if !wait_prompt(crate::host::l0_prompt_completed, target, until) {
+            timed_out = true;
+        }
     }
     // (c) The target is sampled after the layouts, so it includes them.
     if !timed_out {
@@ -7971,6 +8065,19 @@ impl Shadow {
         slot.as_ref().map(|s| (s.buffer.clone(), l0.bias, l0.off))
     }
 
+    /// `VICTORY_L0_PROMPT_CANARY`: the title memory's bytes of `[a, a + n)`
+    /// of this copy now (`start` is the title address the L0 heap reads).
+    /// Diagnostic: an unsynchronized read while the title may store, which is
+    /// exactly what the canary compares against the destination.
+    pub(crate) fn l0_prompt_sample(&self, a: usize, n: usize) -> Vec<u8> {
+        let end = a.saturating_add(n).min(self.len as usize);
+        if a >= end {
+            return Vec::new();
+        }
+        // SAFETY: `[start + a, start + end)` lies in the copy's title memory.
+        unsafe { std::slice::from_raw_parts((self.start as *const u8).add(a), end - a) }.to_vec()
+    }
+
     /// Whether this copy has an L0 heap (`VICTORY_LOW_L0_DMA`): the gate
     /// [`crate::host::send`] uses to count a submission that may lay runs out
     /// against it ([`L0_IN_LAYOUT`]).
@@ -13439,5 +13546,75 @@ mod l0_dma_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not go");
+    }
+}
+
+/// `VICTORY_L0_PROMPT`'s own rules: the let-go's wait, the canary's
+/// mismatch, and the switch.
+#[cfg(test)]
+mod l0_prompt_tests {
+    use super::{prompt_matches, wait_prompt};
+    use std::time::{Duration, Instant};
+
+    /// `wait_prompt` looks at the fence's completed value against the target:
+    /// it does not return before the value reaches it. MUST FAIL if the wait
+    /// ignores the target (a let-go would then take a heap under a prompt
+    /// list still on the card).
+    #[test]
+    fn a_let_go_waits_for_the_prompt_fence_to_reach_its_target() {
+        let answers = [0u64, 1, 2, 3];
+        let mut looked = 0usize;
+        let reached = wait_prompt(
+            || {
+                let value = answers[looked.min(answers.len() - 1)];
+                looked += 1;
+                value
+            },
+            2,
+            Instant::now() + Duration::from_secs(5),
+        );
+        assert!(reached, "the fence reaches the target");
+        assert!(looked >= 3, "MUST FAIL if the wait returns before the fence reaches its target");
+    }
+
+    /// A target already reached is one look; one never reached returns false
+    /// at the deadline.
+    #[test]
+    fn the_prompt_wait_times_out_and_returns_at_once_when_reached() {
+        let mut calls = 0;
+        assert!(wait_prompt(
+            || {
+                calls += 1;
+                7
+            },
+            7,
+            Instant::now() + Duration::from_secs(5)
+        ));
+        assert_eq!(calls, 1, "a reached target is one look");
+        let began = Instant::now();
+        assert!(!wait_prompt(|| 0, 1, began + Duration::from_millis(20)), "an unreached target times out");
+    }
+
+    /// The canary's test: a mismatch is a mismatch. MUST FAIL if a differing
+    /// destination passes, since then the canary would prove nothing.
+    #[test]
+    fn a_canary_mismatch_does_not_pass() {
+        assert!(prompt_matches(b"abcd", b"abcd"), "the same bytes match");
+        assert!(!prompt_matches(b"abcd", b"abce"), "MUST FAIL if the canary passes a destination that differs");
+        assert!(!prompt_matches(b"abcd", b"abc"), "a short destination differs");
+        assert!(!prompt_matches(b"", b"x"), "an empty sample and a byte differ");
+    }
+
+    /// The switch says off unless on is asked for; the test override says
+    /// which for this thread, and is put back (the thread's later tests see
+    /// what they would have).
+    #[test]
+    fn the_prompt_switch_is_off_unless_set() {
+        let was = super::L0_PROMPT_IN_TEST.replace(Some(false));
+        assert!(!super::l0_prompt(), "off: the deferred path, as before");
+        super::L0_PROMPT_IN_TEST.set(was);
+        let was = super::L0_PROMPT_IN_TEST.replace(Some(true));
+        assert!(super::l0_prompt(), "the test's override says on");
+        super::L0_PROMPT_IN_TEST.set(was);
     }
 }
