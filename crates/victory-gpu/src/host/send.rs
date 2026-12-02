@@ -433,7 +433,7 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
         }
     }
     // The handle is cloned so that the gear's slot below can be borrowed.
-    let Some((back, size)) = canary_back(device, gear, total).map(|(back, size)| (back.clone(), size)) else {
+    let Some((back, size)) = canary_back(device, gear, total) else {
         return;
     };
     // The copy's card buffer is in COPY_DEST (the prompt list left it so, as
@@ -532,11 +532,11 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
 /// The canary's readback buffer, at least `total` bytes ([`CANARY_BYTES`]
 /// when made). Kept between submits; grown when a submission's runs are
 /// bigger.
-fn canary_back(device: &ID3D12Device, gear: &mut PromptGear, total: u64) -> Option<(&ID3D12Resource, u64)> {
+fn canary_back(device: &ID3D12Device, gear: &mut PromptGear, total: u64) -> Option<(ID3D12Resource, u64)> {
     if let Some((back, had)) = &gear.readback
         && *had >= total
     {
-        return Some((back, *had));
+        return Some((back.clone(), *had));
     }
     let size = total.max(CANARY_BYTES).next_multiple_of(4096);
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
@@ -559,7 +559,7 @@ fn canary_back(device: &ID3D12Device, gear: &mut PromptGear, total: u64) -> Opti
     }
     let back = back?;
     gear.readback = Some((back, size));
-    gear.readback.as_ref().map(|(b, s)| (b, *s))
+    gear.readback.as_ref().map(|(b, s)| (b.clone(), *s))
 }
 
 /// Records and sends a submission's direct runs at once (`VICTORY_L0_PROMPT`).
@@ -1261,7 +1261,7 @@ mod tests {
                 device
                     .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
                     .expect("a queue"),
-                device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("a fence"),
+                device.CreateFence::<ID3D12Fence>(0, D3D12_FENCE_FLAG_NONE).expect("a fence"),
                 CreateEventW(None, false, false, None).expect("an event"),
             )
         };
