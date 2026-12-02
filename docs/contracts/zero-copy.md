@@ -117,7 +117,16 @@ Every rule has a must-fail test (named in the canary/test suite).
   capturing the intended source epoch to the card's consumption (the reading submission's
   fence), with no unprotected gap. Order: take the protection first (snapshot copied, or
   give-back held and writes to the read bytes prevented), THEN check that the source is
-  still the intended epoch, THEN record; release only at the consuming fence. A failed
+  still the intended epoch, THEN record; release at the consuming fence what the route
+  keeps (PROTECTION LIFETIME, per route):
+    route       kept until the consuming fence           original memory
+    (a) snapshot  the private snapshot                     only from arm to the recheck;
+                                                           then free to reuse
+    (b) immutable the original source bytes                protected to the fence
+    (c) epoch     the original bytes AND their ownership   protected (no write, no
+                  (give-back held)                         give-back) to the fence
+  Releasing (a)'s snapshot early, or (b)/(c)'s source before the fence, is the same
+  failure as no protection. A failed
   check after the protection is taken releases it and falls back ONLY under the epoch rule
   below. Check-then-protect is forbidden: each step correct, the sequence still races
   (check passes -> another thread releases or writes the chunk -> protection taken -> card
