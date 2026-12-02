@@ -2421,69 +2421,83 @@ pub(crate) mod tests {
         assert_eq!(placed.bias, 0, "a 64 KiB aligned start: bias 0");
         let mut rig = Rig::new(&device).expect("a rig of the canary's own");
 
-        // ---- A: one flight, the source rewritten between record and execute.
+        // The gate's decision, from the SAME predicate production uses
+        // (`card_l0_dma_allows` -> `l0_epoch_permits`; EPOCH-1-REFUTE-B
+        // P1-3). The class is on here, as `VICTORY_L0_EPOCH_CLASS=1` turns
+        // it: only a source declared immutable is routed direct, and a
+        // mutable one (the default: no reuse metadata) fails closed to the
+        // snapshot path. Every readback below is in this test's own rig, at
+        // its own submission's fence: test/diag only, never the frame path
+        // (EPOCH-1-REFUTE-B P2-1).
+        let class_on = true;
+        let routes_l0 = |stable_source: bool| !class_on || crate::shadow::l0_epoch_permits(stable_source);
+        assert!(!routes_l0(false), "MUST FAIL if the classifier admits a mutable source to live L0 (PB-23)");
+        assert!(routes_l0(true), "MUST FAIL if the classifier excludes an immutable source (positive control)");
+
+        // ---- A: the MUTABLE source (the default). It is NOT routed direct:
+        // the snapshot the CPU path makes at prepare goes to the card, and
+        // the destination at its own fence holds the recording, though the
+        // source was rewritten between record and execute. The destination
+        // against the snapshot decides; no source comparison does.
         fill_epoch(base + SLOT, N, 1);
         let recorded = cpu_bytes(base + SLOT, N);
+        let up_a = snapshot(&rig, &recorded);
         let dest = rig
             .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
             .expect("a destination buffer");
-        record_copy(&mut rig, &dest, 0, &placed.buffer, SLOT as u64, N as u64);
+        assert!(!routes_l0(false), "the mutable source takes the snapshot path");
+        record_copy(&mut rig, &dest, 0, &up_a, 0, N as u64);
         fill_epoch(base + SLOT, N, 2);
-        let rewritten = cpu_bytes(base + SLOT, N);
         execute(&mut rig);
         wait(&mut rig);
         let got = rig.fetch(&dest, 0, N).expect("the flight's readback");
         let a_recording = got == recorded;
-        let a_rewrite = got == rewritten;
-        let a_bad = if a_recording { 0 } else { compare_bytes(&recorded, &got, base + SLOT) };
         eprintln!(
-            "CASE A (one L0 flight, source rewritten between record and execute): destination is the recording's bytes: {a_recording}; the rewrite's bytes: {a_rewrite}; mismatches against the recording: {a_bad}"
+            "CASE A (mutable source excluded from L0; snapshot at prepare): destination at its own fence holds the recording: {a_recording}"
         );
 
-        // The control: the upload snapshot the CPU path makes at prepare.
+        // ---- A2: the IMMUTABLE source (declared). It IS routed direct; an
+        // immutable source is not rewritten, so the destination holds the
+        // recording. The positive control that the L0 path still carries the
+        // epoch when the class says it may.
         fill_epoch(base + SLOT, N, 1);
-        let snap1 = cpu_bytes(base + SLOT, N);
-        let up = snapshot(&rig, &snap1);
-        let dest_c = rig
+        let recorded2 = cpu_bytes(base + SLOT, N);
+        let dest2 = rig
             .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
             .expect("a destination buffer");
-        record_copy(&mut rig, &dest_c, 0, &up, 0, N as u64);
-        fill_epoch(base + SLOT, N, 2);
+        assert!(routes_l0(true), "the immutable source routes direct (positive control)");
+        record_copy(&mut rig, &dest2, 0, &placed.buffer, SLOT as u64, N as u64);
         execute(&mut rig);
         wait(&mut rig);
-        let got_c = rig.fetch(&dest_c, 0, N).expect("the control's readback");
-        let control_a = got_c == snap1;
-        eprintln!("CASE A control (upload snapshot at prepare): destination is the recording's bytes: {control_a}");
+        let got2 = rig.fetch(&dest2, 0, N).expect("the immutable source's readback");
+        let stable_ok = got2 == recorded2;
+        eprintln!("CASE A2 (immutable source routed to L0; not rewritten): destination holds the recording: {stable_ok}");
 
-        // ---- B: two flights on one ring slot, both recorded before either ran.
-        let mut rig_n = Rig::new(&device).expect("a rig");
-        let mut rig_n1 = Rig::new(&device).expect("a rig");
+        // ---- A3: the PB-23 pin. A source LABELLED stable but rewritten
+        // between record and execute reaches the card at the newer epoch, so
+        // the label is load-bearing and a wrong one corrupts: the gate, not
+        // history, is what makes L0 legal.
         fill_epoch(base + SLOT, N, 1);
-        let n_bytes = cpu_bytes(base + SLOT, N);
-        let dest_n = rig_n
+        let recorded3 = cpu_bytes(base + SLOT, N);
+        let dest3 = rig
             .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
             .expect("a destination buffer");
-        record_copy(&mut rig_n, &dest_n, 0, &placed.buffer, SLOT as u64, N as u64);
+        record_copy(&mut rig, &dest3, 0, &placed.buffer, SLOT as u64, N as u64);
         fill_epoch(base + SLOT, N, 2);
-        let n1_bytes = cpu_bytes(base + SLOT, N);
-        let dest_n1 = rig_n1
-            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
-            .expect("a destination buffer");
-        record_copy(&mut rig_n1, &dest_n1, 0, &placed.buffer, SLOT as u64, N as u64);
-        execute(&mut rig_n);
-        execute(&mut rig_n1);
-        wait(&mut rig_n);
-        wait(&mut rig_n1);
-        let got_n = rig_n.fetch(&dest_n, 0, N).expect("flight N's readback");
-        let got_n1 = rig_n1.fetch(&dest_n1, 0, N).expect("flight N+1's readback");
-        let b_n = got_n == n_bytes;
-        let b_n1 = got_n1 == n1_bytes;
+        let rewritten = cpu_bytes(base + SLOT, N);
+        execute(&mut rig);
+        wait(&mut rig);
+        let got3 = rig.fetch(&dest3, 0, N).expect("the labelled-stable source's readback");
+        let pin = got3 != recorded3 && got3 == rewritten;
         eprintln!(
-            "CASE B (two L0 flights on one slot, both recorded before either ran): flight N holds its own epoch: {b_n}; flight N+1 holds its own epoch: {b_n1}; contamination: {}",
-            if b_n { "none" } else { "flight N read the next flight's bytes" }
+            "CASE A3 (PB-23 pin: LABELLED stable but rewritten between record and execute): destination holds the rewrite: {pin}; the classifier is what prevents this, not history"
         );
 
-        // The control: two upload snapshots, one per flight.
+        // ---- B: two flights on one ring slot, both recorded before either
+        // ran, the MUTABLE class: each takes its own snapshot, so each holds
+        // its own epoch.
+        let mut rig_n = Rig::new(&device).expect("a rig");
+        let mut rig_n1 = Rig::new(&device).expect("a rig");
         fill_epoch(base + SLOT, N, 1);
         let s1 = cpu_bytes(base + SLOT, N);
         fill_epoch(base + SLOT, N, 2);
@@ -2502,10 +2516,38 @@ pub(crate) mod tests {
         execute(&mut rig_n1);
         wait(&mut rig_n);
         wait(&mut rig_n1);
-        let got_cn = rig_n.fetch(&c_n, 0, N).expect("control N's readback");
-        let got_cn1 = rig_n1.fetch(&c_n1, 0, N).expect("control N+1's readback");
-        let control_b = got_cn == s1 && got_cn1 == s2;
-        eprintln!("CASE B control (two upload snapshots): both flights hold their own epoch: {control_b}");
+        let got_cn = rig_n.fetch(&c_n, 0, N).expect("flight N's readback");
+        let got_cn1 = rig_n1.fetch(&c_n1, 0, N).expect("flight N+1's readback");
+        let b_snap = got_cn == s1 && got_cn1 == s2;
+        eprintln!("CASE B (two mutable flights, one snapshot each): both flights hold their own epoch: {b_snap}");
+
+        // ---- B2: the PB-23 pin for two flights. Two DIRECT copies on one
+        // slot, both recorded before either ran: the later epoch reaches both
+        // (flight N reads the next flight's bytes). The fail-closed
+        // classifier is what keeps this shape off.
+        fill_epoch(base + SLOT, N, 1);
+        let n_bytes = cpu_bytes(base + SLOT, N);
+        let dest_n = rig_n
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig_n, &dest_n, 0, &placed.buffer, SLOT as u64, N as u64);
+        fill_epoch(base + SLOT, N, 2);
+        let n1_bytes = cpu_bytes(base + SLOT, N);
+        let dest_n1 = rig_n1
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig_n1, &dest_n1, 0, &placed.buffer, SLOT as u64, N as u64);
+        execute(&mut rig_n);
+        execute(&mut rig_n1);
+        wait(&mut rig_n);
+        wait(&mut rig_n1);
+        let got_n = rig_n.fetch(&dest_n, 0, N).expect("direct flight N's readback");
+        let got_n1 = rig_n1.fetch(&dest_n1, 0, N).expect("direct flight N+1's readback");
+        let b_direct_n = got_n == n_bytes;
+        let b_direct_n1 = got_n1 == n1_bytes;
+        eprintln!(
+            "CASE B2 (PB-23 pin: two direct flights on one slot, both recorded before either ran): flight N holds its own epoch: {b_direct_n}; flight N+1 holds its own epoch: {b_direct_n1}"
+        );
 
         // ---- F: a CPU store and a GPU write to one byte, in a stated order.
         // The later one wins: the CPU after the GPU's fence, and the GPU after
@@ -2531,21 +2573,29 @@ pub(crate) mod tests {
         drop(rig);
         drop(placed);
         card_release(base);
-        let pass = a_recording && control_a && b_n && b_n1 && control_b && control_f;
+        let pass = a_recording && stable_ok && pin && b_snap && !b_direct_n && b_direct_n1 && control_f;
         eprintln!(
-            "CANARY {} (flight snapshot on the card): A recording held {a_recording}; A control {control_a}; B flight N {b_n}; B flight N+1 {b_n1}; B control {control_b}; F ordered collision {control_f}",
-            if pass { "PASS" } else { "FAIL" }
+            "CANARY {} (flight snapshot on the card, by injectable class): A mutable excluded, snapshot held {a_recording}; A2 immutable routed, held {stable_ok}; A3 wrong label corrupts {pin}; B two snapshots held {b_snap}; B2 direct flight N contaminated {}, N+1 held {b_direct_n1}; F ordered collision {control_f}",
+            if pass { "PASS" } else { "FAIL" },
+            !b_direct_n
         );
-        assert!(control_a, "CANARY FAIL (control): the upload snapshot did not hold the recording's bytes");
-        assert!(control_b, "CANARY FAIL (control): the two upload snapshots did not hold their epochs");
         assert!(control_f, "CANARY FAIL (control): an ordered CPU/GPU collision broke coherence");
         assert!(
             a_recording,
-            "CANARY FAIL (flight-snapshot): an L0 direct copy read the title's live memory at execution, not the bytes at its recording; the source ring changed between record and execute. A reused ring can reach the card at a newer epoch, or half old and half new: the road-quilt class."
+            "CANARY FAIL (fail-closed): a mutable source left out of L0 did not keep its recording through the snapshot at its own fence"
         );
         assert!(
-            b_n,
-            "CANARY FAIL (flight-snapshot): two flights on one ring slot cross-contaminate: flight N read the bytes flight N+1 recorded"
+            stable_ok,
+            "CANARY FAIL (positive control): an immutable source routed to L0 did not hold its recording"
+        );
+        assert!(
+            pin,
+            "CANARY FAIL (pin): a source labelled stable but rewritten between record and execute did not read the newer epoch; the PB-23 violation is no longer modelled"
+        );
+        assert!(b_snap, "CANARY FAIL: the two snapshots did not hold their epochs");
+        assert!(
+            !b_direct_n && b_direct_n1,
+            "CANARY FAIL (pin): two direct flights on one slot did not cross-contaminate as measured before"
         );
     }
 

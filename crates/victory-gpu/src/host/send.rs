@@ -141,13 +141,21 @@ fn on_card() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_SEND_BAR").is_some_and(|v| v == "1"))
 }
 
+/// Takes a pooled memory of at least `size` bytes (the smallest that fits):
+/// the flight's from then on, in no pool. `None`: none fits. The one place a
+/// submission's memory is handed out, so a memory a flight still holds (not
+/// yet given back at its fence) can never be handed out again
+/// (EPOCH-COUNT-1, SCOPE 4: no snapshot is refreshed while its flight is
+/// active).
+fn pooled(size: u64) -> Option<Memory> {
+    let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+    let i = spare.iter().enumerate().filter(|(_, m)| m.size >= size).min_by_key(|(_, m)| m.size).map(|(i, _)| i)?;
+    Some(spare.swap_remove(i))
+}
+
 fn memory(host: &Host, size: u64) -> Option<Memory> {
-    {
-        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        let fit = spare.iter().enumerate().filter(|(_, m)| m.size >= size).min_by_key(|(_, m)| m.size).map(|(i, _)| i);
-        if let Some(i) = fit {
-            return Some(spare.swap_remove(i));
-        }
+    if let Some(fit) = pooled(size) {
+        return Some(fit);
     }
     // By doubles, so that the next of about this size finds it: what
     // submissions send differs from frame to frame.
@@ -771,5 +779,50 @@ mod tests {
         assert_eq!(whole, parts);
         assert_eq!(chunk_moves(&[], 256).1.len(), 0);
         assert_eq!(chunk_moves(&[(0, 0, 0)], 256).1.len(), 0);
+    }
+
+    /// The snapshot discipline (EPOCH-COUNT-1, SCOPE 4; MUST FAIL if a
+    /// snapshot is refreshed while its flight is active): a submission's
+    /// send memory is taken from the pool when the submission is prepared,
+    /// is in no pool while the flight holds it, and comes back only at its
+    /// fence (`card_done` -> [`super::give_back`]). So a held snapshot can
+    /// never be handed to another prepare: it cannot be refreshed under a
+    /// live flight. In tree the bytes are copied at prepare (by `take`,
+    /// before the record) and there is no recheck-before-submit to drop: the
+    /// pool's lifetime is the whole discipline.
+    #[test]
+    fn a_flights_snapshot_is_in_no_pool_until_its_fence() {
+        use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ};
+        let Some(device) = crate::inplace::tests::warp() else { return };
+        let rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let buffer = rig
+            .committed(D3D12_HEAP_TYPE_UPLOAD, 4096, D3D12_RESOURCE_STATE_GENERIC_READ)
+            .expect("an upload buffer");
+        let mut data = std::ptr::null_mut();
+        // SAFETY: mapped and not read here; the buffer lives through the test.
+        unsafe { buffer.Map(0, None, Some(&mut data)).expect("map") };
+        let memory = super::Memory { buffer, data: data as usize, size: 4096 };
+        let held = super::spare_held();
+        // Prepare: the flight holds it. It is in no pool (the count did not
+        // move; a held snapshot is nowhere a prepare can find it).
+        assert_eq!(super::spare_held(), held, "before its fence the snapshot is in no pool");
+        // The flight's fence: card_done gives it back.
+        super::give_back(memory);
+        let pooled = super::spare_held();
+        assert!(pooled[0] > held[0] || pooled[1] >= held[1] + 4096, "the fence's give_back returns it");
+        // A later prepare takes it, through the one place memory is handed out.
+        let taken = super::pooled(4096).expect("the snapshot is in the pool at its fence");
+        let flying = super::spare_held();
+        assert!(
+            flying[0] < pooled[0],
+            "MUST FAIL if a held snapshot stays in the pool: a refresh could hand it out under a live flight"
+        );
+        let absent = {
+            let spare = super::SPARE.lock().unwrap_or_else(|e| e.into_inner());
+            !spare.iter().any(|m| m.size == 4096)
+        };
+        assert!(absent, "MUST FAIL if the snapshot could be refreshed while its flight is active");
+        super::give_back(taken);
+        assert!(super::spare_held()[0] > flying[0], "its next fence returns it");
     }
 }

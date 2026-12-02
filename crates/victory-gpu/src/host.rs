@@ -7478,6 +7478,28 @@ fn late_line(frames: f64) {
             bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
             runs as f64 / frames.max(1.0),
         );
+        if crate::shadow::l0_ring_count() {
+            use crate::shadow::{L0_RING, ring_stat as r};
+            let n = |i: usize| L0_RING[i].swap(0, Ordering::Relaxed) as f64 / frames.max(1.0);
+            let (mb, ms) = (|v: f64| v / (1 << 20) as f64, |v: f64| v / 1000.0);
+            tracing::info!(
+                "L0_RING per frame (VICTORY_L0_RING_COUNT=1), on the opened heap's own span: hashing {:.0} passes over \
+                 {:.0} pieces, comparing {:.0} passes over {:.0} pieces; fetching {:.0} pieces {:.2} MB in {:.1} waits \
+                 ({:.2} ms); landing {:.0} pieces {:.2} MB, {:.2} MB put back in title memory ({:.2} ms merging)",
+                n(r::HASH_PASSES),
+                n(r::HASH_PIECES),
+                n(r::COMPARE_PASSES),
+                n(r::COMPARE_PIECES),
+                n(r::FETCH_PIECES),
+                mb(n(r::FETCH_BYTES)),
+                n(r::FETCH_WAITS),
+                ms(n(r::FETCH_US)),
+                n(r::LAND_PIECES),
+                mb(n(r::LAND_BYTES)),
+                mb(n(r::LAND_MERGED)),
+                ms(n(r::LAND_US)),
+            );
+        }
     }
 }
 
@@ -9594,6 +9616,17 @@ impl Host {
                     let runs = if joins { crate::shadow::joined_piece_runs(runs) } else { runs };
                     CARD_PASSES[0].fetch_add(runs.len() as u64, Ordering::Relaxed);
                     CARD_PASSES[1].fetch_add(runs.iter().map(|r| u64::from(r.pieces)).sum::<u64>(), Ordering::Relaxed);
+                    // The ring's share of the rehash work, when the count is on.
+                    if crate::shadow::l0_ring_count() {
+                        let on_ring = runs.iter().filter(|r| shadow.l0_ring_covers(r.from as usize, r.to as usize));
+                        let (passes, pieces) =
+                            on_ring.map(|r| (1u64, u64::from(shadow.l0_ring_pieces(r.from as usize, r.to as usize)))).fold(
+                                (0u64, 0u64),
+                                |(a, b), (c, d)| (a + c, b + d),
+                            );
+                        crate::shadow::l0_ring_add(crate::shadow::ring_stat::HASH_PASSES, passes);
+                        crate::shadow::l0_ring_add(crate::shadow::ring_stat::HASH_PIECES, pieces);
+                    }
                     for run in runs {
                         card_pass(list, &run, size as u32, 0, 0);
                     }
@@ -9657,7 +9690,13 @@ impl Host {
                         let size = shadow.card_hash_size() as u32;
                         for r in compared {
                             flight::capture_pass(list, &r.span, size, r.at, 2, taken);
-                            CARD_PASSES[2].fetch_add(u64::from(r.span.pieces.div_ceil(D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)), Ordering::Relaxed);
+                            let passes = u64::from(r.span.pieces.div_ceil(D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION));
+                            CARD_PASSES[2].fetch_add(passes, Ordering::Relaxed);
+                            if crate::shadow::l0_ring_count()
+                                && shadow.l0_ring_pieces(r.span.from as usize, r.span.to as usize) > 0
+                            {
+                                crate::shadow::l0_ring_add(crate::shadow::ring_stat::COMPARE_PASSES, passes);
+                            }
                         }
                         continue;
                     }
@@ -9669,10 +9708,33 @@ impl Host {
                     list.SetComputeRootUnorderedAccessView(2, shadow.card_before_gpu().unwrap_or_else(|| before.GetGPUVirtualAddress()));
                     // Looked-at ranges keep their hashes for the next declared write.
                     let mode = if first.lazy || flown && !first.picked { 2 } else { 1 };
+                    // The ring's share of the compare passes, from the same ranges
+                    // (batched, any ring range's group pass count is an upper
+                    // bound).
+                    let mut ring_passes = 0u64;
+                    let mut ring_any = false;
+                    if crate::shadow::l0_ring_count() {
+                        for r in group.iter().filter(|r| r.compared) {
+                            if shadow.l0_ring_pieces(r.span.from as usize, r.span.to as usize) > 0 {
+                                ring_any = true;
+                                if !batched {
+                                    ring_passes += u64::from(
+                                        r.span.pieces.div_ceil(D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION),
+                                    );
+                                }
+                            }
+                        }
+                    }
                     let passes = record_card_passes(
                         list, compared.map(|r| (&r.span, r.at)), shadow.card_hash_size() as u32, mode, batched,
                     );
                     CARD_PASSES[2].fetch_add(passes, Ordering::Relaxed);
+                    if ring_any {
+                        crate::shadow::l0_ring_add(
+                            crate::shadow::ring_stat::COMPARE_PASSES,
+                            if batched { passes } else { ring_passes },
+                        );
+                    }
                 }
                 list.Close()?;
                 list.cast()
@@ -10032,6 +10094,12 @@ impl Host {
                         }
                     }
                     crate::shadow::CARD_STATS[2].fetch_add(u64::from(r.span.pieces), Ordering::Relaxed);
+                    if crate::shadow::l0_ring_count() {
+                        let n = r.shadow.l0_ring_pieces(r.span.from as usize, r.span.to as usize);
+                        if n > 0 {
+                            crate::shadow::l0_ring_add(crate::shadow::ring_stat::COMPARE_PIECES, u64::from(n));
+                        }
+                    }
                 }
             }
         }
@@ -10221,6 +10289,21 @@ impl Host {
         }
         COPY_BACK_WAIT[0].fetch_add(us, Ordering::Relaxed);
         COPY_BACK_WAIT[1].fetch_add(total, Ordering::Relaxed);
+        if crate::shadow::l0_ring_count() {
+            let (mut ring_pieces, mut ring_bytes) = (0u64, 0u64);
+            for (shadow, lo, hi, _) in &pieces {
+                if shadow.l0_ring_covers(*lo, *hi) {
+                    ring_pieces += 1;
+                    ring_bytes += (hi - lo) as u64;
+                }
+            }
+            if ring_pieces > 0 {
+                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_PIECES, ring_pieces);
+                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_BYTES, ring_bytes);
+                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_WAITS, 1);
+                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_US, us);
+            }
+        }
         if crate::allocclass::verifying() {
             // SAFETY: the mapping of the fetched bytes, `total` of them; the
             // copy into it has run.
@@ -10249,10 +10332,17 @@ impl Host {
                     for run in pieces[jobs[j].clone()].chunk_by(|a, b| std::sync::Arc::ptr_eq(&a.0, &b.0)) {
                         let addressed: Vec<(usize, usize, usize)> =
                             run.iter().map(|(_, lo, hi, at)| (*lo, *hi, data + *at as usize)).collect();
+                        let shadow = &run[0].0;
+                        let (ring_pieces, ring_bytes, all_bytes) = crate::shadow::ring_of(shadow, &addressed);
+                        let began = (ring_pieces > 0).then(std::time::Instant::now);
                         // SAFETY: the mapping of the fetched bytes, `total` of
                         // them; the copy into it has run, and the next waits
                         // for this call.
-                        put.fetch_add(unsafe { run[0].0.land_card(&addressed, after, &mut notes) }, Ordering::Relaxed);
+                        let merged = unsafe { shadow.land_card(&addressed, after, &mut notes) };
+                        put.fetch_add(merged, Ordering::Relaxed);
+                        if let Some(began) = began {
+                            crate::shadow::ring_landed(ring_pieces, ring_bytes, all_bytes, merged, began.elapsed().as_micros() as u64);
+                        }
                     }
                 } else {
                     // `flight`: a run per copy and per sends merged behind.
@@ -10260,8 +10350,15 @@ impl Host {
                     for run in job.chunk_by(|&a, &b| std::sync::Arc::ptr_eq(&pieces[a].0, &pieces[b].0) && merged_after[a] == merged_after[b]) {
                         let addressed: Vec<(usize, usize, usize)> =
                             run.iter().map(|&i| (pieces[i].1, pieces[i].2, data + pieces[i].3 as usize)).collect();
+                        let shadow = &pieces[run[0]].0;
+                        let (ring_pieces, ring_bytes, all_bytes) = crate::shadow::ring_of(shadow, &addressed);
+                        let began = (ring_pieces > 0).then(std::time::Instant::now);
                         // SAFETY: as above.
-                        put.fetch_add(unsafe { pieces[run[0]].0.land_card(&addressed, merged_after[run[0]], &mut notes) }, Ordering::Relaxed);
+                        let merged = unsafe { shadow.land_card(&addressed, merged_after[run[0]], &mut notes) };
+                        put.fetch_add(merged, Ordering::Relaxed);
+                        if let Some(began) = began {
+                            crate::shadow::ring_landed(ring_pieces, ring_bytes, all_bytes, merged, began.elapsed().as_micros() as u64);
+                        }
                     }
                 }
                 notes.flush();
@@ -10280,7 +10377,11 @@ impl Host {
                 // the copy into it has run.
                 let gpu = unsafe { std::slice::from_raw_parts((data + *at as usize) as *const u8, hi - lo) };
                 let after = merged_after.get(i).copied().unwrap_or(after);
+                let began = shadow.l0_ring_begin(*lo, *lo + gpu.len());
                 let merged = shadow.card_merge_relay(*lo, gpu, after, &mut title);
+                if let Some(began) = began {
+                    shadow.l0_ring_note(gpu.len(), merged, began.elapsed().as_micros() as u64);
+                }
                 shadow.walls_merged(gpu.len(), merged);
                 written += merged as u64;
             }
@@ -10524,6 +10625,12 @@ impl Host {
                 }
             }
             crate::shadow::CARD_STATS[2].fetch_add(u64::from(r.span.pieces), Ordering::Relaxed);
+            if crate::shadow::l0_ring_count() {
+                let n = r.shadow.l0_ring_pieces(r.span.from as usize, r.span.to as usize);
+                if n > 0 {
+                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::COMPARE_PIECES, u64::from(n));
+                }
+            }
         }
         let mut written = vec![0usize; plan.ranges.len()];
         if !pieces.is_empty() {
@@ -10576,6 +10683,22 @@ impl Host {
             }
             COPY_BACK_WAIT[0].fetch_add(waiting.elapsed().as_micros() as u64, Ordering::Relaxed);
             COPY_BACK_WAIT[1].fetch_add(total, Ordering::Relaxed);
+            let us = waiting.elapsed().as_micros() as u64;
+            if crate::shadow::l0_ring_count() {
+                let (mut ring_pieces, mut ring_bytes) = (0u64, 0u64);
+                for &(i, lo, hi, _) in &pieces {
+                    if plan.ranges[i].shadow.l0_ring_covers(lo, hi) {
+                        ring_pieces += 1;
+                        ring_bytes += (hi - lo) as u64;
+                    }
+                }
+                if ring_pieces > 0 {
+                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_PIECES, ring_pieces);
+                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_BYTES, ring_bytes);
+                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_WAITS, 1);
+                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_US, us);
+                }
+            }
             if crate::allocclass::verifying() {
                 // SAFETY: the mapping of the fetched bytes; the copy into it has run.
                 attr_verify(pieces.iter().map(|&(i, lo, hi, at)| {
@@ -10602,7 +10725,11 @@ impl Host {
                                 // the copy into it has run, and the caller
                                 // waits for this job.
                                 let gpu = unsafe { std::slice::from_raw_parts((fetched + at as usize) as *const u8, hi - lo) };
+                                let began = shadow.l0_ring_begin(lo, lo + gpu.len());
                                 let merged = shadow.card_merge(lo, gpu, &mut title);
+                                if let Some(began) = began {
+                                    shadow.l0_ring_note(gpu.len(), merged, began.elapsed().as_micros() as u64);
+                                }
                                 shadow.walls_merged(gpu.len(), merged);
                                 counts[i].fetch_add(merged, Ordering::Relaxed);
                             }
@@ -10619,8 +10746,13 @@ impl Host {
                     // SAFETY: the mapping of the fetched bytes, `total` of
                     // them; the copy into it has run.
                     let gpu = unsafe { std::slice::from_raw_parts((*data + at as usize) as *const u8, hi - lo) };
-                    let merged = plan.ranges[i].shadow.card_merge(lo, gpu, &mut title);
-                    plan.ranges[i].shadow.walls_merged(gpu.len(), merged);
+                    let shadow = &plan.ranges[i].shadow;
+                    let began = shadow.l0_ring_begin(lo, lo + gpu.len());
+                    let merged = shadow.card_merge(lo, gpu, &mut title);
+                    if let Some(began) = began {
+                        shadow.l0_ring_note(gpu.len(), merged, began.elapsed().as_micros() as u64);
+                    }
+                    shadow.walls_merged(gpu.len(), merged);
                     written[i] += merged;
                 }
             }

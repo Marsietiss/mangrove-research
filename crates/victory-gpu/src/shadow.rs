@@ -1072,6 +1072,14 @@ pub(crate) struct L0Dma {
     /// is GPU read-only, and only those subranges go straight (the per-run
     /// gate [`l0_run_allowed`]); kept so the gate can tell.
     pub(crate) allow_uav: bool,
+    /// The copy's source is declared provably immutable: never rewritten
+    /// between a run's layout and its flight's fence. Set only by an explicit
+    /// declaration ([`Shadow::declare_l0_stable`]); nothing in tree is known
+    /// stable (EPOCH-1-REFUTE-A P0-1: `memclass` is protection, `written` and
+    /// the write watch are history). The epoch classifier
+    /// ([`l0_epoch_class`]) admits a direct run only for it; mutable and
+    /// unknown fail closed to the snapshot path.
+    pub(crate) stable: AtomicBool,
 }
 
 /// The heap opened on the title memory and the buffer placed in it
@@ -1118,6 +1126,95 @@ pub(crate) static L0_FALLBACK: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7]
 /// Let-gos of a heap, and the ones that timed out waiting for the card, since
 /// the start.
 pub(crate) static L0_LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// `VICTORY_L0_RING_COUNT` (`VICTORY_LOW_L0_DMA` on, default off): the
+/// compare, fetch, copy-back and landing work that lies in an opened L0
+/// heap's OWN span (the per-run ring), counted so the ownership trim's value
+/// on the ring can be measured before it is built (EPOCH-1-REFUTE-B P1-1).
+/// Off: no counting, no line, the old path unchanged.
+pub(crate) mod ring_stat {
+    /// Hash passes over the ring's span (after ranges were sent up) and the
+    /// pieces they hashed.
+    pub(crate) const HASH_PASSES: usize = 0;
+    pub(crate) const HASH_PIECES: usize = 1;
+    /// Compare passes and the pieces they compared over the ring's span.
+    pub(crate) const COMPARE_PASSES: usize = 2;
+    pub(crate) const COMPARE_PIECES: usize = 3;
+    /// Pieces fetched back from the card that lie in the ring, their bytes,
+    /// and the fetches (waits) that included them and their microseconds.
+    pub(crate) const FETCH_PIECES: usize = 4;
+    pub(crate) const FETCH_BYTES: usize = 5;
+    pub(crate) const FETCH_WAITS: usize = 6;
+    pub(crate) const FETCH_US: usize = 7;
+    /// Pieces the landing merged from the ring's span, their fetched bytes,
+    /// the bytes actually put into title memory (the copy-back), and the
+    /// microseconds merging them.
+    pub(crate) const LAND_PIECES: usize = 8;
+    pub(crate) const LAND_BYTES: usize = 9;
+    pub(crate) const LAND_MERGED: usize = 10;
+    pub(crate) const LAND_US: usize = 11;
+    pub(crate) const COUNT: usize = 12;
+}
+
+/// [`ring_stat`] counters, since the last frame line.
+pub(crate) static L0_RING: [AtomicU64; ring_stat::COUNT] = [const { AtomicU64::new(0) }; ring_stat::COUNT];
+
+/// Whether [`L0_RING`] is counted (`VICTORY_L0_RING_COUNT=1`; read once).
+pub(crate) fn l0_ring_count() -> bool {
+    #[cfg(test)]
+    if let Some(on) = L0_RING_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| low_l0_dma() && std::env::var_os("VICTORY_L0_RING_COUNT").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`l0_ring_count`] for this thread.
+    pub(crate) static L0_RING_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Adds `n` to a [`ring_stat`] counter, when the count is on.
+#[inline]
+pub(crate) fn l0_ring_add(which: usize, n: u64) {
+    if l0_ring_count() {
+        L0_RING[which].fetch_add(n, Ordering::Relaxed);
+    }
+}
+
+/// Of a landing run's pieces `(lo, hi, bytes)`, how many lie in `shadow`'s
+/// ring span, their bytes, and the run's bytes: (ring pieces, ring bytes,
+/// all bytes). `(0, 0, 0)` when the count is off.
+pub(crate) fn ring_of(shadow: &Shadow, pieces: &[(usize, usize, usize)]) -> (u64, usize, usize) {
+    if !l0_ring_count() {
+        return (0, 0, 0);
+    }
+    let (mut ring_pieces, mut ring_bytes, mut all_bytes) = (0u64, 0usize, 0usize);
+    for &(lo, hi, _) in pieces {
+        all_bytes += hi.saturating_sub(lo);
+        if shadow.l0_ring_covers(lo, hi) {
+            ring_pieces += 1;
+            ring_bytes += hi.saturating_sub(lo);
+        }
+    }
+    (ring_pieces, ring_bytes, all_bytes)
+}
+
+/// Attributes a landing run to the ring: its ring pieces and bytes, and
+/// `merged` bytes put into title memory split by the ring's share of the
+/// run's bytes (the merge is one call for the run; the split is an
+/// estimate, the line says so).
+pub(crate) fn ring_landed(pieces: u64, bytes: usize, all: usize, merged: u64, us: u64) {
+    if !l0_ring_count() || pieces == 0 {
+        return;
+    }
+    l0_ring_add(ring_stat::LAND_PIECES, pieces);
+    l0_ring_add(ring_stat::LAND_BYTES, bytes as u64);
+    let share = if all > 0 { merged * (bytes as u64) / (all as u64) } else { 0 };
+    l0_ring_add(ring_stat::LAND_MERGED, share);
+    l0_ring_add(ring_stat::LAND_US, us);
+}
 
 /// Submissions whose direct runs are laid out but not yet recorded
 /// ([`crate::host::send`]): `l0_dma_let_go` marks the heap gone and waits for
@@ -1203,6 +1300,7 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                 off: 0,
                 span_len: len,
                 allow_uav,
+                stable: AtomicBool::new(false),
             })
         }
         Err(whole) => {
@@ -1252,6 +1350,7 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                         off: cand_start - start,
                         span_len: cand_len,
                         allow_uav,
+                        stable: AtomicBool::new(false),
                     })
                 }
                 Err(None) => {
@@ -1403,6 +1502,38 @@ fn l0_run_allowed(
         && (to as u64) <= len
         && (from as u64) >= off
         && (to as u64) <= off.saturating_add(span_len)
+}
+
+/// `VICTORY_L0_EPOCH_CLASS=1` (default off): the epoch classifier gates the
+/// direct send. PB-23 says every direct copy must consume its submission
+/// epoch's bytes; a source the title may rewrite between the layout and the
+/// flight's fence does not, so only a source explicitly declared immutable
+/// may go straight (EPOCH-1-REFUTE-A P0-1: no reuse metadata exists in tree,
+/// so the declaration is the only source of truth and mutable is the
+/// default). Off: today's route, byte-identical.
+pub(crate) fn l0_epoch_class() -> bool {
+    #[cfg(test)]
+    if let Some(on) = L0_CLASS_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_L0_EPOCH_CLASS").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`l0_epoch_class`] for this thread
+    /// (the `L0_IN_TEST` pattern).
+    pub(crate) static L0_CLASS_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The classifier rule, pure for its test: a run may go straight from the
+/// title's memory only from a source declared immutable. Mutable and unknown
+/// fail closed to the snapshot path. This is the predicate
+/// [`Shadow::card_l0_dma_allows`] uses (REFUTE B P1-3: one predicate, not a
+/// parallel copy), and the card canary drives the same one.
+pub(crate) fn l0_epoch_permits(stable: bool) -> bool {
+    stable
 }
 
 /// Whether the title's protection for `[start + from, start + to)` says the
@@ -7800,6 +7931,64 @@ impl Shadow {
         self.card.as_ref().is_some_and(|c| c.l0_dma.is_some())
     }
 
+    /// `VICTORY_L0_EPOCH_CLASS`: declare this copy's L0 source provably
+    /// immutable. Only an explicit declaration says so; nothing in tree is
+    /// known stable (REFUTE A P0-1), so without it the classifier refuses the
+    /// direct send and the run goes the snapshot way. Used by the tests and
+    /// by any future source a runtime guarantee proves (WT-A1).
+    #[allow(dead_code, reason = "the classifier's test and a future proven-stable source (WT-A1) declare it")]
+    pub(crate) fn declare_l0_stable(&self) {
+        if let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) {
+            l0.stable.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The opened L0 heap's span in this copy's offsets (`off ..
+    /// off + span_len`), if it has one: the per-run ring the direct runs are
+    /// read from. `None` for a copy with no heap.
+    #[inline]
+    pub(crate) fn l0_ring_span(&self) -> Option<(usize, usize)> {
+        let l0 = self.card.as_ref()?.l0_dma.as_ref()?;
+        Some((l0.off as usize, (l0.off + l0.span_len) as usize))
+    }
+
+    /// Whether offsets `[from, to)` of this copy lie in the opened L0 heap's
+    /// span: the ring attribution's one test.
+    #[inline]
+    pub(crate) fn l0_ring_covers(&self, from: usize, to: usize) -> bool {
+        self.l0_ring_span().is_some_and(|(a, b)| from < b && a < to)
+    }
+
+    /// Of a card span, how many 64 KiB pieces lie in the opened L0 heap's
+    /// span (the pieces cut as the compare cuts them), for [`ring_stat`].
+    pub(crate) fn l0_ring_pieces(&self, from: usize, to: usize) -> u32 {
+        let Some((a, b)) = self.l0_ring_span() else {
+            return 0;
+        };
+        let (from, to) = (from.max(a), to.min(b));
+        if from >= to || to > self.len as usize {
+            return 0;
+        }
+        pieces_of(self.start as usize, from, to).len() as u32
+    }
+
+    /// Starts the timing of a landing of `[lo, hi)` when the count is on and
+    /// the piece lies in the ring; [`Shadow::l0_ring_note`] finishes it.
+    #[inline]
+    pub(crate) fn l0_ring_begin(&self, lo: usize, hi: usize) -> Option<std::time::Instant> {
+        (l0_ring_count() && lo < hi && self.l0_ring_covers(lo, hi)).then(std::time::Instant::now)
+    }
+
+    /// Attributes a landing of `bytes` fetched into, of which `merged` were
+    /// put into title memory, at `us` microseconds, to the ring.
+    #[inline]
+    pub(crate) fn l0_ring_note(&self, bytes: usize, merged: usize, us: u64) {
+        l0_ring_add(ring_stat::LAND_PIECES, 1);
+        l0_ring_add(ring_stat::LAND_BYTES, bytes as u64);
+        l0_ring_add(ring_stat::LAND_MERGED, merged as u64);
+        l0_ring_add(ring_stat::LAND_US, us);
+    }
+
     /// `VICTORY_LOW_L0_DMA`, record: the runs were laid out to go straight
     /// from the title's memory, but the heap was gone when the submission was
     /// recorded (a let-go timed out, or the run went back to views first).
@@ -7850,19 +8039,26 @@ impl Shadow {
         // ordinary read-only buffer takes the `!allow_uav && !written` branch,
         // so the memclass record is not consulted for it (the common case).
         let gpu_ro = l0.allow_uav && range_is_gpu_readonly(self.start, from, to);
-        l0_run_allowed(
-            has_heap,
-            l0.allow_uav,
-            self.changes_only.load(Ordering::Relaxed),
-            send_changed(),
-            self.written.load(Ordering::Relaxed),
-            gpu_ro,
-            from,
-            to,
-            self.len,
-            l0.off,
-            l0.span_len,
-        )
+        // `VICTORY_L0_EPOCH_CLASS`: PB-23. A source the title may rewrite
+        // between the layout and the flight's fence does not carry its
+        // submission epoch, so it fails closed to the snapshot path; only an
+        // explicit declaration ([`Shadow::declare_l0_stable`]) admits it.
+        // Off: today's route, byte-identical.
+        let epoch_ok = !l0_epoch_class() || l0_epoch_permits(l0.stable.load(Ordering::Relaxed));
+        epoch_ok
+            && l0_run_allowed(
+                has_heap,
+                l0.allow_uav,
+                self.changes_only.load(Ordering::Relaxed),
+                send_changed(),
+                self.written.load(Ordering::Relaxed),
+                gpu_ro,
+                from,
+                to,
+                self.len,
+                l0.off,
+                l0.span_len,
+            )
     }
 
     /// Of a copy in the card's memory: where its CPU side is.
@@ -12793,6 +12989,7 @@ mod l0_dma_tests {
                 off: 0,
                 span_len: bytes as u64,
                 allow_uav: false,
+                stable: AtomicBool::new(false),
             }),
             before: std::sync::OnceLock::new(),
             before_lock: Mutex::default(),
@@ -12867,6 +13064,169 @@ mod l0_dma_tests {
         (Arc::new(shadow), rig)
     }
 
+    /// This thread's [`l0_epoch_class`] set to `on`; put back when dropped.
+    struct Class;
+
+    impl Class {
+        fn set(on: bool) -> Class {
+            L0_CLASS_IN_TEST.set(Some(on));
+            Class
+        }
+    }
+
+    impl Drop for Class {
+        fn drop(&mut self) {
+            L0_CLASS_IN_TEST.set(None);
+        }
+    }
+
+    /// This thread's [`l0_ring_count`] on; put back when dropped.
+    struct RingCount;
+
+    impl RingCount {
+        fn set() -> RingCount {
+            L0_RING_IN_TEST.set(Some(true));
+            RingCount
+        }
+    }
+
+    impl Drop for RingCount {
+        fn drop(&mut self) {
+            L0_RING_IN_TEST.set(None);
+        }
+    }
+
+    /// The epoch classifier (EPOCH-COUNT-1, SCOPE 2; MUST FAIL each way),
+    /// driven through `card_l0_dma_allows`, the gate production uses:
+    /// - with the class on, a MUTABLE source (the default: nothing declared)
+    ///   is NOT admitted (fail closed to the snapshot path); a source
+    ///   declared immutable IS (the positive control);
+    /// - with the class off, the mutable source takes today's route
+    ///   (byte-identical: zero routing change);
+    /// - a run outside the heap span is refused either way.
+    /// The pure predicate is the one `card_l0_dma_allows` calls (REFUTE B
+    /// P1-3), not a parallel copy.
+    #[test]
+    fn epoch_classifier_admits_only_a_stable_source() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let base = one_run(MIB);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        let l0 = |stable: bool| L0Dma {
+            slot: Mutex::new(None),
+            gone: AtomicBool::new(false),
+            bias: 0,
+            off: 0,
+            span_len: MIB as u64,
+            allow_uav: false,
+            stable: AtomicBool::new(stable),
+        };
+        let (shadow, rig) = carded_shadow(&device, base, MIB, l0(false));
+        let (declared, rig2) = carded_shadow(&device, base, MIB, l0(false));
+        declared.declare_l0_stable();
+        // The rule itself: mutable is not a licence.
+        assert!(!l0_epoch_permits(false), "a mutable source is never a stable one");
+        assert!(l0_epoch_permits(true), "the immutable positive");
+        let _class = Class::set(true);
+        assert!(
+            !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL if a mutable source is admitted to live L0: PB-23 needs the future, not the past"
+        );
+        assert!(
+            declared.card_l0_dma_allows(0, 4096),
+            "MUST FAIL if a declared-immutable source is excluded from L0 (positive control)"
+        );
+        assert!(!shadow.card_l0_dma_allows(MIB as usize, MIB as usize + 4096), "outside the heap's span, refused");
+        drop(_class);
+        let _off = Class::set(false);
+        assert!(
+            shadow.card_l0_dma_allows(0, 4096),
+            "with the class off, today's route stands: the mutable source still goes straight, byte-identical"
+        );
+        drop(_off);
+        drop(shadow);
+        drop(declared);
+        drop(rig);
+        drop(rig2);
+        crate::title_memory_low_private_run(base, MIB, false);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go after its shadows were dropped");
+    }
+
+    /// The ring attribution (EPOCH-COUNT-1, SCOPE 1): the span is the opened
+    /// heap's own run, not the whole buffer; pieces are cut as the compare
+    /// cuts them; and a landing in the span is counted, one outside it is
+    /// not. MUST FAIL if the attribution used the whole buffer (the trim's
+    /// value would be read on the wrong domain).
+    #[test]
+    fn ring_attribution_counts_only_the_opened_span() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = 32 * MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let (shadow, rig) = carded_shadow(
+            &device,
+            base,
+            bytes,
+            L0Dma {
+                slot: Mutex::new(None),
+                gone: AtomicBool::new(false),
+                bias: 0,
+                off: (16 * MIB) as u64,
+                span_len: (16 * MIB) as u64,
+                allow_uav: false,
+                stable: AtomicBool::new(false),
+            },
+        );
+        assert_eq!(shadow.l0_ring_span(), Some((16 * MIB, 32 * MIB)), "the per-run heap's own span");
+        assert!(shadow.l0_ring_covers(16 * MIB, 16 * MIB + 4096), "inside the opened span");
+        assert!(!shadow.l0_ring_covers(0, 4096), "the buffer's first run is outside it");
+        assert!(!shadow.l0_ring_covers(16 * MIB - 1, 16 * MIB), "an empty intersection is not the ring");
+        assert_eq!(
+            shadow.l0_ring_pieces(16 * MIB, 32 * MIB),
+            pieces_of(base, 16 * MIB, 32 * MIB).len() as u32,
+            "pieces cut as the compare cuts them"
+        );
+        assert_eq!(shadow.l0_ring_pieces(0, 16 * MIB), 0, "no pieces outside the span");
+        let _count = RingCount::set();
+        let before = L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed);
+        let merged = L0_RING[ring_stat::LAND_MERGED].load(Ordering::Relaxed);
+        let bytes_before = L0_RING[ring_stat::LAND_BYTES].load(Ordering::Relaxed);
+        assert!(shadow.l0_ring_begin(16 * MIB, 16 * MIB + 4096).is_some(), "a landing in the ring is timed");
+        assert!(shadow.l0_ring_begin(0, 4096).is_none(), "a landing outside it is not");
+        shadow.l0_ring_note(4096, 10, 5);
+        assert_eq!(L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed), before + 1);
+        assert_eq!(L0_RING[ring_stat::LAND_BYTES].load(Ordering::Relaxed), bytes_before + 4096);
+        assert_eq!(L0_RING[ring_stat::LAND_MERGED].load(Ordering::Relaxed), merged + 10);
+        drop(_count);
+        let fixed = L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed);
+        shadow.l0_ring_note(4096, 10, 5);
+        assert_eq!(L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed), fixed, "off: no counting");
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go after its shadow was dropped");
+    }
+
     /// T7 (REFUTE A P0-2), a HELPER test (S2-REVIEW-1 P2-1): the target
     /// helpers are FINISHED >= STARTED + queued, NOT `landed_ticket`
     /// (FINISHED minus the bury lag), and a stub wait over them returns at
@@ -12933,6 +13293,7 @@ mod l0_dma_tests {
                 off: 0,
                 span_len: MIB as u64,
                 allow_uav: false,
+                stable: AtomicBool::new(false),
             },
         );
         assert!(shadow.card_l0_dma().is_none(), "the heap is gone");
