@@ -48,6 +48,7 @@
 //! waits under a lock of ours other than the book's own, which no landing
 //! needs; the card's landings take neither.
 
+pub(crate) mod count;
 pub(crate) mod probe;
 
 use std::collections::VecDeque;
@@ -65,6 +66,11 @@ const KEPT: usize = 16;
 pub(crate) trait Card {
     /// Things of the line landed so far (`u64::MAX`: everything).
     fn landed(&self) -> u64;
+    /// [`Card::landed`] without ever blocking the caller: `None` if the card
+    /// would have made it wait (`VICTORY_PACE_COUNT` reads only this).
+    fn try_landed(&self) -> Option<u64> {
+        Some(self.landed())
+    }
     /// Waits until `mark` things have landed, or `until`: whether they have.
     fn wait_landed(&self, mark: u64, until: Instant) -> bool;
 }
@@ -577,6 +583,10 @@ impl Card for HostCard {
         crate::host::landed_items()
     }
 
+    fn try_landed(&self) -> Option<u64> {
+        crate::host::landed_items_try()
+    }
+
     fn wait_landed(&self, mark: u64, until: Instant) -> bool {
         crate::host::wait_landed(mark, until.saturating_duration_since(Instant::now()))
     }
@@ -587,12 +597,14 @@ pub(crate) fn called(frame: u64, token: u64) {
     let thread = thread_id();
     let _ = THREADS[2].compare_exchange(0, thread, Relaxed, Relaxed);
     BOOK.called(frame, token, thread, crate::frame::current());
+    count::present(token);
 }
 
 /// Frame `frame`'s present was handed to the card, landed at `mark` (the
 /// first record stands).
 pub(crate) fn sent(frame: u64, mark: u64) {
     BOOK.sent(frame, mark);
+    count::looked();
 }
 
 /// A flight of the title's frame `frame` entered the line, landed at `mark`;
@@ -604,6 +616,10 @@ pub(crate) fn flight(frame: u64, mark: u64, writes: bool) {
 /// The title's frame wait, on its thread, before the clock: an origin wait
 /// about to hand out token `next` (`gate`), or a flip wait (`flip`).
 pub(crate) fn frame_wait(origin: bool, next: u64) {
+    // `VICTORY_PACE_COUNT`: look at the card as this origin begins (off: one read).
+    if origin {
+        count::begin(next);
+    }
     let thread = thread_id();
     let _ = THREADS[usize::from(!origin)].compare_exchange(0, thread, Relaxed, Relaxed);
     let until = Instant::now() + MOST;
@@ -624,12 +640,17 @@ pub(crate) fn frame_wait(origin: bool, next: u64) {
     };
     tracing::debug!(target: "victory_gpu::frame", origin, frame = h.frame, mark = h.mark, us = h.us, gave_up = h.gave_up, "frame wait held on the card");
     STATS.record(origin, &h, crate::pipeline::held_or_loading);
+    if origin && h.gave_up {
+        count::gave_up();
+    }
 }
 
 /// For the frame line.
 pub(crate) fn line(frames: f64) {
     let per = |a: &AtomicU64| a.swap(0, Relaxed) as f64 / frames.max(1.0);
     let take = |a: &AtomicU64| a.swap(0, Relaxed);
+    // (Taken here, before the format below, for `count::line`.)
+    let unmatched = BOOK.unmatched.swap(0, Relaxed);
     let [o, f] = &STATS.waits;
     let (ow, fw) = (take(&o[WAITS]), take(&f[WAITS]));
     let ms = |us: u64, n: u64| us as f64 / 1000.0 / n.max(1) as f64;
@@ -665,7 +686,7 @@ pub(crate) fn line(frames: f64) {
         take(&f[GAVE_UP_HELD]),
         per(&f[NOTHING]),
         BOOK.late.swap(0, Relaxed),
-        BOOK.unmatched.swap(0, Relaxed),
+        unmatched,
         THREADS[0].load(Relaxed),
         THREADS[1].load(Relaxed),
         THREADS[2].load(Relaxed),
@@ -684,6 +705,7 @@ pub(crate) fn line(frames: f64) {
         per(&KINDS[6]),
     );
     probe::line(frames);
+    count::line(frames, unmatched);
 }
 
 #[cfg(test)]
@@ -1273,5 +1295,279 @@ mod tests {
         assert!(crate::host::modmenu::SWITCHES.iter().any(|s| s.name == "frame_throttle"
             && s.var == "VICTORY_FRAME_THROTTLE"
             && s.choices == crate::perf::FRAME_THROTTLE_CHOICES));
+    }
+
+    // ---- `VICTORY_PACE_COUNT` (throttle/count.rs): count only. ----
+
+    /// The tests that use the process-global count (the hooks) one at a time.
+    static GLOBAL_COUNT: Mutex<()> = Mutex::new(());
+
+    fn ret(ok: bool, token: u64) -> count::Return {
+        count::Return { ok, handed: true, flag_token: true, timeout_ms: 0, token }
+    }
+
+    /// One turn of a title that polls the origin (time-out 0, token on
+    /// time-out) and presents with that token (frame == token); the lane
+    /// records the present.
+    fn poll_turn(c: &count::Count, book: &Book, card: &Fake, next: u64, ok: bool, at: Instant) {
+        let s = c.origin_begin(book, card, next, at);
+        c.origin_done(book, s, ret(ok, next), card.try_landed());
+        book.called(next, next, 7, next);
+        book.sent(next, next * 10);
+        c.present(book, card, next, at);
+    }
+
+    /// A card whose line lock is always held: any blocking read is a bug.
+    struct Busy;
+
+    impl Card for Busy {
+        fn landed(&self) -> u64 {
+            panic!("the count blocked on the card's line lock");
+        }
+
+        fn try_landed(&self) -> Option<u64> {
+            None
+        }
+
+        fn wait_landed(&self, _: u64, _: Instant) -> bool {
+            panic!("the count waited");
+        }
+    }
+
+    /// GX-A21/A23: a card that is behind (nothing landed, P = 3) makes the
+    /// polling title's origin return S_FALSE with a token and its present
+    /// carry an early token; both are counted, and the would-hold time of
+    /// each early present is closed once its frame T-P has landed. A counter
+    /// that does nothing fails every assertion here.
+    #[test]
+    fn pace_count_sees_an_early_token() {
+        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
+        c.period_asked(3);
+        let t0 = Instant::now();
+        for f in 1..=5u64 {
+            poll_turn(&c, &book, &card, f, false, t0 + Duration::from_millis(f));
+        }
+        let (s, open, p, asked) = c.take();
+        assert!(s.false_token > 0, "S_FALSE with a token not counted");
+        assert_eq!((s.origins, s.false_token, s.ok, s.to_poll, s.flag_token), (5, 5, 0, 5, 5));
+        // Tokens 1..=3 have no frame T-P yet; 4 and 5 are early.
+        assert_eq!((s.handed, s.early, s.early_false, s.early_ok), (5, 2, 2, 0));
+        assert!(s.early_presents > 0, "early presents not counted");
+        assert_eq!((s.presents, s.early_presents, open, p, asked), (5, 2, 2, 3, true));
+        // Token 4 waits for frame 1 (mark 10), token 5 for frame 2 (mark 20).
+        card.land_to(10);
+        c.resolve(&book, &card, t0 + Duration::from_millis(40));
+        let (s, open, ..) = c.take();
+        assert_eq!((s.resolved, s.hold_us_sum, open), (1, 36_000, 1), "token 4 presented at +4 ms, frame 1 seen landed at +40");
+        card.land_to(20);
+        c.resolve(&book, &card, t0 + Duration::from_millis(50));
+        let (s, open, ..) = c.take();
+        assert_eq!((s.resolved, s.hold_us_sum, s.hold_us_max, open), (1, 45_000, 45_000, 0));
+    }
+
+    /// Exact run-ahead depth on a hand-built timeline (P = 3): newest token
+    /// out (next - 1) minus the newest present landed, at each origin.
+    #[test]
+    fn pace_count_depth_matches_a_known_timeline() {
+        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
+        c.period_asked(3);
+        let t0 = Instant::now();
+        for next in 1..=3u64 {
+            poll_turn(&c, &book, &card, next, true, t0);
+        }
+        card.land_to(10);
+        for next in 4..=5u64 {
+            poll_turn(&c, &book, &card, next, true, t0);
+        }
+        card.land_to(40);
+        poll_turn(&c, &book, &card, 6, true, t0);
+        let (s, ..) = c.take();
+        // Depths 0, 1, 2 | frame 1 landed: 2, 3 | frames 1-4 landed: 1.
+        assert_eq!((s.depth_sum, s.depth_max, s.depth_hist), (9, 3, [1, 2, 2, 1, 0]));
+        // Presents not landed at each origin: 0, 1, 2, 2, 3, 1.
+        assert_eq!((s.behind_sum, s.behind_max), (9, 3));
+        // Only token 5 went out with frame 2 (T-P) not landed.
+        assert_eq!((s.early, s.early_ok, s.ok), (1, 1, 6));
+        // The CP-A2 window: frame 1's direct runs, in the air when token 4 went out.
+        let c = count::Count::new();
+        c.period_asked(3);
+        c.l0_flight(1, 10, 4);
+        c.l0_flight(2, 20, 2);
+        let done = |c: &count::Count, t: u64, landed: u64| {
+            c.origin_done(&book, count::Sample::default(), ret(true, t), Some(landed));
+        };
+        done(&c, 3, 0);
+        assert_eq!(c.take().0.l0_hazard_runs, 0, "token 3 is not for a frame >= 1 + 3");
+        done(&c, 4, 0);
+        let s = c.take().0;
+        assert_eq!((s.l0_hazard_runs, s.l0_hazard_flights), (4, 1));
+        done(&c, 5, 20);
+        assert_eq!(c.take().0.l0_hazard_runs, 0, "frame 2 had landed when token 5 went out");
+    }
+
+    /// P0-1: the book's frames are the title's PRESENT count, the origin's
+    /// tokens its token count; a present carrying no origin token (overlay,
+    /// loading) must not shift depth or early by one. With frame == token
+    /// arithmetic the numbers below come out one lower (depth) and not early.
+    #[test]
+    fn pace_count_unmatched_present_does_not_shift() {
+        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
+        c.period_asked(2);
+        // (frame, token): frames 1 and 4 carry no origin token.
+        for (frame, token) in [(1u64, 0u64), (2, 1), (3, 2), (4, 0), (5, 3)] {
+            book.called(frame, token, 7, 3);
+            book.sent(frame, frame * 10);
+        }
+        assert_eq!(book.unmatched.load(Relaxed), 2);
+        let t0 = Instant::now();
+        // Frames 1 and 2 landed: the newest token landed is 1; token 2 (frame 3) is not.
+        card.land_to(20);
+        let sm = c.origin_begin(&book, &card, 4, t0);
+        assert_eq!((sm.target, sm.early), (2, true), "token 4 needs token 2's frame (3), which has not landed");
+        // Frames 1-3 landed: newest token landed 2.
+        card.land_to(30);
+        let sm = c.origin_begin(&book, &card, 4, t0);
+        assert_eq!((sm.target, sm.early), (2, false));
+        // Everything landed: newest token landed 3.
+        card.land_to(50);
+        let _ = c.origin_begin(&book, &card, 4, t0);
+        let (s, ..) = c.take();
+        assert_eq!((s.depth_sum, s.depth_max, s.depth_hist), (2 + 1, 2, [1, 1, 1, 0, 0]));
+        // The line says so, and says what it skips.
+        let line = count::text(&s, 0, 2, true, 1.0, 2, true);
+        assert!(line.contains("presents with no origin token 2") && line.contains("numbers invalid if > 0"), "{line}");
+    }
+
+    /// P1-1: the count never takes the card's blocking lock: a card that is
+    /// busy is skipped and the skip counted (the title's thread never waits).
+    #[test]
+    fn pace_count_never_blocks_on_a_busy_card() {
+        let (book, c) = (Book::new(), count::Count::new());
+        let t0 = Instant::now();
+        let sm = c.origin_begin(&book, &Busy, 4, t0);
+        c.origin_done(&book, sm, ret(true, 4), None);
+        c.present(&book, &Busy, 4, t0);
+        c.resolve(&book, &Busy, t0);
+        let s = c.take().0;
+        assert_eq!((s.origins, s.handed, s.presents, s.looks_skipped), (1, 1, 1, 4));
+        assert_eq!(s.depth_hist, [0; 5], "a skipped look makes no depth");
+    }
+
+    /// P1-2: without the relay the card reads as all-landed; the line says
+    /// it is blind instead of printing zeros as a measurement.
+    #[test]
+    fn pace_count_line_says_blind_without_relay() {
+        let s = count::Snapshot::default();
+        assert!(count::text(&s, 0, 3, false, 1.0, 0, false).contains("blind: no relay"));
+        let seen = count::text(&s, 0, 3, false, 1.0, 0, true);
+        assert!(!seen.contains("blind: no relay") && seen.contains("relay true"), "{seen}");
+        assert!(seen.contains("sampled at the BEGIN") && seen.contains("OUR clock's time-out") && seen.contains("upper bound of direct"));
+    }
+
+    /// P1-4: the L0 list is capped in frames, not flights: many flights of
+    /// one frame stay one entry with their runs summed, and a drop is counted.
+    #[test]
+    fn pace_count_l0_cap_is_in_frames_and_counted() {
+        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
+        c.period_asked(3);
+        book.called(5, 5, 7, 5);
+        book.sent(5, 50);
+        for m in 0..100u64 {
+            c.l0_flight(5, 100 + m, 1);
+        }
+        c.origin_done(&book, count::Sample::default(), ret(true, 8), Some(card.landed()));
+        let s = c.take().0;
+        assert_eq!((s.l0_runs, s.l0_hazard_runs, s.l0_hazard_flights, s.l0_dropped), (100, 100, 1, 0));
+        // 70 frames with no present yet: the cap (64) drops 6, counted.
+        for f in 1..=70u64 {
+            c.l0_flight(1000 + f, 1, 1);
+        }
+        assert_eq!(c.take().0.l0_dropped, 6);
+        // An open early present dropped by its cap is counted as well (review Q2).
+        let t0 = Instant::now();
+        for t in 1..=100u64 {
+            c.origin_done(&book, count::Sample { target: 1000, early: true }, ret(false, t), Some(0));
+            c.present(&book, &card, t, t0);
+        }
+        let (s, open, ..) = c.take();
+        assert_eq!((s.dropped_open, open), (36, 64));
+    }
+
+    /// P1-3: direct runs laid out by a submission that never flew are not
+    /// the next flight's: the next submit entry drops them and counts them;
+    /// both flight sites call `l0_flight`.
+    #[test]
+    fn pace_count_unflown_runs_are_not_the_next_flights() {
+        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
+        count::IN_TEST.set(Some(true));
+        let _ = count::global().take();
+        count::l0_laid_out(3); // a submission that returned before its flight
+        count::l0_reset(); // the next submit's entry
+        count::l0_laid_out(2);
+        count::l0_flight(9, 90); // its flight: only its own 2 runs
+        count::IN_TEST.set(None);
+        let s = count::global().take().0;
+        assert_eq!((s.l0_unflown, s.l0_runs), (3, 2));
+        count::global().take();
+    }
+
+    /// The hooks are wired: a title's origin wait (`frame_wait` then
+    /// `frame::wait`) and present (`called`, `sent`) move the count when it
+    /// is on. An unwired hook leaves these at zero.
+    #[test]
+    fn pace_count_hooks_are_wired() {
+        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
+        count::IN_TEST.set(Some(true));
+        let _ = count::global().take();
+        let null = std::ptr::null();
+        let mut token = 0u64;
+        // Origin, time-out 0, token on time-out (flags 2): handed either way.
+        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut token);
+        assert!(token > 0, "the origin handed no token");
+        called(1, token);
+        sent(1, 5);
+        count::IN_TEST.set(None);
+        let (s, ..) = count::global().take();
+        assert_eq!((s.origins, s.handed, s.presents, s.to_poll, s.flag_token), (1, 1, 1, 1, 1), "a hook is unwired: {s:?}");
+        count::global().take();
+    }
+
+    /// Off (the default): the hooks touch no state of the count, the book is
+    /// only read by the count, and the frame wait hands tokens as before.
+    #[test]
+    fn pace_count_off_changes_nothing() {
+        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
+        count::IN_TEST.set(Some(false));
+        frame_wait(true, 5);
+        frame_wait(false, 5);
+        count::begin(7);
+        count::done(false, true, true, 0, 7);
+        count::asked(3);
+        count::present(7);
+        count::looked();
+        count::l0_laid_out(4);
+        count::l0_reset();
+        count::l0_flight(1, 2);
+        called(1, 1);
+        sent(1, 5);
+        flight(1, 6, true);
+        line(1.0);
+        let null = std::ptr::null();
+        let (mut a, mut b) = (0u64, 0u64);
+        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut a);
+        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut b);
+        // (The token counter is process-global: other tests may advance it too.)
+        assert!(b > a, "tokens count frames as before");
+        assert!(count::global().untouched(), "off: the count's state was touched");
+        count::IN_TEST.set(None);
+        // Counting only reads the book and the card.
+        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
+        let t0 = Instant::now();
+        poll_turn(&c, &book, &card, 1, false, t0);
+        poll_turn(&c, &book, &card, 2, false, t0);
+        let st = book.lock();
+        assert_eq!((st.presents.len(), st.passed, st.flights.len()), (2, 0, 0));
+        drop(st);
+        assert_eq!((book.late.load(Relaxed), book.unmatched.load(Relaxed), card.landed()), (0, 0, 0));
     }
 }
