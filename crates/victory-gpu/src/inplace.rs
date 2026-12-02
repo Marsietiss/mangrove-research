@@ -484,7 +484,7 @@ pub(crate) fn views_gone(at: usize, len: usize) {
 pub(crate) fn any_view(start: usize, end: usize) -> bool {
     let v = views();
     start < end
-        && (v.views.range(..=start).next_back().is_some_and(|(base, view)| base + view.0 > start)
+        && (v.views.range(..=start).next_back().is_some_and(|(base, view)| *base + view.0 > start)
             || v.views.range(start..end).next().is_some())
 }
 
