@@ -18,6 +18,8 @@ use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObj
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
 
+use crate::perf::Live;
+
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
 pub(crate) fn pc_state(state: u32) -> u32 {
@@ -2065,6 +2067,150 @@ fn lazy_prelude() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_LAZY_PRELUDE").is_none_or(|v| v != "0"))
 }
+
+/// `prelude_shared_alloc` (`VICTORY_PRELUDE_SHARED_ALLOC`, default 0: every
+/// host list records its prelude into its own allocator, as before; `1`: all
+/// preludes recorded for one submission share ONE command allocator, and
+/// `Batch::add` keeps its last-key cache).
+///
+/// D3D12: an allocator may back any number of command lists as long as at
+/// most one of them is in the recording state at a time, and it is reset
+/// only after every list recorded from it has finished on the GPU. A
+/// submission's preludes are recorded on the submitting thread, one list
+/// after another ([`Host::submit`]); the shared allocator is then held by
+/// the submission's [`Flight`] (or until the synchronous wait returns) and
+/// returned to the pool on drop, which is only after that wait
+/// ([`SharedPreludeAlloc`]).
+pub(crate) static PRELUDE_SHARED_ALLOC: Live = Live::new(
+    "prelude_shared_alloc",
+    "VICTORY_PRELUDE_SHARED_ALLOC",
+    &["0", "1"],
+    "One command allocator for a submission's preludes and Batch::add's last-key cache (VICTORY_PRELUDE_SHARED_ALLOC)",
+);
+
+/// [`PRELUDE_SHARED_ALLOC`] in effect now.
+fn prelude_shared_alloc() -> bool {
+    PRELUDE_SHARED_ALLOC.now_text() == "1"
+}
+
+/// Command allocators kept for shared preludes, each returned only after the
+/// GPU finished every list recorded from it (bounded: what is in flight).
+static SHARED_PRELUDE_ALLOCS: Mutex<Vec<ID3D12CommandAllocator>> = Mutex::new(Vec::new());
+const SHARED_PRELUDE_ALLOCS_KEPT: usize = 32;
+
+/// One submission's shared prelude allocator: taken from the pool (or made)
+/// when the submission first needs a prelude, moved into the submission's
+/// [`Sent`] and then [`Flight`], and returned to the pool when that drops,
+/// which is only after the GPU finished every list recorded from it (a
+/// flight's landing, or the synchronous wait's return).
+struct SharedPreludeAlloc {
+    allocator: Option<ID3D12CommandAllocator>,
+    /// At most one list of this allocator is recording (D3D12); [`HostList::record_shared_prelude`]
+    /// keeps it so and a second one is refused rather than recorded.
+    recording: bool,
+}
+
+// SAFETY: D3D12 allocators are free-threaded; a shared allocator is owned by
+// the submitting thread while recording, then by the flight.
+unsafe impl Send for SharedPreludeAlloc {}
+
+impl SharedPreludeAlloc {
+    /// An allocator for a submission's preludes, reset and ready for its
+    /// first list; `None` (and the per-list path is used) if none can be had.
+    fn take() -> Option<Self> {
+        let kept = SHARED_PRELUDE_ALLOCS.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let allocator = match kept {
+            Some(allocator) => allocator,
+            None => {
+                let host = host()?;
+                // SAFETY: plain object creation.
+                match unsafe { host.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT) } {
+                    Ok(allocator) => allocator,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "no shared prelude allocator");
+                        return None;
+                    }
+                }
+            }
+        };
+        // SAFETY: a pooled allocator is given back only after the GPU
+        // finished every list recorded from it; a fresh one has none.
+        if let Err(e) = unsafe { allocator.Reset() } {
+            tracing::warn!(error = %e, "a shared prelude allocator did not reset");
+            return None;
+        }
+        PRELUDE_ALLOC_RESETS.fetch_add(1, Ordering::Relaxed);
+        Some(Self { allocator: Some(allocator), recording: false })
+    }
+
+    fn allocator(&self) -> Option<&ID3D12CommandAllocator> {
+        self.allocator.as_ref()
+    }
+
+    /// The one-list-at-a-time guard: false if a list of this allocator is
+    /// still recording. In production never false: `record` closes its list
+    /// before it returns, and `&mut self` keeps two callers apart.
+    fn begin_recording(&mut self) -> bool {
+        if self.recording {
+            return false;
+        }
+        self.recording = true;
+        true
+    }
+
+    fn end_recording(&mut self) {
+        self.recording = false;
+    }
+}
+
+impl Drop for SharedPreludeAlloc {
+    fn drop(&mut self) {
+        if let Some(allocator) = self.allocator.take() {
+            let mut kept = SHARED_PRELUDE_ALLOCS.lock().unwrap_or_else(|e| e.into_inner());
+            if kept.len() < SHARED_PRELUDE_ALLOCS_KEPT {
+                kept.push(allocator);
+            }
+            // Else dropped here: the GPU finished its lists (see the type).
+        }
+    }
+}
+
+/// A prelude's work: texture states moved for the twin copies, the copies,
+/// and the textures' states set to what the list starts with.
+struct HostPreludePlan {
+    to_copy: Vec<D3D12_RESOURCE_BARRIER>,
+    syncs: Vec<(
+        std::sync::Arc<crate::resource::HostTexture>,
+        std::sync::Arc<crate::resource::Twin>,
+        bool,
+    )>,
+    barriers: Vec<D3D12_RESOURCE_BARRIER>,
+}
+
+/// Records `plan` into an open prelude command list and closes it.
+fn record_prelude_commands(list: &ID3D12GraphicsCommandList, plan: &HostPreludePlan) -> windows::core::Result<()> {
+    PRELUDE_RECORDS.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `list` is open; the textures and twins the plan names are held
+    // by the list's owner until the flight that runs it landed.
+    unsafe {
+        if !plan.to_copy.is_empty() {
+            list.ResourceBarrier(&plan.to_copy);
+        }
+        for (depth, twin, colour) in &plan.syncs {
+            record_twin_copy(list, &depth.texture, twin, *colour);
+        }
+        if !plan.barriers.is_empty() {
+            list.ResourceBarrier(&plan.barriers);
+        }
+        list.Close()
+    }
+}
+
+/// Allocator resets (per list in the old path, per submission with the
+/// shared one) and preludes recorded, for the frame line
+/// (`VICTORY_PRELUDE_SHARED_ALLOC`).
+static PRELUDE_ALLOC_RESETS: AtomicU64 = AtomicU64::new(0);
+static PRELUDE_RECORDS: AtomicU64 = AtomicU64::new(0);
 
 /// Timestamps per list (diagnostics); commands past them are not timed.
 #[cfg(feature = "diagnostics")]
@@ -4248,6 +4394,9 @@ struct Sent {
     writes: Vec<(usize, crate::queue::Written, usize)>,
     /// Published ([`split_send`]): what the thread that sends it does.
     handoff: Option<Box<Handoff>>,
+    /// Its preludes' shared allocator (`VICTORY_PRELUDE_SHARED_ALLOC`), kept
+    /// until the flight lands ([`Flight::prelude_alloc`]).
+    prelude_alloc: Option<SharedPreludeAlloc>,
 }
 
 /// Whether a submission sent ahead is prepared by the line's thread and
@@ -4548,6 +4697,9 @@ struct Flight {
     /// The list of ours that ran ahead of them ([`card_steps`]).
     own: Option<card_steps::Taken>,
     texture_back_ranges: Vec<(usize, usize)>,
+    /// Its preludes' shared allocator (`VICTORY_PRELUDE_SHARED_ALLOC`):
+    /// dropped when the flight lands, after every list recorded from it ran.
+    prelude_alloc: Option<SharedPreludeAlloc>,
 }
 
 /// One thing in the line of what waits for the card, in order.
@@ -10178,6 +10330,9 @@ impl Host {
                     if let Some(own) = flight.own {
                         own.landed();
                     }
+                    // Its preludes ran with the flight: the shared allocator
+                    // may be reset by a later submission now.
+                    drop(flight.prelude_alloc);
                     let giving_back = burial::tables_began();
                     for detached in &mut flight.lists {
                         detached.release_tables();
@@ -10547,6 +10702,7 @@ impl Host {
                 back: sent.back,
                 own: sent.own,
                 texture_back_ranges: sent.texture_back_ranges,
+                prelude_alloc: sent.prelude_alloc,
             }));
             items.extend(sent.writes.into_iter().map(|(at, what, bytes)| Late::Write(at, what, bytes)));
             let most = *flying >= late_most();
@@ -10731,6 +10887,7 @@ impl Host {
                 back: sent.back,
                 own: sent.own,
                 texture_back_ranges: sent.texture_back_ranges,
+                prelude_alloc: sent.prelude_alloc,
             }));
             items.extend(sent.writes.into_iter().map(|(at, what, bytes)| Late::Write(at, what, bytes)));
             let mark = line.landed_items + line.taking + line.line.len() as u64;
@@ -10888,6 +11045,8 @@ impl Host {
                         if let Some(card) = flight.card {
                             self.card_done(card);
                         }
+                        // Its preludes ran with the flight (see the landing above).
+                        drop(flight.prelude_alloc);
                         for detached in &mut flight.lists {
                             detached.release_tables();
                             detached.release_scratch();
@@ -11494,7 +11653,12 @@ impl Host {
         let mut lists: Vec<Option<ID3D12CommandList>> = Vec::with_capacity(2 * runs.len());
         // Where each run's lists start in `lists`.
         let mut firsts = Vec::with_capacity(runs.len());
-        let mut batch = Batch::default();
+        let mut batch = Batch {
+            // `VICTORY_PRELUDE_SHARED_ALLOC`: the last-key cache of `add`
+            // with it (off: one hash lookup more per step, as before).
+            last_cache: prelude_shared_alloc(),
+            ..Batch::default()
+        };
         // (`VICTORY_CHEAP_PREP`: read once, for the whole submission.)
         if crate::perf::CHEAP_PREP.on() {
             batch.keyed = Some(Box::default());
@@ -11608,10 +11772,29 @@ impl Host {
         }
         lap.stage(crate::prepsplit::stage::FRONT);
         stage.next("submit: the lists' steps");
+        // `VICTORY_PRELUDE_SHARED_ALLOC`: one allocator for all preludes of
+        // this submission, made when the first list needs one (`None` until
+        // then, so a submission with no preludes has no allocator).
+        let shared_on = prelude_shared_alloc();
+        let mut shared_preludes: Option<SharedPreludeAlloc> = None;
         for list in runs {
             list.run_deferred(&mut batch, &air, |i| own.as_ref().is_some_and(|own| own.takes(list, i)));
             firsts.push(lists.len());
-            if let Some(prelude) = list.prelude() {
+            if shared_on {
+                if let Some(plan) = list.prelude_plan() {
+                    if shared_preludes.is_none() {
+                        shared_preludes = SharedPreludeAlloc::take();
+                    }
+                    let recorded = match shared_preludes.as_mut() {
+                        Some(shared) => list.record_shared_prelude(shared, &plan),
+                        // None could be had: this list's own, as before.
+                        None => list.record_own_prelude(&plan),
+                    };
+                    if let Some(prelude) = recorded {
+                        lists.push(Some(prelude));
+                    }
+                }
+            } else if let Some(prelude) = list.prelude() {
                 lists.push(Some(prelude));
             }
             lists.push(list.list.cast().ok());
@@ -11741,6 +11924,7 @@ impl Host {
                 texture_back_ranges,
                 writes,
                 handoff: Some(Box::new(handoff)),
+                prelude_alloc: shared_preludes.take(),
             };
             working(was_working);
             lap.beside(crate::prepsplit::beside::SENDING);
@@ -11827,6 +12011,7 @@ impl Host {
                 texture_back_ranges,
                 writes,
                 handoff: None,
+                prelude_alloc: shared_preludes.take(),
             };
             working(was_working);
             lap.beside(crate::prepsplit::beside::SENDING);
@@ -11899,6 +12084,9 @@ impl Host {
             }
             let _ = (i, started);
         }
+        // The waits above are done: every list recorded from the shared
+        // allocator finished (a later submission may reset it).
+        drop(shared_preludes);
         // (A synchronous submission: its wait for the card with it.)
         lap.beside(crate::prepsplit::beside::SENDING);
         let _ = &firsts;
@@ -12796,12 +12984,19 @@ impl HostList {
         }
     }
 
-    /// At submission: the list that moves each texture this list uses from
-    /// its real state to the one the list starts with; the textures' real
-    /// states become those the list ends with. For depth textures with a
-    /// colour twin it first copies the side the list uses as it finds it
-    /// from the other, if a list submitted earlier left it behind.
+    /// [`HostList::prelude_plan`] recorded into this list's own prelude
+    /// allocator (the default; `VICTORY_PRELUDE_SHARED_ALLOC=0`).
     fn prelude(&self) -> Option<ID3D12CommandList> {
+        let plan = self.prelude_plan()?;
+        self.record_own_prelude(&plan)
+    }
+
+    /// At submission: the work that moves each texture this list uses from
+    /// its real state to the one the list starts with, and the textures'
+    /// real states become those the list ends with. For depth textures with
+    /// a colour twin it first copies the side the list uses as it finds it
+    /// from the other, if a list submitted earlier left it behind.
+    fn prelude_plan(&self) -> Option<HostPreludePlan> {
         const COPY_DEST: u32 = 0x400;
         const COPY_SOURCE: u32 = 0x800;
         let host_state = |state: u32| D3D12_RESOURCE_STATES(state as i32);
@@ -12865,37 +13060,73 @@ impl HostList {
         if barriers.is_empty() && syncs.is_empty() {
             return None;
         }
-        let record = |(allocator, list): &Prelude| -> windows::core::Result<Option<ID3D12CommandList>> {
+        Some(HostPreludePlan { to_copy, syncs, barriers })
+    }
+
+    /// Records `plan` into this list's own prelude (its allocator and list).
+    fn record_own_prelude(&self, plan: &HostPreludePlan) -> Option<ID3D12CommandList> {
+        self.prelude_with_retries(|(allocator, list): &Prelude| {
             // SAFETY: the prelude is not executing (every submission is
             // waited for); the textures are live.
             unsafe {
-                allocator.Reset().and_then(|()| {
-                    list.Reset(allocator, None)?;
-                    if !to_copy.is_empty() {
-                        list.ResourceBarrier(&to_copy);
-                    }
-                    for (depth, twin, colour) in &syncs {
-                        record_twin_copy(list, &depth.texture, twin, *colour);
-                    }
-                    if !barriers.is_empty() {
-                        list.ResourceBarrier(&barriers);
-                    }
-                    list.Close()
-                })?;
+                allocator.Reset()?;
+            }
+            PRELUDE_ALLOC_RESETS.fetch_add(1, Ordering::Relaxed);
+            unsafe {
+                list.Reset(allocator, None)?;
+                record_prelude_commands(list, plan)?;
             }
             Ok(list.cast().ok())
+        })
+    }
+
+    /// Records `plan` into this list's prelude command list but against the
+    /// submission's shared allocator ([`prelude_shared_alloc`]). The command
+    /// list is this list's own: it is not reset before the list's last
+    /// submission finished, as in [`HostList::record_own_prelude`].
+    fn record_shared_prelude(
+        &self,
+        shared: &mut SharedPreludeAlloc,
+        plan: &HostPreludePlan,
+    ) -> Option<ID3D12CommandList> {
+        let Some(allocator) = shared.allocator().cloned() else {
+            return None;
         };
-        // Out of memory for it (a 16 GB PC's spike: LOWRAM-3): what is idle
-        // is given back and what landed freed, and it is tried again, at
-        // most PRELUDE_TRIES times 16 ms apart; then this list runs without
-        // it (its textures not moved to the states it starts with: a frame
-        // that may look wrong, not the end of the run). The list itself
-        // still runs: its steps were taken already (read-backs into title
-        // memory among them).
+        if !shared.begin_recording() {
+            tracing::error!("a shared prelude allocator already had a list recording");
+            return None;
+        }
+        let recorded = self.prelude_with_retries(|(_, list): &Prelude| {
+            // SAFETY: the shared allocator was reset for this submission and
+            // no other list of it is recording (the guard above); `list` is
+            // this host list's, not reset before its last submission
+            // finished; the textures are live.
+            unsafe {
+                list.Reset(&allocator, None)?;
+                record_prelude_commands(list, plan)?;
+            }
+            Ok(list.cast().ok())
+        });
+        shared.end_recording();
+        recorded
+    }
+
+    /// [`HostList::record_own_prelude`] under the memory-shortage retry.
+    ///
+    /// Out of memory for it (a 16 GB PC's spike: LOWRAM-3): what is idle is
+    /// given back and what landed freed, and it is tried again, at most
+    /// PRELUDE_TRIES times 16 ms apart; then this list runs without it (its
+    /// textures not moved to the states it starts with: a frame that may
+    /// look wrong, not the end of the run). The list itself still runs: its
+    /// steps were taken already (read-backs into title memory among them).
+    fn prelude_with_retries(
+        &self,
+        mut record: impl FnMut(&Prelude) -> windows::core::Result<Option<ID3D12CommandList>>,
+    ) -> Option<ID3D12CommandList> {
         const PRELUDE_TRIES: u32 = 8;
         let mut last: Option<windows::core::Error> = None;
         for tries in 0..=PRELUDE_TRIES {
-            match self.prelude.record(&prelude_pool::IDLE, &record) {
+            match self.prelude.record(&prelude_pool::IDLE, &mut record) {
                 Some(Ok(list)) => {
                     if tries > 0 {
                         tracing::warn!(tries, frame = crate::frame::current(), "a state prelude made after a memory shortage");
@@ -14154,6 +14385,16 @@ struct Batch {
     /// ranges of `fills`, `refreshes`, `due`, `ahead` and `textures` lie, for
     /// [`Batch::title_written_at`]. `None`: as before.
     keyed: Option<Box<Keyed>>,
+    /// `VICTORY_PRELUDE_SHARED_ALLOC=1`: most [`Step::Refresh`] calls of a
+    /// submission name the same copy again and again; these remember the
+    /// last `ahead` range and the last entry in `refreshes`, so such a call
+    /// needs no hash lookup. Every change to `ahead` or `index` clears the
+    /// one it could make stale.
+    last_cache: bool,
+    /// (copy, from, to) of the last `ahead` range `add` found.
+    last_ahead: (usize, usize, usize),
+    /// (copy, where in `refreshes`) of the last entry `add` extended.
+    last_index: (usize, usize),
 }
 
 /// [`crate::perf::CHEAP_PREP`]: where the ranges of one kind of a
@@ -14582,30 +14823,57 @@ impl Batch {
     fn add(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, len: usize) {
         let end = address + len;
         let key = std::sync::Arc::as_ptr(shadow) as usize;
-        if self.ahead.get(&key).is_some_and(|&(from, to)| from <= address && end <= to) {
+        if self.last_cache && key != 0 && self.last_ahead.0 == key {
+            if self.last_ahead.1 <= address && end <= self.last_ahead.2 {
+                return;
+            }
+        } else if let Some(&(from, to)) = self.ahead.get(&key) {
+            if self.last_cache {
+                self.last_ahead = (key, from, to);
+            }
+            if from <= address && end <= to {
+                return;
+            }
+        }
+        if self.last_cache && key != 0 && self.last_index.0 == key {
+            self.extend_refresh(key, self.last_index.1, address, end);
             return;
         }
         match self.index.get(&key) {
             Some(&at) => {
-                let r = &mut self.refreshes[at];
-                let was = (r.1, r.2);
-                (r.1, r.2) = (r.1.min(address), r.2.max(end));
-                // What it covers now and did not.
-                if let Some(keyed) = self.keyed.as_deref_mut() {
-                    if r.1 < was.0 {
-                        keyed.refreshes.note(key, r.1, was.0);
-                    }
-                    if r.2 > was.1 {
-                        keyed.refreshes.note(key, was.1, r.2);
-                    }
+                if self.last_cache {
+                    self.last_index = (key, at);
                 }
+                self.extend_refresh(key, at, address, end);
             }
             None => {
-                self.index.insert(key, self.refreshes.len());
+                let at = self.refreshes.len();
+                self.index.insert(key, at);
                 self.refreshes.push((shadow.clone(), address, end));
                 if let Some(keyed) = self.keyed.as_deref_mut() {
                     keyed.refreshes.note(key, address, end);
                 }
+                if self.last_cache {
+                    self.last_index = (key, at);
+                }
+            }
+        }
+    }
+
+    /// [`Batch::add`] of a copy already in `refreshes` at `at`: its range
+    /// grows to take `[address, end)`, and what it newly covers is noted in
+    /// the keyed index, as the walk of [`Batch::title_written_at`] finds it.
+    fn extend_refresh(&mut self, key: usize, at: usize, address: usize, end: usize) {
+        let r = &mut self.refreshes[at];
+        let was = (r.1, r.2);
+        (r.1, r.2) = (r.1.min(address), r.2.max(end));
+        // What it covers now and did not.
+        if let Some(keyed) = self.keyed.as_deref_mut() {
+            if r.1 < was.0 {
+                keyed.refreshes.note(key, r.1, was.0);
+            }
+            if r.2 > was.1 {
+                keyed.refreshes.note(key, was.1, r.2);
             }
         }
     }
@@ -14634,6 +14902,7 @@ impl Batch {
         {
             keyed.ahead.note(key, range.0, range.1);
         }
+        self.last_ahead = (0, 0, 0);
     }
 
     /// Before shaders are given a range of `shadow`'s copy: its pending
@@ -14641,12 +14910,18 @@ impl Batch {
     fn flush_one(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
         // From here on it is refreshed around what the shaders write. (What
         // is in front of all the steps was, up to here.)
+        let key = std::sync::Arc::as_ptr(shadow) as usize;
         if !self.front {
-            self.ahead.remove(&(std::sync::Arc::as_ptr(shadow) as usize));
+            self.ahead.remove(&key);
+            if self.last_ahead.0 == key {
+                self.last_ahead = (0, 0, 0);
+            }
         }
-        let Some(at) = self.index.remove(&(std::sync::Arc::as_ptr(shadow) as usize)) else {
+        let Some(at) = self.index.remove(&key) else {
             return;
         };
+        // Its entry is gone and another moved into its place.
+        self.last_index = (0, 0);
         let (shadow, from, to) = self.refreshes.swap_remove(at);
         // The last entry took its place.
         if let Some(moved) = self.refreshes.get(at) {
@@ -14711,6 +14986,7 @@ impl Batch {
     fn title_written(&mut self) {
         self.flush();
         self.ahead.clear();
+        self.last_ahead = (0, 0, 0);
         self.textures.clear();
         if let Some(keyed) = self.keyed.as_deref_mut() {
             keyed.ahead.clear();
@@ -14734,6 +15010,7 @@ impl Batch {
         #[cfg(feature = "diagnostics")]
         let examined = self.ahead.len();
         self.ahead.retain(|_, &mut (from, to)| len == 0 || to <= dst || end <= from);
+        self.last_ahead = (0, 0, 0);
         #[cfg(feature = "diagnostics")]
         {
             KEPT_AHEAD[0].fetch_add(examined as u64, Ordering::Relaxed);
@@ -14785,6 +15062,7 @@ impl Batch {
             WRITTEN_AT[2].fetch_add(1, Ordering::Relaxed);
         }
         self.ahead.retain(|_, &mut (from, to)| !over(from, to));
+        self.last_ahead = (0, 0, 0);
         self.textures.retain(|_, &mut (from, to)| !over(from, to));
     }
 
@@ -14845,6 +15123,7 @@ impl Batch {
         for key in gone.drain(..) {
             self.ahead.remove(&key);
         }
+        self.last_ahead = (0, 0, 0);
         self.keyed.as_deref().expect("keyed").textures.find(dst, end, |key| {
             looked += 1;
             if self.textures.get(&key).is_some_and(|&(from, to)| over(from, to)) {
@@ -15097,6 +15376,7 @@ impl Batch {
     fn flush(&mut self) {
         self.refresh_textures();
         self.index.clear();
+        self.last_index = (0, 0);
         // (`flush_all` leaves none.)
         if let Some(keyed) = self.keyed.as_deref_mut() {
             keyed.refreshes.clear();
@@ -16169,6 +16449,13 @@ impl Meter {
                 }
             }
             log_memory_line();
+            if prelude_shared_alloc() {
+                tracing::info!(
+                    "preludes, shared allocator (VICTORY_PRELUDE_SHARED_ALLOC): {} allocator resets since the start, {} preludes recorded",
+                    PRELUDE_ALLOC_RESETS.load(Ordering::Relaxed),
+                    PRELUDE_RECORDS.load(Ordering::Relaxed),
+                );
+            }
             #[cfg(feature = "diagnostics")]
             {
                 let put = [0, 1, 2, 3].map(|i| crate::shadow::PUT[i].swap(0, Ordering::Relaxed) as f64 / frames);
@@ -18986,6 +19273,122 @@ mod refresh_tests {
         assert_eq!(tally(crate::replan::STALE_PIECES), before.0 + 1, "hook in: one stale range");
         assert_eq!(tally(crate::replan::STALE_BYTES), before.1 + 100);
         assert_eq!(tally(crate::replan::COMPARED), before.2 + 1);
+    }
+
+    /// `VICTORY_PRELUDE_SHARED_ALLOC` (`Batch::add`'s last-key cache): a
+    /// cached batch makes every decision the plain one makes, whatever
+    /// changes `ahead` and `refreshes` in between: a kept range, a narrowed
+    /// ahead range, a refresh entry moved by a flush, a full flush.
+    #[test]
+    fn the_last_key_cache_of_add_changes_no_decision() {
+        let region = title(PAGE, false);
+        // SAFETY: the test's own memory.
+        unsafe { std::ptr::write_bytes(region as *mut u8, 0x5a, PAGE) };
+        crate::watch::ask_once(&[(region, region + PAGE)]);
+        let data_a = memory(128);
+        let data_b = memory(128);
+        assert!(!data_a.is_null() && !data_b.is_null());
+        let a = Shadow::unbacked(region as u64, data_a, 128, false);
+        let b = Shadow::unbacked((region + 256) as u64, data_b, 128, false);
+        let ka = Arc::as_ptr(&a) as usize;
+        let mut plain = Batch::default();
+        let mut cached = Batch { last_cache: true, ..Batch::default() };
+        let state = |batch: &Batch| {
+            let mut refreshes: Vec<(usize, usize, usize)> = batch
+                .refreshes
+                .iter()
+                .map(|(s, from, to)| (Arc::as_ptr(s) as usize, *from, *to))
+                .collect();
+            refreshes.sort_unstable();
+            let mut index: Vec<(usize, usize)> = batch.index.iter().map(|(k, at)| (*k, *at)).collect();
+            index.sort_unstable();
+            (refreshes, index)
+        };
+        let run = |batch: &mut Batch, phase: u8| match phase {
+            0 => {
+                batch.add(&a, region, 16);
+                batch.add(&a, region, 16);
+                batch.add(&a, region + 16, 16);
+                batch.add(&b, region + 256, 16);
+            }
+            1 => {
+                batch.ahead_insert(ka, (region, region + 0x100));
+                batch.add(&a, region + 32, 16);
+            }
+            2 => {
+                // Narrower than the last kept range: must not be trusted.
+                batch.ahead_insert(ka, (region, region + 16));
+                batch.add(&a, region + 32, 16);
+            }
+            3 => {
+                // The last entry moves into the flushed one's place.
+                batch.flush_one(&a);
+                batch.add(&b, region + 272, 16);
+            }
+            4 => {
+                batch.add(&a, region, 16);
+                batch.title_written();
+            }
+            _ => {}
+        };
+        for phase in 0..5 {
+            run(&mut plain, phase);
+            run(&mut cached, phase);
+            assert_eq!(state(&plain), state(&cached), "after phase {phase}");
+        }
+        crate::watch::ask_once_end();
+    }
+
+    /// `VICTORY_PRELUDE_SHARED_ALLOC`: one submission's preludes share one
+    /// command allocator, and D3D12 lets at most one list of it record at a
+    /// time. The guard refuses a second list; in production `&mut self` and
+    /// the submitting thread's loop record them one after another.
+    #[test]
+    fn a_shared_prelude_allocator_records_one_list_at_a_time() {
+        let mut shared = super::SharedPreludeAlloc { allocator: None, recording: false };
+        assert!(shared.begin_recording(), "the first list may record");
+        assert!(
+            !shared.begin_recording(),
+            "a second list must not record on an allocator whose list is still open"
+        );
+        shared.end_recording();
+        assert!(shared.begin_recording(), "after a close the next list may record");
+    }
+
+    /// The shared allocator goes back to the pool only when its holder is
+    /// dropped (at a flight's landing, or after the synchronous wait): a
+    /// later submission never resets one the GPU may still be running lists
+    /// from.
+    #[test]
+    fn a_shared_prelude_allocator_returns_to_the_pool_only_when_dropped() {
+        use windows::core::Interface;
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if super::host().is_none() {
+            return;
+        }
+        let raw = |a: &super::SharedPreludeAlloc| a.allocator().map(|a| a.as_raw() as usize);
+        let mut parked: Vec<_> = super::SHARED_PRELUDE_ALLOCS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect();
+        let a = super::SharedPreludeAlloc::take().expect("an allocator");
+        let a_raw = raw(&a).expect("its allocator");
+        let b = super::SharedPreludeAlloc::take().expect("another allocator");
+        assert_ne!(raw(&b), Some(a_raw), "two live shared allocators are never one");
+        drop(a);
+        let c = super::SharedPreludeAlloc::take().expect("an allocator");
+        assert_eq!(raw(&c), Some(a_raw), "a dropped allocator came back to the pool");
+        drop(b);
+        drop(c);
+        // Leave the pool as it was found: everything in it is free.
+        let mut pool = super::SHARED_PRELUDE_ALLOCS.lock().unwrap_or_else(|e| e.into_inner());
+        for allocator in parked.drain(..) {
+            if pool.len() < super::SHARED_PRELUDE_ALLOCS_KEPT {
+                pool.push(allocator);
+            }
+        }
     }
 }
 
