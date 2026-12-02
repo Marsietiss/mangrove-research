@@ -286,6 +286,20 @@ pub(crate) struct Shadow {
     /// `unified_back`: shader writes of this copy were left on the card
     /// (not copied back) at least once.
     ub_left: AtomicBool,
+    /// `VICTORY_GPU_RO_LEAVES`: offsets `[from, to)` (sorted, joined) of this
+    /// copy that shader-write declarations left out because the title's own
+    /// protection said GPU read-only at the declaration. A landing skips them
+    /// in a 64 KiB piece that holds declared bytes too; the decision is the
+    /// declaration's, never read again at landing. Empty with the switch off.
+    ro_left: Mutex<Vec<(usize, usize)>>,
+    /// `VICTORY_GPU_RO_LEAVES`: offsets `[from, to)` (sorted, joined) that a
+    /// declaration declared (shader-writable, not left out) and no landing has
+    /// covered since. An RW declaration wins until a landing has come over it:
+    /// `ro_left` is one set per copy and a landing does not know its flight, so
+    /// a range a later declaration left out as GPU read-only is still landed
+    /// while this holds it (the old behaviour, the safe side). Empty with the
+    /// switch off.
+    rw_pending: Mutex<Vec<(usize, usize)>>,
 }
 
 /// What a copy in the card's memory ([`cards`]) has beside the buffer
@@ -1226,7 +1240,20 @@ pub(crate) mod ring_stat {
     pub(crate) const FETCH_ALL_US: usize = 15;
     pub(crate) const LAND_ALL_BYTES: usize = 16;
     pub(crate) const LAND_ALL_MERGED: usize = 17;
-    pub(crate) const COUNT: usize = 18;
+    /// `VICTORY_GPU_RO_LEAVES`: pieces and bytes of the ring span a
+    /// declaration left out (not fetched, not landed), and the bytes of every
+    /// copy left out the same way.
+    pub(crate) const SKIPPED_PIECES: usize = 18;
+    pub(crate) const SKIPPED_BYTES: usize = 19;
+    pub(crate) const SKIPPED_ALL_BYTES: usize = 20;
+    /// Landing time: bytes of the ring span, and of every copy, a landing kept
+    /// out of title memory because a declaration left them out (no
+    /// declaration-call inflation: counted once per landed piece), and the
+    /// bytes an RW declaration still pending made land anyway.
+    pub(crate) const KEPT_BYTES: usize = 21;
+    pub(crate) const KEPT_ALL_BYTES: usize = 22;
+    pub(crate) const RW_WON_BYTES: usize = 23;
+    pub(crate) const COUNT: usize = 24;
 }
 
 /// [`ring_stat`] counters, since the last frame line.
@@ -1650,6 +1677,28 @@ pub(crate) fn l0_epoch_class() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_L0_EPOCH_CLASS").is_some_and(|v| v == "1"))
 }
 victory_core::launch_var!("VICTORY_L0_EPOCH_CLASS", "", "Send straight from title memory only for sources declared immutable; any other source takes the snapshot copy (PB-23; with no declarations L0 is off; default off)");
+
+/// `VICTORY_GPU_RO_LEAVES=1` (default off): with `unified_back` 0, a shader-write
+/// declaration leaves out the ranges the title protected GPU read-only (as
+/// `memclass::leaves` does for `unified_back=ro`), so they are neither fetched
+/// nor landed; a piece that still holds some lands without them. LD-A1 on
+/// MEM-A29/A30: bytes no shader can store keep the CPU's value. Off: the old
+/// path, byte-identical. Read once.
+pub(crate) fn gpu_ro_leaves() -> bool {
+    #[cfg(test)]
+    if let Some(on) = GPU_RO_LEAVES_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_GPU_RO_LEAVES").is_some_and(|v| v == "1"))
+}
+victory_core::launch_var!("VICTORY_GPU_RO_LEAVES", "", "With VICTORY_UNIFIED_BACK=0: GPU-read-only ranges of a shader-write declaration are not fetched or landed, so the card's older copy of title bytes is not put back over the title's (LD-A1; default off)");
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`gpu_ro_leaves`] for this thread.
+    pub(crate) static GPU_RO_LEAVES_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 
 #[cfg(test)]
 thread_local! {
@@ -6026,6 +6075,8 @@ impl Shadow {
             wcnb_up: AtomicU8::new(0),
             ucls: AtomicU64::new(0),
             ub_left: AtomicBool::new(false),
+            ro_left: Mutex::default(),
+            rw_pending: Mutex::default(),
         }
     }
 
@@ -6055,6 +6106,12 @@ impl Shadow {
             list.forget_placed_constants(address as usize, len.min(self.left(address)) as usize);
             return;
         }
+        self.declare_gpu_writes(address, len, |at, n| list.defer_gpu_write(self, at, n));
+    }
+
+    /// [`Shadow::gpu_writes`] past the in-place case: each range to declare
+    /// is handed to `declare` (the list's `defer_gpu_write`; a test's own).
+    fn declare_gpu_writes(self: &Arc<Self>, address: u64, len: u64, mut declare: impl FnMut(usize, usize)) {
         self.written.store(true, Ordering::Relaxed);
         let len = len.min(self.left(address));
         // `unified_back` (`crate::memclass`): the memory class of each piece
@@ -6062,7 +6119,7 @@ impl Shadow {
         // looked at).
         if let Some(pieces) = self.unified_pieces(address, len) {
             for (a, b) in pieces {
-                list.defer_gpu_write(self, a as usize, (b - a) as usize);
+                declare(a as usize, (b - a) as usize);
             }
             return;
         }
@@ -6073,7 +6130,160 @@ impl Shadow {
             crate::wcnoback::left(len);
             return;
         }
-        list.defer_gpu_write(self, address as usize, len as usize);
+        // `VICTORY_GPU_RO_LEAVES` (`unified_back` 0 only: the class rule above
+        // already owns the decision otherwise): the GPU read-only ranges are
+        // left out. Off: the statement below, as before.
+        if let Some(pieces) = self.ro_leaves_pieces(address, len) {
+            for (a, b) in pieces {
+                declare(a as usize, (b - a) as usize);
+            }
+            return;
+        }
+        declare(address as usize, len as usize);
+    }
+
+    /// `VICTORY_GPU_RO_LEAVES`: of a shader write of `[address, address + len)`
+    /// (cut to the copy), the ranges still to be declared: those the title did
+    /// not protect GPU read-only, by `memclass::leaves`' own test. `None` with
+    /// the switch off or `unified_back` on (nothing is looked at). What is left
+    /// out is noted in `ro_left` for the landing of a piece it shares with
+    /// declared bytes.
+    fn ro_leaves_pieces(&self, address: u64, len: u64) -> Option<Vec<(u64, u64)>> {
+        use crate::memclass as m;
+        if !gpu_ro_leaves() || len == 0 || m::mode() != m::Mode::Off {
+            return None;
+        }
+        let keep = [true; m::COUNT];
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        let mut left: Vec<(usize, usize)> = Vec::new();
+        for (a, b, class) in m::pieces(address, len) {
+            if m::leaves(m::Mode::ReadOnly, class, &keep, false) {
+                let (from, to) = self.inside(a as usize, (b - a) as usize);
+                left.push((from, to));
+            } else {
+                match out.last_mut() {
+                    Some(last) if last.1 == a => last.1 = b,
+                    _ => out.push((a, b)),
+                }
+            }
+        }
+        {
+            // A range declared again (it was left out at an earlier
+            // declaration) is no longer left: its landing is the declared
+            // one's.
+            let mut set = self.ro_left.lock().unwrap_or_else(|e| e.into_inner());
+            for &(a, b) in &out {
+                let (from, to) = self.inside(a as usize, (b - a) as usize);
+                let mut kept = Vec::with_capacity(set.len() + 1);
+                for &(s, e) in set.iter() {
+                    if e <= from || s >= to {
+                        kept.push((s, e));
+                        continue;
+                    }
+                    if s < from {
+                        kept.push((s, from));
+                    }
+                    if e > to {
+                        kept.push((to, e));
+                    }
+                }
+                *set = kept;
+            }
+            if !left.is_empty() {
+                set.extend(left.iter().copied());
+                *set = joined(std::mem::take(&mut *set));
+            }
+            // What is declared now wins over a later leaving out until a
+            // landing has come over it.
+            if !out.is_empty() {
+                let mut pending = self.rw_pending.lock().unwrap_or_else(|e| e.into_inner());
+                pending.extend(out.iter().map(|&(a, b)| self.inside(a as usize, (b - a) as usize)));
+                *pending = joined(std::mem::take(&mut *pending));
+            }
+        }
+        let skipped: usize = left.iter().map(|&(a, b)| b - a).sum();
+        if skipped > 0 {
+            l0_ring_add(ring_stat::SKIPPED_ALL_BYTES, skipped as u64);
+            if l0_ring_count() {
+                for &(a, b) in &left {
+                    if self.l0_ring_covers(a, b) {
+                        let (ra, rb) = self.l0_ring_span().map_or((a, b), |(x, y)| (a.max(x), b.min(y)));
+                        l0_ring_add(ring_stat::SKIPPED_PIECES, self.l0_ring_pieces(a, b) as u64);
+                        l0_ring_add(ring_stat::SKIPPED_BYTES, rb.saturating_sub(ra) as u64);
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The offsets of `ro_left` that lie in `[from, to)`, cut to it.
+    /// Without what an RW declaration still pending covers (it lands, as
+    /// before; the bytes that win so are counted).
+    fn ro_left_in(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+        let raw: Vec<(usize, usize)> = {
+            let set = self.ro_left.lock().unwrap_or_else(|e| e.into_inner());
+            set.iter().filter(|&&(a, b)| a < to && b > from).map(|&(a, b)| (a.max(from), b.min(to))).collect()
+        };
+        if raw.is_empty() {
+            return raw;
+        }
+        let pending: Vec<(usize, usize)> = {
+            let p = self.rw_pending.lock().unwrap_or_else(|e| e.into_inner());
+            p.iter().copied().filter(|&(a, b)| a < to && b > from).collect()
+        };
+        if pending.is_empty() {
+            return raw;
+        }
+        let mut left = Vec::with_capacity(raw.len());
+        for &(a, b) in &raw {
+            for_outside(a, b, pending.iter().copied(), |x, y| left.push((x, y)));
+        }
+        let won: usize = raw.iter().map(|&(a, b)| b - a).sum::<usize>() - left.iter().map(|&(a, b)| b - a).sum::<usize>();
+        l0_ring_add(ring_stat::RW_WON_BYTES, won as u64);
+        left
+    }
+
+    /// A landing came over `[from, to)`: no RW declaration is pending there.
+    fn rw_landed(&self, from: usize, to: usize) {
+        let mut p = self.rw_pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.is_empty() {
+            return;
+        }
+        let mut kept = Vec::with_capacity(p.len() + 1);
+        for &(s, e) in p.iter() {
+            if e <= from || s >= to {
+                kept.push((s, e));
+                continue;
+            }
+            if s < from {
+                kept.push((s, from));
+            }
+            if e > to {
+                kept.push((to, e));
+            }
+        }
+        *p = kept;
+    }
+
+    /// Bytes of `left` (cut to `[from, to)`) a landing kept out: all, and the
+    /// ring span's.
+    fn note_kept(&self, left: &[(usize, usize)], from: usize, to: usize) {
+        let ring = self.l0_ring_span();
+        let (mut all, mut in_ring) = (0usize, 0usize);
+        for &(a, b) in left {
+            let (a, b) = (a.max(from), b.min(to));
+            if a < b {
+                all += b - a;
+                if let Some((x, y)) = ring {
+                    in_ring += b.min(y).saturating_sub(a.max(x));
+                }
+            }
+        }
+        if all > 0 {
+            l0_ring_add(ring_stat::KEPT_ALL_BYTES, all as u64);
+            l0_ring_add(ring_stat::KEPT_BYTES, in_ring as u64);
+        }
     }
 
     /// `wc_no_back=2`: upstream's test (trustno1-coder/VIctory-NVIDIA
@@ -8497,6 +8707,27 @@ impl Shadow {
         // does write it (the title's bytes put in under shader writes)
         // holds the lock held here.
         let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), gpu.len()) };
+        // `VICTORY_GPU_RO_LEAVES`: as in `land_card`, asked of the whole range
+        // before it is trimmed: what the declarations left out as GPU
+        // read-only takes the card's bytes into the CPU's side (so it shows no
+        // difference) except where a refresh put newer title bytes, and is
+        // kept out of the merge below.
+        let left = if gpu_ro_leaves() { self.ro_left_in(at, at + gpu.len()) } else { Vec::new() };
+        if gpu_ro_leaves() {
+            self.note_kept(&left, at, at + gpu.len());
+            self.rw_landed(at, at + gpu.len());
+        }
+        if !left.is_empty() {
+            let dirty = card.dirty.lock().unwrap_or_else(|e| e.into_inner());
+            let sent = card.sent.lock().unwrap_or_else(|e| e.into_inner());
+            let mut newer: Vec<(usize, usize)> = dirty.iter().copied().filter(|&(a, b)| a < at + gpu.len() && b > at).collect();
+            sent.near(fetched_after, at, at + gpu.len(), &mut newer);
+            for &(a, b) in &left {
+                for (x, y) in outside(a, b, newer.clone()) {
+                    held[x - at..y - at].copy_from_slice(&gpu[x - at..y - at]);
+                }
+            }
+        }
         let Some(first) = first_difference(gpu, held) else {
             return 0;
         };
@@ -8508,6 +8739,7 @@ impl Shadow {
             let sent = card.sent.lock().unwrap_or_else(|e| e.into_inner());
             let mut skip: Vec<(usize, usize)> = dirty.iter().copied().filter(|&(a, b)| a < at + n && b > at).collect();
             sent.near(fetched_after, at, at + n, &mut skip);
+            skip.extend(left.iter().copied().filter(|&(a, b)| a < at + n && b > at));
             skip
         };
         title.clear();
@@ -8591,6 +8823,38 @@ impl Shadow {
         shadow
     }
 
+    /// [`Shadow::unbacked`] on the card whose heap is opened over `[off, off + span_len)`
+    /// of the copy, shader-writable (`allow_uav`): the ring when `span_len` is 16 MiB
+    /// or more and the span is not the whole buffer.
+    pub(crate) fn unbacked_ring(start: u64, data: *mut u8, len: u64, off: u64, span_len: u64) -> Arc<Shadow> {
+        // SAFETY: an interface pointer nothing calls.
+        let none = || unsafe { std::mem::transmute::<usize, ID3D12Resource>(8) };
+        let mut shadow = Shadow::new(none(), data, 0, start, len);
+        shadow.card = Some(Card {
+            staging: none(),
+            l0_dma: Some(L0Dma {
+                slot: Mutex::new(None),
+                gone: AtomicBool::new(false),
+                bias: 0,
+                off,
+                span_len,
+                allow_uav: true,
+                stable: AtomicBool::new(false),
+            }),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: Default::default(),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: len.next_multiple_of(PIECE as u64),
+        });
+        let shadow = Arc::new(shadow);
+        std::mem::forget(shadow.clone());
+        shadow
+    }
+
     /// What shaders wrote goes into title memory ([`put_changed`]).
     pub(crate) fn put(at: usize, title: &[u8], merged: &[u8]) {
         put_changed(at, title, merged);
@@ -8644,6 +8908,29 @@ impl Shadow {
             sent.near(fetched_after, from, to, &mut skip);
             skip
         };
+        // `VICTORY_GPU_RO_LEAVES`: what the declarations left out as GPU
+        // read-only (their decision, not read again here) lies in the pieces
+        // too, when a 64 KiB piece holds declared bytes beside it: it is not
+        // landed, and the CPU's side takes the card's bytes there (but not
+        // where a refresh put newer title bytes, which are in `skip`), so
+        // the echo compare is against what the card holds.
+        let (skip, held_to) = if gpu_ro_leaves() {
+            let left = self.ro_left_in(from, to);
+            if left.is_empty() {
+                (skip, Vec::new())
+            } else {
+                for &(lo, hi, _) in pieces {
+                    self.note_kept(&left, lo, hi);
+                }
+                let held_to: Vec<(usize, usize)> =
+                    left.iter().flat_map(|&(a, b)| outside(a, b, skip.clone())).collect();
+                let mut skip = skip;
+                skip.extend(left.iter().copied());
+                (skip, held_to)
+            }
+        } else {
+            (skip, Vec::new())
+        };
         // One sorted set of the protected ranges for all pieces, joined
         // where they overlap or touch (TaynanGT/Vice-Tay PR #166, f0019f2e):
         // each piece finds its first by end address. The parts outside are
@@ -8655,6 +8942,17 @@ impl Shadow {
         for &(lo, hi, now) in pieces {
             if lo >= hi || hi > self.len as usize {
                 continue;
+            }
+            if !held_to.is_empty() {
+                for &(a, b) in &held_to {
+                    let (a, b) = (a.max(lo), b.min(hi));
+                    if a < b {
+                        // SAFETY: inside the mapping (checked above): the
+                        // piece's bytes at `now`, and the CPU's side (no
+                        // refresh runs under the lock held here).
+                        unsafe { std::ptr::copy_nonoverlapping((now as *const u8).add(a - lo), self.data.add(a), b - a) };
+                    }
+                }
             }
             let near = &skip[skip.partition_point(|&(_, end)| end <= lo)..];
             let whole = [(0, hi - lo)];
@@ -8691,6 +8989,11 @@ impl Shadow {
         }
         if lazy.is_some() {
             crate::lazy::tell();
+        }
+        if gpu_ro_leaves() {
+            for &(lo, hi, _) in pieces {
+                self.rw_landed(lo, hi);
+            }
         }
         put
     }
@@ -13546,6 +13849,343 @@ mod l0_dma_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not go");
+    }
+}
+
+/// `VICTORY_GPU_RO_LEAVES` (RING-PUTBACK-1, LD-A1 on MEM-A29/A30): bytes the
+/// title protected GPU read-only are not stored back into title memory from
+/// the card's older copy of them. Real title memory (a 32 MiB allocation of
+/// the test's own, so its address is its own: the memory classes are a
+/// process static), the ring on its upper half, no card.
+#[cfg(test)]
+mod gpu_ro_leaves_tests {
+    use super::*;
+    use crate::memclass as m;
+    use windows_sys::Win32::System::Memory as mem;
+
+    const MIB: usize = 1 << 20;
+    const LEN: usize = 32 * MIB;
+    /// The ring starts here in the copy, and runs to its end.
+    const RING: usize = 16 * MIB;
+    const RO: u32 = 0x1404;
+    const WC: u32 = 0x2404;
+    const NONCOHERENT: u32 = 0x2004;
+
+    /// This thread: `VICTORY_GPU_RO_LEAVES` as asked and `unified_back` 0;
+    /// put back when dropped.
+    struct Here;
+
+    impl Here {
+        fn set(on: bool) -> Here {
+            GPU_RO_LEAVES_IN_TEST.set(Some(on));
+            m::HELD_OFF_HERE.set(Some(true));
+            Here
+        }
+    }
+
+    impl Drop for Here {
+        fn drop(&mut self) {
+            GPU_RO_LEAVES_IN_TEST.set(None);
+            m::HELD_OFF_HERE.set(None);
+        }
+    }
+
+    struct Rig {
+        title: usize,
+        held: Vec<u8>,
+        now: Vec<u8>,
+        shadow: Arc<Shadow>,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            // SAFETY: a fresh allocation of our own.
+            let title =
+                unsafe { mem::VirtualAlloc(std::ptr::null(), LEN, mem::MEM_RESERVE | mem::MEM_COMMIT, mem::PAGE_READWRITE) } as usize;
+            assert!(title != 0 && title % PIECE == 0);
+            let mut held = vec![0u8; LEN];
+            let shadow = Shadow::unbacked_ring(title as u64, held.as_mut_ptr(), LEN as u64, RING as u64, (LEN - RING) as u64);
+            Rig { title, held, now: vec![0u8; LEN], shadow }
+        }
+
+        /// The protection of `[from, to)` of the copy, as the title asked.
+        fn protect(&self, from: usize, to: usize, protect: u32) {
+            m::title_memory_protection(self.title + from, to - from, protect, 0x283, true, false);
+        }
+
+        /// Dwords `base + i` over `[from, to)` of title memory.
+        fn title_is(&self, from: usize, to: usize, base: u32) {
+            for (i, at) in (from..to).step_by(4).enumerate() {
+                // SAFETY: inside the allocation.
+                unsafe { ((self.title + at) as *mut u32).write(base.wrapping_add(i as u32)) };
+            }
+        }
+
+        fn held_is(&mut self, from: usize, to: usize, base: u32) {
+            fill(&mut self.held, from, to, base);
+        }
+
+        fn now_is(&mut self, from: usize, to: usize, base: u32) {
+            fill(&mut self.now, from, to, base);
+        }
+
+        /// Whether title memory over `[from, to)` is dwords `base + i`.
+        fn title_has(&self, from: usize, to: usize, base: u32) -> bool {
+            (from..to).step_by(4).enumerate().all(|(i, at)| {
+                // SAFETY: inside the allocation.
+                unsafe { ((self.title + at) as *const u32).read() == base.wrapping_add(i as u32) }
+            })
+        }
+
+        fn held_has(&self, from: usize, to: usize, base: u32) -> bool {
+            has(&self.held, from, to, base)
+        }
+
+        /// The landing of `pieces` (each `[lo, hi)`) of `now`.
+        fn land(&self, pieces: &[(usize, usize)]) -> u64 {
+            let at = self.now.as_ptr() as usize;
+            let addressed: Vec<(usize, usize, usize)> = pieces.iter().map(|&(lo, hi)| (lo, hi, at + lo)).collect();
+            let mut notes = crate::land::Notes::default();
+            // SAFETY: the fetched bytes are `now`'s, which stay.
+            let put = unsafe { self.shadow.land_card(&addressed, 0, &mut notes) };
+            notes.flush();
+            put
+        }
+
+        /// Every piece of `blocks` set up as held 1, card 2, title 1 (the shader's write).
+        fn shader_wrote(&mut self, blocks: std::ops::Range<usize>) {
+            for b in blocks {
+                let (lo, hi) = block(b);
+                self.title_is(lo, hi, 0x1000_0000);
+                self.held_is(lo, hi, 0x1000_0000);
+                self.now_is(lo, hi, 0x2000_0000);
+            }
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            m::title_memory_protection_freed(self.title, LEN, true);
+            // SAFETY: ours, no longer used.
+            unsafe { mem::VirtualFree(self.title as *mut _, 0, mem::MEM_RELEASE) };
+        }
+    }
+
+    fn fill(buf: &mut [u8], from: usize, to: usize, base: u32) {
+        for (i, at) in (from..to).step_by(4).enumerate() {
+            buf[at..at + 4].copy_from_slice(&base.wrapping_add(i as u32).to_le_bytes());
+        }
+    }
+
+    fn has(buf: &[u8], from: usize, to: usize, base: u32) -> bool {
+        (from..to).step_by(4).enumerate().all(|(i, at)| buf[at..at + 4] == base.wrapping_add(i as u32).to_le_bytes())
+    }
+
+    /// The 64 KiB piece `b` of the ring.
+    fn block(b: usize) -> (usize, usize) {
+        (RING + b * PIECE, RING + (b + 1) * PIECE)
+    }
+
+    /// A piece of the ring the title protected GPU read-only, which the title
+    /// stores to while the card holds it. The title's bytes: 1 when the copy
+    /// was refreshed, 2 when the send read them live, 3 after the flight ran.
+    /// The landing must leave 3 (the title's), not put the card's 2 back.
+    /// With the switch off the control leaves 2, the lost write.
+    #[test]
+    fn contract_ld_01d_a_live_sent_byte_is_not_stored_back() {
+        for on in [true, false] {
+            let _here = Here::set(on);
+            let mut rig = Rig::new();
+            let (lo, hi) = block(0);
+            rig.protect(RING, LEN, RO);
+            // Not vacuous: the piece is in the ring, and it is GPU read-only.
+            assert!(rig.shadow.l0_ring_covers(lo, hi), "the piece lies in the ring");
+            assert!(range_is_gpu_readonly(rig.title as u64, lo, hi), "and the title protected it GPU read-only");
+            assert_eq!(rig.shadow.l0_ring_span(), Some((RING, LEN)));
+            rig.title_is(lo, hi, 0x1000_0000);
+            rig.held_is(lo, hi, 0x1000_0000);
+            // A shader write declared over it (the piece is fetched with its block's
+            // other, declared, bytes).
+            let declared = rig.shadow.ro_leaves_pieces((rig.title + lo) as u64, (hi - lo) as u64);
+            if on {
+                assert_eq!(declared, Some(vec![]), "GPU read-only: not declared");
+            } else {
+                assert_eq!(declared, None, "off: declared whole, as before");
+            }
+            // The card read the title's 2 live; the title wrote 3 after.
+            rig.now_is(lo, hi, 0x2000_0000);
+            rig.title_is(lo, hi, 0x3000_0000);
+            let put = rig.land(&[block(0)]);
+            if on {
+                assert_eq!(put, 0, "nothing put into title memory");
+                assert!(rig.title_has(lo, hi, 0x3000_0000), "the title's write stays");
+                assert!(rig.held_has(lo, hi, 0x2000_0000), "the CPU's side holds what the card holds");
+            } else {
+                assert!(put > 0, "the control puts the card's older bytes back");
+                assert!(rig.title_has(lo, hi, 0x2000_0000), "off: the title leaves with 2, the lost write");
+            }
+        }
+    }
+
+    /// A range declared while the title had it writable, which the title then
+    /// protected GPU read-only before the flight landed: a shader's write
+    /// still lands (the decision is the declaration's, never read again at
+    /// landing).
+    #[test]
+    fn contract_ld_01d_b_flip_to_gpu_ro_after_layout_still_lands() {
+        let _here = Here::set(true);
+        let mut rig = Rig::new();
+        let (lo, hi) = block(0);
+        rig.protect(RING, LEN, WC);
+        rig.shader_wrote(0..1);
+        let declared = rig.shadow.ro_leaves_pieces((rig.title + lo) as u64, (hi - lo) as u64);
+        assert_eq!(declared, Some(vec![((rig.title + lo) as u64, (rig.title + hi) as u64)]), "writable: declared");
+        // The flip, after the layout.
+        rig.protect(RING, LEN, RO);
+        assert!(range_is_gpu_readonly(rig.title as u64, lo, hi), "the title now says GPU read-only");
+        let put = rig.land(&[block(0)]);
+        assert!(put > 0 && rig.title_has(lo, hi, 0x2000_0000), "the shader's write lands");
+    }
+
+    /// What must still land: a piece that is not GPU read-only, write-combined
+    /// and unknown ones (the GPU-RO test is the one deciding), a straddling
+    /// piece's other part; `card_merge_relay` separately.
+    #[test]
+    fn contract_ld_01d_c_positive_controls() {
+        let _here = Here::set(true);
+        // land_card: block 0 GPU-RO, 1 noncoherent, 2 write-combined, 3 unknown (no
+        // record), 4 straddling: first 32 KiB GPU-RO, the rest write-combined.
+        let mut rig = Rig::new();
+        let t = rig.title as u64;
+        rig.protect(block(0).0, block(0).1, RO);
+        rig.protect(block(1).0, block(1).1, NONCOHERENT);
+        rig.protect(block(2).0, block(2).1, WC);
+        rig.protect(block(4).0, block(4).0 + PIECE / 2, RO);
+        rig.protect(block(4).0 + PIECE / 2, block(4).1, WC);
+        let (a, z) = (block(0).0, block(5).0);
+        let declared = rig.shadow.ro_leaves_pieces(t + a as u64, (z - a) as u64).expect("on");
+        assert_eq!(
+            declared,
+            vec![(t + block(1).0 as u64, t + block(4).0 as u64), (t + (block(4).0 + PIECE / 2) as u64, t + z as u64)],
+            "block 0 and the first half of block 4 are left out, the rest declared"
+        );
+        rig.shader_wrote(0..5);
+        // Block 4: the title wrote 3 over the GPU-RO half after the card read it.
+        rig.title_is(block(4).0, block(4).0 + PIECE / 2, 0x3000_0000);
+        let pieces: Vec<(usize, usize)> = (0..5).map(block).collect();
+        assert!(rig.land(&pieces) > 0);
+        assert!(rig.title_has(block(0).0, block(0).1, 0x1000_0000), "block 0 (GPU-RO): nothing put");
+        for b in 1..4 {
+            assert!(rig.title_has(block(b).0, block(b).1, 0x2000_0000), "block {b} lands");
+        }
+        let (lo, hi) = block(4);
+        assert!(rig.title_has(lo, lo + PIECE / 2, 0x3000_0000), "straddle: the GPU-RO half keeps the title's bytes");
+        assert!(rig.held_has(lo, lo + PIECE / 2, 0x2000_0000), "and the CPU's side the card's");
+        assert!(rig.title_has(lo + PIECE / 2, hi, 0x2000_0000 + (PIECE / 8) as u32), "straddle: the rest lands");
+        drop(rig);
+
+        // card_merge_relay, the same, one piece at a time.
+        let mut rig = Rig::new();
+        let t = rig.title as u64;
+        rig.protect(block(0).0, block(0).1, RO);
+        rig.protect(block(1).0, block(1).1, WC);
+        rig.protect(block(2).0, block(2).0 + PIECE / 2, RO);
+        rig.protect(block(2).0 + PIECE / 2, block(2).1, WC);
+        let declared = rig.shadow.ro_leaves_pieces(t + block(0).0 as u64, (block(3).0 - block(0).0) as u64).expect("on");
+        assert_eq!(
+            declared,
+            vec![(t + block(1).0 as u64, t + block(2).0 as u64), (t + (block(2).0 + PIECE / 2) as u64, t + block(3).0 as u64)]
+        );
+        rig.shader_wrote(0..3);
+        rig.title_is(block(0).0, block(0).1, 0x3000_0000);
+        rig.title_is(block(2).0, block(2).0 + PIECE / 2, 0x3000_0000);
+        let mut scratch = Vec::new();
+        for b in 0..3 {
+            let (lo, hi) = block(b);
+            rig.shadow.card_merge_relay(lo, &rig.now[lo..hi], 0, &mut scratch);
+        }
+        assert!(rig.title_has(block(0).0, block(0).1, 0x3000_0000), "relay: the GPU-RO block keeps the title's bytes");
+        assert!(rig.held_has(block(0).0, block(0).1, 0x2000_0000), "relay: and the CPU's side the card's");
+        assert!(rig.title_has(block(1).0, block(1).1, 0x2000_0000), "relay: the writable block lands");
+        let (lo, hi) = block(2);
+        assert!(rig.title_has(lo, lo + PIECE / 2, 0x3000_0000), "relay: the GPU-RO half keeps the title's bytes");
+        assert!(rig.title_has(lo + PIECE / 2, hi, 0x2000_0000 + (PIECE / 8) as u32), "relay: the rest lands");
+    }
+
+    /// The real entry's wiring: what `gpu_writes` declares for the list is
+    /// without the GPU-RO range, which is noted as left out. Delete the
+    /// `ro_leaves_pieces` call in it and this fails.
+    #[test]
+    fn gpu_ro_leaves_wired_through_gpu_writes() {
+        let here = Here::set(true);
+        let rig = Rig::new();
+        let t = rig.title;
+        let (lo, hi) = (block(0).0, block(2).0);
+        rig.protect(block(0).0, block(0).1, RO);
+        rig.protect(block(1).0, block(1).1, WC);
+        let mut declared: Vec<(usize, usize)> = Vec::new();
+        rig.shadow.declare_gpu_writes((t + lo) as u64, (hi - lo) as u64, |a, n| declared.push((a, n)));
+        assert_eq!(declared, vec![(t + block(1).0, PIECE)], "only the writable block is declared");
+        assert_eq!(rig.shadow.ro_left_in(lo, hi), vec![block(0)], "the GPU-RO block is noted left out");
+        // Switch off: declared whole.
+        drop(here);
+        let _off = Here::set(false);
+        let mut declared: Vec<(usize, usize)> = Vec::new();
+        rig.shadow.declare_gpu_writes((t + lo) as u64, (hi - lo) as u64, |a, n| declared.push((a, n)));
+        assert_eq!(declared, vec![(t + lo, hi - lo)], "off: the whole range, as before");
+    }
+
+    /// Flight A declared R writable (a shader write on it), R was then
+    /// protected GPU read-only and a later declaration left it out, before A
+    /// landed: A's shader bytes still land (an RW declaration wins until a
+    /// landing has come over it); the next landing of R skips it.
+    #[test]
+    fn contract_ld_01d_d_rw_flight_then_ro_declare_still_lands() {
+        let _here = Here::set(true);
+        let mut rig = Rig::new();
+        let (lo, hi) = block(0);
+        let whole = ((rig.title + lo) as u64, (hi - lo) as u64);
+        rig.protect(RING, LEN, WC);
+        rig.shader_wrote(0..1);
+        assert!(rig.shadow.ro_leaves_pieces(whole.0, whole.1).is_some_and(|d| !d.is_empty()), "flight A: R declared RW");
+        rig.protect(RING, LEN, RO);
+        assert_eq!(rig.shadow.ro_leaves_pieces(whole.0, whole.1), Some(vec![]), "flight B: R left out");
+        let put = rig.land(&[block(0)]);
+        assert!(put > 0 && rig.title_has(lo, hi, 0x2000_0000), "flight A's shader bytes land");
+        // Flight B's landing: nothing pending now, R is skipped.
+        rig.shader_wrote(0..1);
+        rig.title_is(lo, hi, 0x3000_0000);
+        assert_eq!(rig.land(&[block(0)]), 0, "B's landing puts nothing");
+        assert!(rig.title_has(lo, hi, 0x3000_0000), "the title's bytes stay");
+    }
+
+    /// Under `unified_back` 0 a GPU-RO range is not declared for fetch or
+    /// landing, on the ring or off it; a writable or unknown one still is; the
+    /// switch off looks at nothing (declared whole, as before).
+    #[test]
+    fn mode_off_ring_declares_no_gpu_ro_piece() {
+        let rig = Rig::new();
+        let t = rig.title as u64;
+        {
+            let _here = Here::set(true);
+            rig.protect(RING, RING + 2 * PIECE, RO);
+            rig.protect(RING + 2 * PIECE, RING + 3 * PIECE, WC);
+            rig.protect(0, PIECE, RO);
+            let ring = (t + RING as u64, 3 * PIECE as u64);
+            assert_eq!(
+                rig.shadow.ro_leaves_pieces(ring.0, ring.1),
+                Some(vec![(t + (RING + 2 * PIECE) as u64, t + (RING + 3 * PIECE) as u64)]),
+                "the ring's GPU-RO pieces are not declared, its writable one is"
+            );
+            assert_eq!(rig.shadow.ro_leaves_pieces(t, PIECE as u64), Some(vec![]), "off the ring too");
+            assert_eq!(
+                rig.shadow.ro_leaves_pieces(t + (4 * PIECE) as u64, PIECE as u64),
+                Some(vec![(t + (4 * PIECE) as u64, t + (5 * PIECE) as u64)]),
+                "unknown memory is declared"
+            );
+        }
+        let _off = Here::set(false);
+        assert_eq!(rig.shadow.ro_leaves_pieces(t + RING as u64, PIECE as u64), None, "switch off: nothing looked at");
     }
 }
 

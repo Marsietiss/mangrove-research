@@ -7527,7 +7527,10 @@ fn late_line(frames: f64) {
                  {:.2} MB, ring share {:.0}%; all fetch waits: {:.1}, {:.2} ms); landing {:.0} pieces {:.2} MB, {:.2} MB \
                  put back in title memory ({:.2} ms merging, summed over land threads = CPU time, may exceed wall; runs \
                  holding a ring piece are timed whole: those runs held {:.2} MB, {:.2} MB put back, ring byte share \
-                 {:.0}%; the put-back split by byte share is an estimate)",
+                 {:.0}%; the put-back split by byte share is an estimate); left out of the declaration as GPU \
+                 read-only (VICTORY_GPU_RO_LEAVES=1, not fetched, not landed): {:.0} pieces {:.2} MB on the ring, {:.2} \
+                 MB on all copies; landing kept out {:.2} MB on the ring, {:.2} MB on all copies; \
+                 an RW declaration still pending made {:.2} MB land anyway",
                 n(r::HASH_PASSES),
                 n(r::HASH_PIECES),
                 n(r::COMPARE_PASSES),
@@ -7548,6 +7551,12 @@ fn late_line(frames: f64) {
                 mb(n(r::LAND_ALL_BYTES)),
                 mb(n(r::LAND_ALL_MERGED)),
                 share(n(r::LAND_BYTES), n(r::LAND_ALL_BYTES)),
+                n(r::SKIPPED_PIECES),
+                mb(n(r::SKIPPED_BYTES)),
+                mb(n(r::SKIPPED_ALL_BYTES)),
+                mb(n(r::KEPT_BYTES)),
+                mb(n(r::KEPT_ALL_BYTES)),
+                mb(n(r::RW_WON_BYTES)),
             );
         }
         if crate::shadow::l0_prompt() {
