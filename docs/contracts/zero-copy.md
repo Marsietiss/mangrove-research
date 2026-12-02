@@ -138,6 +138,13 @@ Every rule has a must-fail test (named in the canary/test suite).
   torn, refuse. Arming first also catches a write in progress (a multi-store update that
   straddles the copy: its later stores land after the arm). Comparing the bytes twice is
   not enough (a write and a write-back of the same value between the reads is missed).
+  A passing recheck proves CONSISTENCY (no write overlapped the copy), NOT EPOCH: call
+  begins (epoch A) -> another thread writes B -> detection armed -> copy reads B ->
+  recheck passes = a consistent copy of B. Epoch-A correctness needs detection armed at or
+  before the submit call begins (then the write of B is seen). Otherwise the result is
+  classed 'consistent, epoch unproven': SILENT when the write came from another thread
+  during the call, a VIOLATION when it came after the call returned. An implementation
+  never reports the first as proven epoch A.
   THE INTENDED EPOCH IS FIXED AT THE SUBMIT CALL (CP-A25: what the title wrote before the
   call). A fallback is valid only while it can still produce THOSE bytes: they are
   provably unchanged since the call (detection armed at or before it shows no
