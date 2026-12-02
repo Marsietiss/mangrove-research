@@ -34,6 +34,10 @@ use crate::{HleModule, hle_export};
 
 const MIB: usize = 1 << 20;
 
+/// `VICTORY_LOW_PRIVATE_WATCH`: the 32-bit graphics reservation's mappings
+/// through write-watched private memory.
+mod lowprivate;
+
 /// Whether we run under Wine (its ntdll exports `wine_get_version`).
 pub(crate) fn on_wine() -> bool {
     static WINE: LazyLock<bool> = LazyLock::new(|| {
@@ -234,6 +238,9 @@ pub extern "system" fn XMemVirtualAlloc(
         }
     }
     note_protection(asked, kind, flags, at as usize, size);
+    if base.is_null() {
+        lowprivate::reserved(at as usize, size, kind, flags);
+    }
     // The memory class of the range (`victory_gpu`'s `unified_back`): the
     // protection asked, with the cache mode of its reservation (a commit
     // cannot change that on the console).
@@ -761,6 +768,9 @@ struct Physical {
     /// Placeholders that are some view's own, left by its unmapping: address
     /// and length. The title may have joined one with others since.
     holes: HashMap<usize, usize>,
+    /// Mapping calls shown through private memory instead of views, by
+    /// address (`VICTORY_LOW_PRIVATE_WATCH`, [`lowprivate`]).
+    private: BTreeMap<usize, lowprivate::Run>,
 }
 
 impl Physical {
@@ -1212,9 +1222,17 @@ pub(crate) fn pages_shown(pages: &[usize], offset: usize, len: usize) -> Vec<(us
 /// costs a map, a commit and an unmap (which flushes every core's TLB).
 /// False if a page is unknown or the host fails.
 pub(crate) fn write_physical(pages: &[usize], offset: usize, data: &[u8]) -> bool {
+    // No mapping is made private while this writes (`lowprivate`).
+    let gate = lowprivate::gate();
     let Some(runs) = runs(pages, offset, data.len()) else {
         return false;
     };
+    // A page shown through private memory gets its bytes at its address.
+    if gate.is_some()
+        && let Some(done) = lowprivate::write(&runs, offset, data)
+    {
+        return done;
+    }
     let (mut within, mut done) = (offset % PAGE, 0);
     for (slice, n) in &runs {
         let k = (n * PAGE - within).min(data.len() - done);
@@ -1230,6 +1248,7 @@ pub(crate) fn write_physical(pages: &[usize], offset: usize, data: &[u8]) -> boo
         }
         (within, done) = (0, done + k);
     }
+    drop(gate);
     true
 }
 
@@ -1240,6 +1259,9 @@ pub(crate) struct PageWindow {
     view: Window,
     within: usize,
     len: usize,
+    /// No mapping is made private while the window is written
+    /// (`lowprivate`); let go with it.
+    _gate: Option<lowprivate::Gate>,
 }
 
 enum Window {
@@ -1267,10 +1289,15 @@ impl PageWindow {
 /// unknown, or a host failure), which `write_physical` then handles or
 /// reports.
 pub(crate) fn page_window(pages: &[usize], offset: usize, len: usize) -> Option<PageWindow> {
+    let gate = lowprivate::gate();
     let runs = runs(pages, offset, len)?;
     let [(slice, n)] = runs.as_slice() else {
         return None;
     };
+    // A page shown through private memory: through `write_physical`.
+    if gate.is_some() && lowprivate::any_private(&runs) {
+        return None;
+    }
     let view = match slice.section.window(slice.index, *n) {
         Some(at) => Window::Kept(at, slice.section.clone()),
         None => Window::Own(View::map(slice, *n)?),
@@ -1279,6 +1306,7 @@ pub(crate) fn page_window(pages: &[usize], offset: usize, len: usize) -> Option<
         view,
         within: offset % PAGE,
         len,
+        _gate: gate,
     })
 }
 
@@ -1542,6 +1570,24 @@ pub extern "system" fn XMemMapPhysicalPages(
     if let Some(costed) = &mut costed {
         costed.waited = costed.started.elapsed().as_nanos() as u64;
     }
+    // `VICTORY_LOW_PRIVATE_WATCH`: what is shown through private memory and
+    // touched by the call goes back to views first, or is let go
+    // ([`lowprivate::clear`]); the same mapping again changes nothing.
+    if !physical.private.is_empty() {
+        let wanted: Vec<Slice> = pages
+            .as_ref()
+            .map(|pages| {
+                let table = page_table();
+                pages.iter().filter_map(|page| table.pages.get(page).cloned()).collect()
+            })
+            .unwrap_or_default();
+        if pages.as_ref().is_some_and(|p| p.len() == wanted.len()) && lowprivate::same(&physical, base, &wanted) {
+            return address;
+        }
+        if !lowprivate::clear(&mut physical, &[(base, n.saturating_mul(PAGE))], &[], &wanted) {
+            return std::ptr::null_mut();
+        }
+    }
     // `map_first`: the pages that show what is asked already stay.
     if victory_gpu::map_first()
         && let Some(pages) = &pages
@@ -1563,6 +1609,14 @@ pub extern "system" fn XMemMapPhysicalPages(
         let table = page_table();
         pages.iter().map(|page| table.pages.get(page).cloned()).collect()
     };
+    // `VICTORY_LOW_PRIVATE_WATCH`: into the noted 32-bit reservation, pages
+    // shown nowhere else go through write-watched private memory.
+    if lowprivate::inside(base, n.saturating_mul(PAGE))
+        && let Some(all) = slices.iter().cloned().collect::<Option<Vec<Slice>>>()
+        && lowprivate::make(&mut physical, base, &all)
+    {
+        return address;
+    }
     let mut i = 0;
     while i < n {
         let Some(first) = slices[i].clone() else {
@@ -1778,6 +1832,9 @@ pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
     let mut decoupled = Decoupled::begin();
     let mut physical = physical();
     Decoupled::took(&mut decoupled);
+    if !clear_for_aliases(&mut physical, &[(to as u64, from as u64, len as u64)]) {
+        return false;
+    }
     // As in `XMemMapPhysicalPages`: no read in place meets the gap.
     let _changing = victory_gpu::title_memory_remapping_in(|| changing_ranges(&physical, [(to, len)]));
     if page_map_coalesce() && to % PAGE == 0 && (from == 0 || from % PAGE == 0) {
@@ -1797,6 +1854,20 @@ pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
         }
     }
     true
+}
+
+/// `VICTORY_LOW_PRIVATE_WATCH`: before page-mapping copies, private runs
+/// they map over or from go back to views (a source keeps showing its pages,
+/// which the destination shows too) or are let go. With [`PHYSICAL`] held
+/// and no change of mapping under way.
+fn clear_for_aliases(physical: &mut Physical, ranges: &[(u64, u64, u64)]) -> bool {
+    if physical.private.is_empty() {
+        return true;
+    }
+    let to: Vec<(usize, usize)> = ranges.iter().map(|&(to, _, len)| (to as usize, len as usize)).collect();
+    let from: Vec<(usize, usize)> =
+        ranges.iter().filter(|r| r.1 != 0).map(|&(_, from, len)| (from as usize, len as usize)).collect();
+    lowprivate::clear(physical, &to, &from, &[])
 }
 
 /// [`map_alias`] of many ranges, in order.
@@ -1829,12 +1900,18 @@ pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
                 let mut decoupled = Decoupled::begin();
                 let mut physical = physical();
                 Decoupled::took(&mut decoupled);
+                if !clear_for_aliases(&mut physical, &[(to as u64, from as u64, len as u64)]) {
+                    return false;
+                }
                 let _changing = victory_gpu::title_memory_remapping_in(|| changing_ranges(&physical, [(to, len)]));
                 map_alias_coalesced(&mut physical, to, from, len)
             });
         }
         let _busy = Busy::begin();
         let mut physical = physical();
+        if !clear_for_aliases(&mut physical, ranges) {
+            return false;
+        }
         let _changing = victory_gpu::title_memory_remapping_in(|| {
             changing_ranges(&physical, ranges.iter().map(|&(to, _, len)| (to as usize, len as usize)))
         });
@@ -1860,6 +1937,7 @@ pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
     while at < pages.len() {
         let _busy = Busy::begin();
         let mut physical = physical();
+        ok &= clear_for_aliases(&mut physical, ranges);
         let mut ops: Vec<Op> = Vec::new();
         let mut touched = std::collections::HashSet::new();
         for &(to, from) in &pages[at..] {
@@ -1914,6 +1992,13 @@ fn scatter(wanted: &[(usize, usize)]) -> bool {
         }
         if let Some(costed) = &mut costed {
             costed.pages = Some(ops.len());
+        }
+        // `VICTORY_LOW_PRIVATE_WATCH`: private runs the group touches go
+        // back to views, or are let go, first.
+        if !physical.private.is_empty() {
+            let targets: Vec<(usize, usize)> = ops.iter().map(|op| (op.at, PAGE)).collect();
+            let slices: Vec<Slice> = ops.iter().filter_map(|op| op.slice.clone()).collect();
+            ok &= lowprivate::clear(&mut physical, &targets, &[], &slices);
         }
         // `map_first`: an address that shows the page asked already stays
         // as it is ([`map_kept`]); a group with nothing left takes no lock.
@@ -2578,6 +2663,13 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
 /// first: the address may be other memory's the moment it is free.
 extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u32) -> BOOL {
     const MEM_COALESCE_PLACEHOLDERS: u32 = 1;
+    // `VICTORY_LOW_PRIVATE_WATCH`: memory shown through private memory is
+    // mapped pages to the title; the host refuses this call on a view.
+    if lowprivate::any() && lowprivate::refuses_free(&physical(), address as usize, size) {
+        // SAFETY: plain.
+        unsafe { windows_sys::Win32::Foundation::SetLastError(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER) };
+        return 0;
+    }
     // Splitting and joining placeholders changes nothing they show.
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         victory_gpu::title_memory_freed(address as usize, size);
@@ -2590,7 +2682,11 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
         untrack_virtual(address as usize);
     }
     // SAFETY: the title's own arguments.
-    unsafe { VirtualFree(address, size, kind) }
+    let freed = unsafe { VirtualFree(address, size, kind) };
+    if freed != 0 && kind & MEM_RELEASE != 0 && kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
+        lowprivate::released(address as usize);
+    }
+    freed
 }
 
 pub(crate) fn module() -> HleModule {

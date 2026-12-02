@@ -2412,6 +2412,9 @@ fn into_pages(
     // place through one view.
     if let Some(mut window) = super::xmem::page_window(pages, offset, len) {
         let filled = fill(window.bytes()).map(drop);
+        // (Let go before the notice: the window holds off a change of
+        // mapping, `xmem::lowprivate`, and the notice may wait for one.)
+        drop(window);
         super::xmem::pages_written(pages, offset, len);
         return filled;
     }
