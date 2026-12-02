@@ -145,6 +145,34 @@ fn an_asking_across_the_private_runs_is_made_by_allocation() {
     assert!(kernel_written(first, last).is_none(), "gone: as before");
 }
 
+/// P1-A must-fail: a range straddling the reservation boundary reaches memory
+/// OUTSIDE the noted reservation (not a run, no view — private non-view
+/// allocations). That part must be ASKED, not skipped as an empty hole, else a
+/// partial answer is taken as the whole written set and title writes outside
+/// are never sent (stale card bytes). With the hole-skip bug the outside part
+/// is never asked and this fails. No real memory is touched (a mock ask).
+#[test]
+fn a_part_outside_the_reservation_is_asked_not_skipped() {
+    let base = 0x1000_0000usize; // arbitrary page-aligned address
+    title_memory_low_private(base, 4 * PAGE); // reservation [base, base+4PAGE)
+    title_memory_low_private_run(base, 2 * PAGE, true); // run [base, base+2PAGE)
+    let mut asked: Vec<(usize, usize)> = Vec::new();
+    let got = by_allocation(base, base + 6 * PAGE, |at, to| {
+        asked.push((at, to));
+        Some(Vec::new())
+    });
+    title_memory_low_private_run(base, 2 * PAGE, false);
+    title_memory_low_private_gone(base);
+    assert!(got.is_some(), "the mock ask tells every part");
+    // The hole is split by RUNS, not by the reservation boundary, so the part
+    // reaching outside is [base+2PAGE, base+6PAGE). It must be ASKED (covers an
+    // address outside the reservation), not skipped as an empty hole.
+    assert!(
+        asked.iter().any(|&(at, to)| at <= base + 5 * PAGE && base + 5 * PAGE < to),
+        "the part reaching outside the reservation must be asked, not skipped as a hole; asked {asked:?}"
+    );
+}
+
 /// A landing of ours and a title write in the same 4 KiB page, and a title
 /// write elsewhere: the asking names both pages (no title write is lost),
 /// and the counter tells the landed page from the title's.

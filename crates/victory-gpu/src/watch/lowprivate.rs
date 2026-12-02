@@ -118,12 +118,26 @@ pub(super) fn by_allocation(
     let mut refused = false;
     for (at, to, run) in parts {
         if !run {
-            // A hole: nothing there, unless the runtime mapped a view.
-            if crate::inplace::any_view(at, to) {
-                refused = true;
-                break;
+            // A hole WHOLLY INSIDE a noted reservation holds nothing (a
+            // placeholder), unless the runtime mapped a view there. A part
+            // outside the reservation is not known empty — it may be private
+            // non-view memory (descriptor / pipeline / command allocations) a
+            // straddling range reached (`touches` only needs an overlap). Ask
+            // it and refuse on `None`, so a partial answer is never taken as
+            // the whole written set and title writes outside are not lost
+            // (P1-A). Before this, such a part was skipped as an empty hole.
+            let inside = RANGES
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|&(base, len)| base <= at && to <= base + len);
+            if inside {
+                if crate::inplace::any_view(at, to) {
+                    refused = true;
+                    break;
+                }
+                continue;
             }
-            continue;
         }
         BY[1].fetch_add(1, Relaxed);
         BY[4].fetch_add((to - at) as u64, Relaxed);
