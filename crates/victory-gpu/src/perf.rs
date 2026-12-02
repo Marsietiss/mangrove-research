@@ -32,7 +32,7 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    const fn new(name: &'static str, var: &'static str, choices: &'static [&'static str], what: &'static str) -> Self {
+    pub(crate) const fn new(name: &'static str, var: &'static str, choices: &'static [&'static str], what: &'static str) -> Self {
         Self { name, var, choices, what, state: AtomicU8::new(0) }
     }
 

@@ -295,6 +295,12 @@ struct Card {
     /// is copied into it as into any copy, and what changed in it goes to
     /// the card's side before the next submission.
     staging: ID3D12Resource,
+    /// `VICTORY_LOW_L0_DMA`: a heap opened on the title memory itself
+    /// (`OpenExistingHeapFromAddress1`), from which dirty runs the title
+    /// changed go straight to the card's side (`crate::host::send`), with no
+    /// copy into the submission's memory. `None`: the CPU's side goes up as
+    /// before, or the memory is not private memory committed whole.
+    l0_dma: Option<L0Dma>,
     /// The card side's bytes as they were when the submission's shaders
     /// started, in the card's memory too: made when shader writes are
     /// first declared for the copy, and compared with the card's side, on
@@ -401,6 +407,9 @@ fn resolve_card_limits(
     let max_bytes = max_mb_override.unwrap_or(default_max_mb).saturating_mul(MIB);
     (min_bytes, max_bytes)
 }
+
+victory_core::launch_var!("VICTORY_CARD_BUFFERS_MIN_KB", "", "The smallest title buffer copied to the card's memory, in KiB (unset: scaled by the card's budget)");
+victory_core::launch_var!("VICTORY_CARD_BUFFERS_MB", "", "The most MiB of title buffer copies in the card's memory (unset: scaled by the card's budget, 512 up to 12 GiB, 2048 on 16 GB cards)");
 
 /// The smallest title buffer whose copy goes to the card's memory, and the
 /// most bytes of such copies (their "before" twins not counted: a copy
@@ -563,6 +572,8 @@ fn note_carded(shadow: &Arc<Shadow>) {
 /// times a frame, all on the submitting thread (part of the preparing line's
 /// "for copies in the card's memory", 7 ms a frame in runs CG1/T0).
 static CHANGED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
+
+victory_core::launch_var!("VICTORY_CARD_CHANGED_LIST", "0", "card_dirty takes the changed copies from a list, not a walk over every copy (1; alt in turn)");
 
 /// Whether [`card_dirty`] takes the changed copies from [`CHANGED`]
 /// (`VICTORY_CARD_CHANGED_LIST=1`; `alt`: twenty seconds so, twenty the walk
@@ -921,6 +932,8 @@ fn window_card_for(size: u64) -> Option<ID3D12Resource> {
     Some(buffer)
 }
 
+victory_core::launch_var!("VICTORY_WINDOWS_BAR_MB", "0", "The most MB of title memory windows that lie in the card's memory, filled by the CPU through the bus (Resizable BAR; 0: none)");
+
 /// The most bytes of windows outside buffers that lie in the card's memory
 /// and are filled by the CPU through the bus (`VICTORY_WINDOWS_BAR_MB`; 0, the
 /// default, none): one buffer (`D3D12_HEAP_TYPE_GPU_UPLOAD`), no CPU's side, no
@@ -974,6 +987,260 @@ fn window_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
 fn windows_own() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOWS_OWN").is_some_and(|v| v == "1"))
+}
+
+// ---------------------------------------------------------------------------
+// `VICTORY_LOW_L0_DMA` (off by default): dirty runs of a card copy go straight
+// from the title's memory to the card's side (`CopyBufferRegion`, L0 -> L1)
+// instead of through the submission's own upload memory.
+//
+// The source is a heap the device opens on the title memory itself
+// (`OpenExistingHeapFromAddress1`). It needs that memory to be private,
+// committed whole and read-write (`crate::inplace::private_whole`): title
+// memory under write guards is not, so this opens on none of it in the
+// default route. It is ported for a write-watched private substrate (our
+// `VICTORY_LOW_PRIVATE_WATCH`, parked: its askings cost 3.74 ms a frame,
+// WORKBOARD 14:29) and reports how much qualifies; nothing is changed
+// title-visible here.
+//
+// The gate is strict and per run (`Shadow::card_l0_dma_allows`): a buffer
+// the title made shader-writable (a D3D12 resource with
+// ALLOW_UNORDERED_ACCESS) never opens the heap at all, and a run is not
+// sent directly when the copy sends only changed dwords or when a shader
+// write was ever declared in it. What it trades, and why it is off by
+// default: the copy reads title memory when the submission runs, not when it
+// was prepared, so a title CPU store after the submit call reaches that
+// submission (CP-A25 is weaker; `VICTORY_SEND_OWN`'s snapshot is what the
+// other path gives).
+// ---------------------------------------------------------------------------
+
+/// The smallest title buffer `VICTORY_LOW_L0_DMA` opens a heap on (16 MiB:
+/// opening locks the range into the PC's memory).
+const L0_DMA_MIN: u64 = 16 << 20;
+
+/// The smallest dirty run sent straight from the title's memory. Shorter
+/// runs go as pairs through the submission's memory as before.
+pub(crate) const L0_RUN_MIN: usize = 512;
+
+/// Whether `VICTORY_LOW_L0_DMA=1` was given (read once: it changes how
+/// copies are sent, so not while the title runs).
+pub(crate) fn low_l0_dma() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LOW_L0_DMA").is_some_and(|v| v == "1"))
+}
+
+victory_core::launch_var!("VICTORY_LOW_L0_DMA", "", "Send a card copy's large dirty runs straight from the title's own memory to the card (needs private, unguarded title memory; default off)");
+
+/// The heap and placed buffer over a card copy's title memory, with the
+/// buffer's first byte at the copy's first.
+pub(crate) struct L0Dma {
+    #[allow(dead_code, reason = "held for the buffer placed in it")]
+    pub(crate) heap: windows::Win32::Graphics::Direct3D12::ID3D12Heap,
+    pub(crate) buffer: ID3D12Resource,
+    /// Bytes from the buffer's first byte to the title memory's first.
+    pub(crate) bias: u64,
+    /// The resource is shader-writable: never opened today (the gate above
+    /// refuses it); kept so that the per-run gate says why.
+    pub(crate) allow_uav: bool,
+}
+
+/// Bytes and runs sent straight since the last frame line, and buffers
+/// opened (and the bytes), since the start.
+pub(crate) static L0_DMA_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Buffers whose memory is private and committed whole, since the start,
+/// and the bytes those ranges had, and the ones refused (not private/whole,
+/// or the host said no): the answer to "how much could ever take this".
+pub(crate) static L0_OPENED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Opens a heap on title memory `[start, start + len)` for
+/// [`low_l0_dma`], if the switch is on, the buffer is not shader-writable
+/// and the memory can be opened ([`crate::inplace::place_part`]).
+fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
+    if !low_l0_dma() || allow_uav || len < L0_DMA_MIN {
+        return None;
+    }
+    let host = host()?;
+    match crate::inplace::place_part(&host.device, start, len) {
+        Ok(placed) => {
+            crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} L0 DMA source"));
+            L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
+            L0_OPENED[1].fetch_add(len, Ordering::Relaxed);
+            tracing::info!(
+                start = format_args!("{start:#x}"),
+                len,
+                bias = placed.bias,
+                "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on the title memory of a card copy; its dirty runs go straight to the card"
+            );
+            Some(L0Dma { heap: placed.heap, buffer: placed.buffer, bias: placed.bias, allow_uav })
+        }
+        Err(why) => {
+            tracing::debug!(
+                start = format_args!("{start:#x}"),
+                len,
+                refused_by_host = why.is_some(),
+                "L0 DMA not opened: the title memory is not private memory committed whole (guarded, a view, or the host refused); its CPU side goes up as before"
+            );
+            None
+        }
+    }
+}
+
+/// [`Shadow::card_l0_dma_allows`]'s rule, pure for its test: a run may go
+/// straight from the title's memory only when nothing can make the card and
+/// the title's bytes differ there.
+#[allow(clippy::too_many_arguments)]
+fn l0_run_allowed(
+    has_heap: bool,
+    allow_uav: bool,
+    changes_only: bool,
+    send_changed: bool,
+    written: bool,
+    from: usize,
+    to: usize,
+    len: u64,
+) -> bool {
+    has_heap
+        && !allow_uav
+        && !changes_only
+        && !send_changed
+        && !written
+        && from < to
+        && (to as u64) <= len
+}
+
+// ---------------------------------------------------------------------------
+// `VICTORY_WC_BAR=3` (off by default): a title buffer that lies whole in
+// write-combined memory and is NOT shader-writable (its D3D12 resource has
+// no ALLOW_UNORDERED_ACCESS) gets one copy in card memory the CPU maps
+// (`D3D12_HEAP_TYPE_GPU_UPLOAD`, a resizable BAR) instead of a CPU side and
+// a card side. Refreshes write the title's changed pages straight into the
+// mapping through the bus; nothing is sent, nothing is compared and there
+// is no card copy. Shader writes never reach it (the gate) and are handled
+// as declared writes if one ever is: the snapshot reads the mapping and the
+// landing writes title memory, as for any copy.
+// ---------------------------------------------------------------------------
+
+victory_core::launch_var!("VICTORY_WC_BAR", "", "3: a write-combined, non-UAV title buffer's host copy in CPU-mapped card memory (Resizable BAR); unset/0 off");
+victory_core::launch_var!("VICTORY_WC_BAR_MB", "", "The most MiB of write-combined title buffers in CPU-mapped card memory (unset: 1024, and never past a quarter of the card's budget)");
+
+/// Whether placement is asked for and for what (`VICTORY_WC_BAR=3` only;
+/// `1` and `2` are upstream's modes by size, not ported: `2` places buffers
+/// shaders write, which breaks LD-A1).
+fn wc_bar_allowed(mode: Option<&str>, allow_uav: bool) -> bool {
+    matches!(mode, Some("3")) && !allow_uav
+}
+
+fn wc_bar_mode() -> Option<&'static str> {
+    static MODE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let mode = MODE.get_or_init(|| std::env::var("VICTORY_WC_BAR").ok());
+    if matches!(mode.as_deref(), Some("1" | "2")) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(
+                mode = mode.as_deref().unwrap_or(""),
+                "VICTORY_WC_BAR=1/2 (place by size) is not ported: it places buffers shaders write and would leave their bytes on the card (LD-A1); use 3, or unset"
+            );
+        });
+    }
+    mode.as_deref()
+}
+
+/// [`wc_bar_wants`] with the mode given (for the test).
+fn wc_bar_wants_mode(mode: Option<&str>, start: usize, end: usize, allow_uav: bool) -> bool {
+    wc_bar_allowed(mode, allow_uav) && crate::wcnoback::write_combined(start, end)
+}
+
+/// Whether the copy of title memory `[start, end)` is placed: write-combined
+/// memory, and the title's resource for it read-only to shaders.
+fn wc_bar_wants(start: usize, end: usize, allow_uav: bool) -> bool {
+    wc_bar_wants_mode(wc_bar_mode(), start, end, allow_uav)
+}
+
+/// Bytes alive of copies placed by [`wc_bar_wants`] (counted with
+/// [`CARD_BYTES`]: they take card memory).
+static WC_MAPPED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// The most bytes of placed copies: `VICTORY_WC_BAR_MB` (1024 unset), and
+/// never past a quarter of the card's budget (`BAR1`: the memory the CPU
+/// maps is the card's, and a small BAR makes it scarce).
+fn wc_bar_most() -> u64 {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        let asked = std::env::var("VICTORY_WC_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(1024) << 20;
+        let budget_cap = host()
+            .and_then(|h| h.video_memory())
+            .map(|[budget, ..]| budget / 4)
+            .unwrap_or(u64::MAX);
+        asked.min(budget_cap)
+    })
+}
+
+/// Whether `size` more bytes fit under a cap already holding `used`: the
+/// placed copies' own cap (`BAR1`) and the card copies' cap alike.
+fn wc_room_ok(used: u64, most: u64, size: u64) -> bool {
+    used.saturating_add(size) <= most
+}
+
+/// A placed buffer that never became a copy (its registration was replaced
+/// between the decision and the publish) gives its room back.
+fn wc_mapped_give_back(size: u64) {
+    CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+    WC_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
+}
+
+/// A buffer of `size` bytes in card memory the CPU maps, for
+/// [`wc_bar_wants`], counted with the card sides of copies ([`card_limits`])
+/// and under [`wc_bar_most`].
+fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    let (_, most) = card_limits();
+    if size >= 1 << 30 {
+        return None;
+    }
+    let host = host()?;
+    if !host.mapped_card_memory() {
+        return None;
+    }
+    // A fifth of the card's budget stays free, as for windows.
+    if let Some([budget, used, ..]) = host.video_memory()
+        && used + size > budget / 10 * 8
+    {
+        return None;
+    }
+    let wc_used = WC_MAPPED_BYTES.fetch_add(size, Ordering::Relaxed);
+    if !wc_room_ok(wc_used, wc_bar_most(), size) {
+        WC_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
+        return None;
+    }
+    let card_used = CARD_BYTES[0].fetch_add(size, Ordering::Relaxed);
+    if !wc_room_ok(card_used, most, size) {
+        CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+        WC_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
+        return None;
+    }
+    // Shaders read it only (the gate): no unordered access flag.
+    let made = host.mapped_card_buffer(size, false);
+    if made.is_none() {
+        CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+        WC_MAPPED_BYTES.fetch_sub(size, Ordering::Relaxed);
+    }
+    made
+}
+
+/// A copy of `len` title bytes made by [`wc_bar_wants`]: the buffer in card
+/// memory the CPU maps, no CPU side, no card side, and what shaders write
+/// (which the gate says cannot happen) handled as a declared write.
+fn wc_mapped_buffer(start: u64, len: u64, buffer: ID3D12Resource, data: *mut u8) -> Arc<Shadow> {
+    crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x} mapped on the card"));
+    tracing::info!(
+        start = format_args!("{start:#x}"),
+        len,
+        "VICTORY_WC_BAR=3: a write-combined, non-UAV title buffer's host copy is in card memory the CPU maps"
+    );
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.mapped = true;
+    Arc::new(shadow)
 }
 
 /// [`window_card_for`] in the card's own memory.
@@ -1449,6 +1716,8 @@ mod card_tests {
     }
 }
 
+victory_core::launch_var!("VICTORY_RELAY", "2", "The relay: a submission waits only for the flights whose memory it reads (2), for everything in the air (1), or no relay (0)");
+
 /// Whether the copy-back of what shaders wrote runs on a thread of its own,
 /// beside the submitting thread and outside the submission lock
 /// (`VICTORY_RELAY=1` or `2`; off by default; not with kept snapshots,
@@ -1912,6 +2181,8 @@ fn pooled(n: usize) -> Vec<u8> {
     v
 }
 
+victory_core::launch_var!("VICTORY_SNAPSHOT_POOL", "1024", "Snapshot buffers kept");
+
 /// How many snapshot buffers are kept (`VICTORY_SNAPSHOT_POOL`; `8`: as
 /// before).
 ///
@@ -2188,6 +2459,8 @@ unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize) {
     });
 }
 
+victory_core::launch_var!("VICTORY_WIDE_BACK", "1", "A submission's snapshots taken together just before it goes to the card, and its compares run together after it, on a few kept threads (0: off)");
+
 /// Whether the snapshots of a submission's shader-written ranges, and the
 /// compare that finds what the shaders wrote, run on several threads
 /// across ranges (`VICTORY_WIDE_BACK=1`; off by default).
@@ -2248,6 +2521,8 @@ pub(crate) fn spin_for(most: u64, there: impl Fn() -> bool) {
     }
 }
 
+victory_core::launch_var!("VICTORY_WAIT_SPIN", "0", "Microseconds a thread that spread work over helpers waits awake for the last of it, at most 2000");
+
 /// `VICTORY_WAIT_SPIN=<microseconds>` (0, the default: not at all): how long
 /// the thread that spread work over helpers ([`wide`], `crate::land`'s
 /// pools) waits awake for the last of it before it sleeps.
@@ -2282,6 +2557,8 @@ fn parse_wide_threads(raw: Option<&str>, available: usize) -> usize {
     }
     (available / 4).clamp(2, 8)
 }
+
+victory_core::launch_var!("VICTORY_WIDE_THREADS", "", "Kept helper threads for wide work (unset: by the CPU)");
 
 fn wide_threads() -> usize {
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -2465,6 +2742,8 @@ pub(crate) fn wide_each(n: usize, work: impl Fn(usize) + Send + Sync + 'static) 
         .collect();
     wide(jobs);
 }
+
+victory_core::launch_var!("VICTORY_WIDE_CHUNK", "1", "Refreshes of copies handed to the kept threads this many at a time, 1 to 256");
 
 // Refresh scheduling from trustno1 #126.
 /// `VICTORY_WIDE_CHUNK=<n>` (1, the default: as before): a submission's
@@ -2781,6 +3060,8 @@ pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, 
         .collect();
     find_pieces(scans)
 }
+
+victory_core::launch_var!("VICTORY_CPU2_DIFFER", "1", "Pieces compared with the wide compare (0: the slice compare)");
 
 /// Whether [`find_pieces`] compares a piece with [`crate::safecopy::differ`]
 /// (on unless `VICTORY_CPU2_DIFFER=0`; AVZ PR #376 measured a 64 KiB equal
@@ -3969,8 +4250,13 @@ impl Drop for Shadow {
             KEPT_BYTES.fetch_sub(self.len, Ordering::Relaxed);
         }
         let window = self.window;
-        if self.mapped {
+        if self.mapped && window {
             WINDOW_MAPPED_BYTES.fetch_sub(self.len, Ordering::Relaxed);
+        } else if self.mapped {
+            // A write-combined buffer's (`wc_bar_wants`), counted with the
+            // card sides of copies when it was made.
+            WC_MAPPED_BYTES.fetch_sub(self.width(), Ordering::Relaxed);
+            CARD_BYTES[0].fetch_sub(self.width(), Ordering::Relaxed);
         }
         if let Some(card) = &mut self.card {
             if window {
@@ -5696,6 +5982,87 @@ impl Shadow {
         title_wrote_by(untouched, || self.same_as_reference(from, to))
     }
 
+    /// For `VICTORY_REPLAN_COUNT` (count only): the bytes of title memory
+    /// `[address, address + len)` (cut to the copy) that the copy's CPU side
+    /// holds differently *now*, by bytes, leaving out the ranges shaders are
+    /// declared to write (there the copy is the card's). Called after the
+    /// submission's last refreshes, while its asking still stands, so the
+    /// class is the one the refreshes were answered by: [`StaleKind::Marked`]
+    /// (a `card_ahead` mark on it), `Uncovered` (the journal cannot answer for
+    /// it), `Noted` (the journal noted a page of it written after the copy
+    /// took it), else `None`, the only class that may be a wrong byte sent.
+    /// `None` if the copy is in place, title memory cannot be read or the
+    /// range is not in the copy.
+    pub(crate) fn stale_against_title(&self, address: usize, len: usize) -> Option<crate::replan::StaleBytes> {
+        use crate::replan::{StaleBytes, StaleKind};
+        if self.place.is_some() {
+            return None;
+        }
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let (from, to) = (address.max(start), (address + len).min(end));
+        if from >= to {
+            return None;
+        }
+        let (at, n) = (from - start, to - from);
+        // (Locks in the order of `same_as_reference`.)
+        let declared = joined(self.pending.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        let mut title = vec![0u8; n];
+        let (mut bytes, mut compared, mut first) = (0usize, 0usize, 0usize);
+        {
+            let _merging = self.merging.write().unwrap_or_else(|e| e.into_inner());
+            let _before = self.before.lock().unwrap_or_else(|e| e.into_inner());
+            if !crate::host::read_into(from as *const u8, &mut title) {
+                return None;
+            }
+            // SAFETY: inside the mapping (cut to the copy); what writes these
+            // bytes holds the locks held here, or is this thread.
+            let held = unsafe { std::slice::from_raw_parts(self.data.add(at), n) };
+            let mut cursor = from;
+            let mut free = Vec::new();
+            for &(a, e) in &declared {
+                if a > cursor {
+                    free.push((cursor, a.min(to)));
+                }
+                cursor = cursor.max(e);
+            }
+            if cursor < to {
+                free.push((cursor, to));
+            }
+            for (a, e) in free {
+                if a >= e {
+                    continue;
+                }
+                compared += e - a;
+                for i in a - from..e - from {
+                    if held[i] != title[i] {
+                        if bytes == 0 {
+                            first = from + i;
+                        }
+                        bytes += 1;
+                    }
+                }
+            }
+        }
+        let kind = if bytes == 0 {
+            StaleKind::None
+        } else if self.ahead_in(from, to) {
+            StaleKind::Marked
+        } else {
+            match crate::watch::asked(from, to) {
+                None => StaleKind::Uncovered,
+                Some((_, written)) => {
+                    let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+                    if stale_pages_in(start / PAGE, &copied.pages, from, to, &written).is_empty() {
+                        StaleKind::None
+                    } else {
+                        StaleKind::Noted
+                    }
+                }
+            }
+        };
+        Some(StaleBytes { kind, bytes, first, compared })
+    }
+
     /// Whether title memory `[from, to)` (inside the copy) is byte for byte
     /// what the copy holds as the title's bytes there: the CPU's side of a
     /// copy in the card's memory, the snapshot of the declared ranges for
@@ -5721,8 +6088,9 @@ impl Shadow {
         }
         let mut title = vec![0u8; n];
         // As `merge_under_writes`: what lands or goes in under shader writes
-        // waits until the compare is done.
-        let _merging = self.merging.write().unwrap_or_else(|e| e.into_inner());
+        // waits until the compare is done. (Inside a check being counted,
+        // `VICTORY_REPLAN_COUNT`, the time it stands behind a landing is kept.)
+        let _merging = crate::replan::lock_write(&self.merging);
         let before = self.before.lock().unwrap_or_else(|e| e.into_inner());
         if !crate::host::read_into(from as *const u8, &mut title) {
             return None;
@@ -6924,6 +7292,44 @@ impl Shadow {
         self.changed(from, to);
     }
 
+    /// `VICTORY_LOW_L0_DMA`: the heap over this copy's title memory, where a
+    /// dirty run is copied from, and the offset of the copy's first byte in
+    /// it. `None`: the run goes through the submission's memory as before.
+    #[inline]
+    pub(crate) fn card_l0_dma(&self) -> Option<(&ID3D12Resource, u64)> {
+        self.card.as_ref()?.l0_dma.as_ref().map(|l0| (&l0.buffer, l0.bias))
+    }
+
+    /// Whether a dirty run `[from, to)` (offsets in the copy) may go straight
+    /// from the title's memory to the card's side (`VICTORY_LOW_L0_DMA`).
+    ///
+    /// Strict, per run (after our review of the posted patch, its 05/06):
+    /// - the buffer's D3D12 resource must not be shader-writable
+    ///   (`allow_uav` is refused at open: a buffer shaders write never opens
+    ///   the heap, so no run of it takes this path);
+    /// - the copy must send whole pages: with `VICTORY_SEND_CHANGED` or a
+    ///   copy keeping stores, a refresh sends only changed dwords, and the
+    ///   page-level write watch cannot tell an `X -> Y -> X` store, so the
+    ///   card would keep a stale value;
+    /// - no shader write must ever have been declared in the copy (belt and
+    ///   braces: the gate above already refuses those buffers).
+    #[inline]
+    pub(crate) fn card_l0_dma_allows(&self, from: usize, to: usize) -> bool {
+        let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else {
+            return false;
+        };
+        l0_run_allowed(
+            true,
+            l0.allow_uav,
+            self.changes_only.load(Ordering::Relaxed),
+            send_changed(),
+            self.written.load(Ordering::Relaxed),
+            from,
+            to,
+            self.len,
+        )
+    }
+
     /// Of a copy in the card's memory: where its CPU side is.
     pub(crate) fn card_data(&self) -> *const u8 {
         self.data
@@ -7278,6 +7684,7 @@ impl Shadow {
         if card {
             shadow.card = Some(Card {
                 staging: none(),
+                l0_dma: None,
                 before: std::sync::OnceLock::new(),
                 before_lock: Mutex::default(),
                 dirty: Mutex::default(),
@@ -7607,6 +8014,7 @@ mod land_tests {
         let mut shadow = Shadow::new(buffer.clone(), data, 0, title as u64, len as u64);
         shadow.card = Some(Card {
             staging: buffer,
+            l0_dma: None,
             before: std::sync::OnceLock::new(),
             before_lock: Mutex::default(),
             dirty: Mutex::default(),
@@ -8624,6 +9032,10 @@ struct Entry {
     /// A pending maker of its copy and the identity of this registration
     /// until the copy is published ([`shadow_tickets`]).
     building: Option<Arc<Mutex<()>>>,
+    /// The title's D3D12 resource has ALLOW_UNORDERED_ACCESS: shaders may
+    /// write it. Such a buffer never takes `VICTORY_WC_BAR`'s CPU-mapped
+    /// card copy nor `VICTORY_LOW_L0_DMA`'s direct send.
+    allow_uav: bool,
 }
 
 /// Title buffers by (start address, resource), with their copy once made.
@@ -8696,14 +9108,16 @@ fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), 
     BUFFERS.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A title buffer exists at `start` (`len` bytes).
-pub(crate) fn register(resource: usize, start: u64, len: u64) {
+/// A title buffer exists at `start` (`len` bytes); `allow_uav`: its resource
+/// has ALLOW_UNORDERED_ACCESS (shaders may write it).
+pub(crate) fn register(resource: usize, start: u64, len: u64, allow_uav: bool) {
     buffers().insert(
         (start, resource),
         Entry {
             end: start + len,
             shadow: None,
             building: None,
+            allow_uav,
         },
     );
 }
@@ -8888,6 +9302,7 @@ fn lookup_with(
         // Rounded up so that views ending in the buffer's last 256 bytes fit.
         // Shaders write some buffers (unordered access), so not upload memory.
         let size = len.next_multiple_of(1 << 16);
+        let allow_uav = entry.allow_uav;
         // In place, if asked for and the memory can be opened
         // (`crate::inplace::place_for`): the buffer is the title's own
         // memory. Not the big ones `cards` puts in the card's memory: those
@@ -8898,12 +9313,22 @@ fn lookup_with(
             entry.shadow = Some(shadow.clone());
             return Some(shadow);
         }
+        // `VICTORY_WC_BAR=3`: a write-combined buffer shaders only read has
+        // one copy, in card memory the CPU maps: no CPU side, no send, no
+        // compare, no card copy. Turned down (or the switch off): below.
+        let wc = wc_bar_wants(key.0 as usize, (key.0 + len) as usize, allow_uav);
         // The old transaction (made under the table's writer): with the
         // switch off, and for in-place level 2, whose memory may be the
         // title's own (only independent, untouched backing is made below).
         if !shadow_tickets() || crate::inplace::level() >= 2 {
-            let (buffer, data) = make(size)?;
-            let shadow = copied_buffer(key.0, len, size, buffer, data);
+            let made = wc.then(|| wc_mapped_for(size)).flatten();
+            let shadow = match made {
+                Some((buffer, data)) => wc_mapped_buffer(key.0, len, buffer, data),
+                None => {
+                    let (buffer, data) = make(size)?;
+                    copied_buffer(key.0, len, size, buffer, data, allow_uav)
+                }
+            };
             entry.shadow = Some(shadow.clone());
             return Some(shadow);
         }
@@ -8918,18 +9343,30 @@ fn lookup_with(
                 continue;
             }
         }
-        let backing = make(size);
+        let made = wc.then(|| wc_mapped_for(size)).flatten();
+        let mapped = made.is_some();
+        let backing = match made {
+            Some((buffer, data)) => Some((buffer, data)),
+            None => make(size),
+        };
         let mut map = buffers();
         if buffer_key(&map, address, end) != Some(key) || !map.get(&key).is_some_and(|e| still_building(e, &ticket)) {
             // Registration was replaced or an overlapping buffer now wins.
             // Drop an unpublished buffer without blocking table readers.
             drop(map);
+            if mapped {
+                wc_mapped_give_back(size);
+            }
             drop(backing);
             continue;
         }
         let (buffer, data) = backing?;
         let entry = map.get_mut(&key)?;
-        let shadow = copied_buffer(key.0, len, size, buffer, data);
+        let shadow = if mapped {
+            wc_mapped_buffer(key.0, len, buffer, data)
+        } else {
+            copied_buffer(key.0, len, size, buffer, data, allow_uav)
+        };
         entry.shadow = Some(shadow.clone());
         entry.building = None;
         return Some(shadow);
@@ -8969,7 +9406,7 @@ fn still_building(entry: &Entry, ticket: &Arc<Mutex<()>>) -> bool {
 
 /// A title buffer's copy in a new buffer of `size` bytes (the card's
 /// bookkeeping made before the copy is attached to its entry).
-fn copied_buffer(start: u64, len: u64, size: u64, buffer: ID3D12Resource, data: *mut u8) -> Arc<Shadow> {
+fn copied_buffer(start: u64, len: u64, size: u64, buffer: ID3D12Resource, data: *mut u8, allow_uav: bool) -> Arc<Shadow> {
     crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
     // A big one, with `cards`: shaders get a buffer in the card's own
     // memory, and the one just made is the CPU's side.
@@ -8979,8 +9416,12 @@ fn copied_buffer(start: u64, len: u64, size: u64, buffer: ID3D12Resource, data: 
             stale = holds_old;
             crate::host::name(&on_card, || format!("title buffer {start:#x}+{len:#x} on the card"));
             tracing::info!(start = format_args!("{start:#x}"), len, "a buffer's host copy is in the card's memory");
+            // `VICTORY_LOW_L0_DMA`: a heap on the title memory itself, from
+            // which the large dirty runs go straight to the card's side.
+            let l0_dma = try_open_low_l0_dma(start, len, allow_uav);
             let card = Card {
                 staging: buffer,
+                l0_dma,
                 before: std::sync::OnceLock::new(),
                 before_lock: Mutex::default(),
                 dirty: Mutex::default(),
@@ -9219,6 +9660,7 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     shadow.changes_only.store(true, Ordering::Relaxed);
     shadow.card = Some(Card {
         staging,
+        l0_dma: None,
         before: std::sync::OnceLock::new(),
         before_lock: Mutex::default(),
         dirty: Mutex::default(),
@@ -9518,6 +9960,7 @@ fn new_window(start: u64, len: u64) -> Option<Arc<Shadow>> {
             crate::host::name(&on_card, || format!("title memory {start:#x}+{len:#x} on the card"));
             let card = Card {
                 staging: buffer,
+                l0_dma: None,
                 before: std::sync::OnceLock::new(),
                 before_lock: Mutex::default(),
                 dirty: Mutex::default(),
@@ -11178,5 +11621,75 @@ mod unified_back_tests {
         assert!(!line.contains(" 0.0 runs, 0 KB sent whole"), "{line}");
         crate::perf::UNIFIED_KEEP_STORES.set("0").unwrap();
         crate::perf::UNIFIED_BACK.set("0").unwrap();
+    }
+}
+
+/// `VICTORY_WC_BAR=3` and `VICTORY_LOW_L0_DMA`: their gates, with a case
+/// that must fail if the gate is dropped.
+#[cfg(test)]
+mod fox_zerocopy_tests {
+    use super::{l0_run_allowed, wc_bar_allowed, wc_bar_wants_mode, wc_room_ok};
+    use crate::wcnoback;
+
+    /// MUST FAIL on a build that places every write-combined buffer: a
+    /// shader-writable resource (ALLOW_UNORDERED_ACCESS) never takes the
+    /// CPU-mapped card copy, whatever its size; upstream's place-by-size
+    /// modes (1, 2) are refused (2 places what shaders write: LD-A1); and
+    /// only write-combined memory is placed.
+    #[test]
+    fn wc_bar_places_only_read_only_write_combined_buffers() {
+        assert!(
+            !wc_bar_allowed(Some("3"), true),
+            "a shader-written buffer must not take the placed path (MUST FAIL if the UAV gate is dropped)"
+        );
+        assert!(wc_bar_allowed(Some("3"), false));
+        assert!(!wc_bar_allowed(None, false));
+        assert!(!wc_bar_allowed(Some("0"), false));
+        assert!(!wc_bar_allowed(Some("1"), false));
+        assert!(!wc_bar_allowed(Some("2"), false));
+        let base = 0x7d00_0000_0000usize;
+        wcnoback::title_memory_write_combined(base, 0x10_0000);
+        assert!(wc_bar_wants_mode(Some("3"), base, base + 0x1000, false));
+        assert!(
+            !wc_bar_wants_mode(Some("3"), base, base + 0x1000, true),
+            "a shader-written buffer in write-combined memory must stay unplaced (MUST FAIL if the UAV gate is dropped)"
+        );
+        assert!(
+            !wc_bar_wants_mode(Some("3"), base + 0x10_0000, base + 0x10_1000, false),
+            "a buffer outside write-combined memory must stay unplaced (MUST FAIL if the class gate is dropped)"
+        );
+    }
+
+    /// MUST FAIL on a build that places past its budget: the placed copies
+    /// have their own cap (`BAR1`), and what they take is counted with the
+    /// card copies' cap. At the boundary the last bytes fit; one more byte
+    /// falls back to the two-sided copy.
+    #[test]
+    fn wc_bar_falls_back_over_the_caps() {
+        let (bar_most, most) = (1024u64 << 20, 2048u64 << 20);
+        assert!(wc_room_ok(bar_most - 2, bar_most, 2));
+        assert!(!wc_room_ok(bar_most - 1, bar_most, 2), "one byte over BAR1 must fall back");
+        assert!(wc_room_ok(most - 4, most, 4));
+        assert!(!wc_room_ok(most - 3, most, 4), "one byte over the card copies' cap must fall back");
+        assert!(!wc_room_ok(u64::MAX - 1, most, 4), "no overflow makes room");
+    }
+
+    /// MUST FAIL on a build that sends a run straight from title memory when
+    /// the card and title memory can differ there: a shader-writable buffer,
+    /// a copy keeping stores, a copy sending only changed dwords, a copy with
+    /// a declared shader write, or a run outside the buffer all refuse.
+    #[test]
+    fn l0_dma_refuses_anything_a_shader_writes() {
+        let ok = |allow_uav, changes_only, send_changed, written| {
+            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, 0, 4096, 1 << 20)
+        };
+        assert!(ok(false, false, false, false));
+        assert!(!ok(true, false, false, false), "a shader-written buffer must not use the direct send (MUST FAIL)");
+        assert!(!ok(false, true, false, false), "a copy keeping stores must not (an X->Y->X store is invisible)");
+        assert!(!ok(false, false, true, false), "a copy sending changed dwords must not");
+        assert!(!ok(false, false, false, true), "a copy with a declared shader write must not");
+        assert!(!l0_run_allowed(false, false, false, false, false, 0, 4096, 1 << 20), "no heap, no direct send");
+        assert!(!l0_run_allowed(true, false, false, false, false, 4096, 4096, 1 << 20), "an empty run");
+        assert!(!l0_run_allowed(true, false, false, false, false, 0, (1 << 20) + 1, 1 << 20), "past the copy");
     }
 }

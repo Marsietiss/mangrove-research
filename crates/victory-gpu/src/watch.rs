@@ -6387,15 +6387,9 @@ fn came_back(at: usize, write: bool) -> bool {
             return readable_view(at);
         }
         // (A refresh may have guarded the page that came back.)
-        open(
-            &mut {
-                let _vp = lock_vp_all();
-                guards()
-            },
-            at,
-            at + 1,
-        ) != 0
-            || writable(at)
+        // GUARD_SHARDED: take every stripe before GUARDS, held across the open.
+        let _vp = lock_vp_all();
+        open(&mut guards(), at, at + 1) != 0 || writable(at)
     };
     let before = changes();
     if there() || again_after_change(before, there) {
