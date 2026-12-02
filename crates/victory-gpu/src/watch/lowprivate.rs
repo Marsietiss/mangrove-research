@@ -32,6 +32,12 @@ use super::{KERNEL_PAGE, LANDED, PAGE, PARTS};
 static RANGES: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
 /// The runs in them now: address to bytes.
 static RUNS: RwLock<BTreeMap<usize, usize>> = RwLock::new(BTreeMap::new());
+/// Runs going back to views: address to bytes, held from before the run
+/// leaves [`RUNS`] until its pages are freed or restored
+/// ([`title_memory_low_private_going_back`]). Only [`going_back_covering`]
+/// (and through it `prepare_rw`) reads this; the asking and the candidate
+/// pick keep today's view of [`RUNS`].
+static GOING_BACK: RwLock<BTreeMap<usize, usize>> = RwLock::new(BTreeMap::new());
 /// Whether one was ever noted (nothing else is looked at before).
 static ANY: AtomicBool = AtomicBool::new(false);
 
@@ -68,6 +74,37 @@ pub fn title_memory_low_private_run(at: usize, len: usize, there: bool) {
     }
 }
 
+/// The run `[at, at + len)` is going back to views (`there`: told before its
+/// [`RUNS`] note is dropped) or has been let go or restored (`false`: told
+/// after the free or the restore).
+///
+/// `xmem::lowprivate::back` keeps this note across the whole window in which
+/// the run is private and promoted read-only but no longer in [`RUNS`], so
+/// [`going_back_covering`] keeps `prepare_rw` off its pages throughout: that
+/// read-only page is the guard a concurrent title store faults on, and
+/// restoring it read-write would let the store land in memory about to be
+/// freed. Never consulted by [`runs_in`], [`run_covers`] or
+/// [`by_allocation`]: the asking and the candidate pick keep today's view (a
+/// mid-back run is not a candidate and is not walked).
+pub fn title_memory_low_private_going_back(at: usize, len: usize, there: bool) {
+    let mut going = GOING_BACK.write().unwrap_or_else(|e| e.into_inner());
+    if there {
+        going.insert(at, len);
+    } else {
+        going.remove(&at);
+    }
+}
+
+/// Whether `at` lies in a run going back to views ([`GOING_BACK`], a leaf
+/// read). `prepare_rw` skips these pages beside [`run_covering`]: the run is
+/// private and read-only there, and its read-only guard must stay until it
+/// is freed or restored.
+pub(crate) fn going_back_covering(at: u64) -> bool {
+    let at = at.min(usize::MAX as u64) as usize;
+    let going = GOING_BACK.read().unwrap_or_else(|e| e.into_inner());
+    going.range(..=at).next_back().is_some_and(|(&base, &len)| at < base + len)
+}
+
 /// The noted private runs intersecting `[at, at + len)`, in address order:
 /// each intersection's start and bytes ([`RUNS`] read; empty when none).
 ///
@@ -102,6 +139,23 @@ pub(crate) fn run_covering(at: u64) -> bool {
     let at = at.min(usize::MAX as u64) as usize;
     let runs = RUNS.read().unwrap_or_else(|e| e.into_inner());
     runs.range(..=at).next_back().is_some_and(|(&base, &len)| at < base + len)
+}
+
+/// Whether the whole of `[at, at + len)` lies inside ONE noted private run
+/// ([`RUNS`], a leaf read): the span is memory the runtime made write-watched
+/// (`xmem::lowprivate::make` reserves each run with the write watch).
+///
+/// `VICTORY_LOW_L0_DMA`'s post-open watch probe asks this before it asks the
+/// kernel: only a span known write-watched is probed, so a plain allocation
+/// (the original whole-buffer path on memory the runtime did not make) keeps
+/// today's behaviour.
+pub(crate) fn run_covers(at: u64, len: u64) -> bool {
+    if len == 0 || at >= usize::MAX as u64 {
+        return false;
+    }
+    let (at, end) = (at as usize, at.saturating_add(len).min(usize::MAX as u64) as usize);
+    let runs = RUNS.read().unwrap_or_else(|e| e.into_inner());
+    runs.range(..=at).next_back().is_some_and(|(&base, &n)| end <= base.saturating_add(n))
 }
 
 /// `VICTORY_LOW_L0_DMA`: let go of any heap the card opened on the private

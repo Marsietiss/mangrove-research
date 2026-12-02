@@ -273,6 +273,11 @@ fn back(physical: &mut Physical, at: usize, keep: bool, why: &str) -> bool {
     // No read of title memory in place meets the change; a title thread's
     // access waits for its end (`victory_gpu`'s `came_back`).
     let changing = victory_gpu::title_memory_remapping_in(|| changing_ranges(physical, [(at, len)]));
+    // The run leaves the asking's view below, but a read of title memory in
+    // place (`prepare_rw` before a heap open) must not restore the read-only
+    // guard this window relies on: the note is taken here, before the run
+    // leaves `RUNS`, and held until the pages are freed or restored below.
+    victory_gpu::title_memory_low_private_going_back(at, len, true);
     // No asking of the GPU side's takes it for a run from here on.
     victory_gpu::title_memory_low_private_run(at, len, false);
     victory_gpu::title_memory_unmapping(at, len);
@@ -297,6 +302,10 @@ fn back(physical: &mut Physical, at: usize, keep: bool, why: &str) -> bool {
     }
     // SAFETY: our private allocation, made in place of a placeholder.
     let freed = unsafe { VirtualFree(at as *mut c_void, len, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) } != 0;
+    if freed {
+        // The pages are a placeholder now: nothing left to guard.
+        victory_gpu::title_memory_low_private_going_back(at, len, false);
+    }
     if !freed {
         let error = std::io::Error::last_os_error();
         // Still private: as it was (the bytes are in the pages too).
@@ -318,6 +327,9 @@ fn back(physical: &mut Physical, at: usize, keep: bool, why: &str) -> bool {
         }
         physical.private.insert(at, run);
         victory_gpu::title_memory_low_private_run(at, len, true);
+        // The run is in `RUNS` again (read-write, or as it was): the note
+        // taken before the run left it ends here, with no gap in coverage.
+        victory_gpu::title_memory_low_private_going_back(at, len, false);
         drop(changing);
         tracing::error!(at = format_args!("{at:#x}"), len, %error, why, "VICTORY_LOW_PRIVATE_WATCH: a private run could not be let go");
         return false;

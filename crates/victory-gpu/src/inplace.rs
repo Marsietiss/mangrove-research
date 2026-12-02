@@ -741,6 +741,58 @@ pub(crate) fn private_whole(at: usize, len: usize) -> bool {
         && (info.BaseAddress as usize).saturating_add(info.RegionSize) >= at.saturating_add(len)
 }
 
+/// What the write watch says about a span just opened in place
+/// ([`write_watch_probe`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WatchAnswer {
+    /// This many 4 KiB pages are named written (0: the watch answered and
+    /// named nothing since it was last asked).
+    Pages(u32),
+    /// More written pages than the probe's small buffer holds
+    /// (`ERROR_INSUFFICIENT_BUFFER`): pages are there.
+    Many,
+    /// The kernel refused the span (not write-watched memory, or more than
+    /// one allocation).
+    Refused,
+}
+
+/// `VICTORY_LOW_L0_DMA`'s creation-time watch check: ask the write watch
+/// about the whole 4 KiB pages of `[start, start + len)` ONCE, with flags 0
+/// (no reset: the title's own written bits are never dropped), into room for
+/// 64 pages.
+///
+/// Opening a write-watched allocation in place names all its pages without a
+/// store (MEASURED on the card, 1,277 MiB in 20 parts: all 326,912 pages; a
+/// 2 MiB part opened alone: its 512 pages). So `Pages(0)` or `Refused` over
+/// a span the runtime made write-watched means the watch is not answering on
+/// heap-opened memory: the refresh would send nothing for it and the card
+/// would keep stale bytes with no counter pointing at it. The caller fails
+/// closed (the copy path) on either.
+pub(crate) fn write_watch_probe(start: u64, len: u64) -> WatchAnswer {
+    /// Pages the probe holds: enough to tell "some" from "none", never the
+    /// whole span (the open names every page of it).
+    const WATCH_PROBE_PAGES: usize = 64;
+    /// `ERROR_INSUFFICIENT_BUFFER`: more written pages than the buffer holds.
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+    let len = len & !4095;
+    if len == 0 || start % 4096 != 0 {
+        return WatchAnswer::Refused;
+    }
+    let mut found = [std::ptr::null_mut::<c_void>(); WATCH_PROBE_PAGES];
+    let mut count = WATCH_PROBE_PAGES;
+    let mut granularity = 0;
+    // SAFETY: an out array of `count` entries; the span is committed
+    // write-watched memory of one allocation (the caller opened it).
+    let rc = unsafe { mem::GetWriteWatch(0, start as *const c_void, len as usize, found.as_mut_ptr(), &mut count, &mut granularity) };
+    if rc == 0 {
+        WatchAnswer::Pages(count as u32)
+    } else if rc == ERROR_INSUFFICIENT_BUFFER {
+        WatchAnswer::Many
+    } else {
+        WatchAnswer::Refused
+    }
+}
+
 fn hr<T>(result: &windows::core::Result<T>) -> String {
     match result {
         Ok(_) => "ok".to_owned(),
@@ -2051,6 +2103,67 @@ pub(crate) mod tests {
             });
             assert!(gone, "the release goes once the heap is gone");
             mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
+        }
+    }
+
+    /// P1-2 (S2-REVIEW-1): the post-open watch probe tells the three states
+    /// apart that the production fallback acts on. A fresh write-watched
+    /// span names nothing (`Pages(0)`); a heap opened in place on it names
+    /// its pages (`Pages(n)`, n > 0: the open writes every page, MEASURED on
+    /// the card and here); a span NOT made write-watched is refused
+    /// (`Refused`, error 87 on the card). The probe does not reset: a second
+    /// ask names the same pages (the title's written bits are never
+    /// dropped). MUST FAIL if the probe reads nothing after an open (the
+    /// production fallback would then never open any heap) or if it resets.
+    #[test]
+    fn warp_the_watch_probe_tells_a_fresh_span_a_refusal_and_an_open_apart() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp() else { return };
+        if device.cast::<ID3D12Device13>().is_err() {
+            return;
+        }
+        // SAFETY: allocations of ours, freed at the end.
+        unsafe {
+            let base = mem::VirtualAlloc(
+                std::ptr::null(),
+                2 * K64,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+            ) as usize;
+            assert_ne!(base, 0);
+            assert_eq!(
+                write_watch_probe(base as u64, K64 as u64),
+                WatchAnswer::Pages(0),
+                "a fresh write-watched span with no store names nothing"
+            );
+            let placed = place_part(&device, base as u64, K64 as u64).expect("a heap on the span");
+            let after = write_watch_probe(base as u64, K64 as u64);
+            assert!(
+                matches!(after, WatchAnswer::Pages(n) if n > 0) || after == WatchAnswer::Many,
+                "MUST FAIL if the watch reads nothing after an open ({after:?}): every page the open touched is named"
+            );
+            assert_eq!(
+                write_watch_probe(base as u64, K64 as u64),
+                after,
+                "flags 0 does not reset: the second ask names the same pages (the title's bits stay)"
+            );
+            drop(placed);
+            let gone = (0..500).any(|_| {
+                let done = mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) != 0;
+                if !done {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                done
+            });
+            assert!(gone, "the heap lets go");
+            let plain = mem::VirtualAlloc(std::ptr::null(), K64, mem::MEM_RESERVE | mem::MEM_COMMIT, mem::PAGE_READWRITE) as usize;
+            assert_ne!(plain, 0);
+            assert_eq!(
+                write_watch_probe(plain as u64, K64 as u64),
+                WatchAnswer::Refused,
+                "MUST FAIL if a span not made write-watched is not told apart (the card refuses it, error 87)"
+            );
+            mem::VirtualFree(plain as *mut c_void, 0, mem::MEM_RELEASE);
         }
     }
 

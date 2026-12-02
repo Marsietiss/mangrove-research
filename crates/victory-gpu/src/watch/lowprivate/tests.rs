@@ -88,6 +88,34 @@ fn write(at: usize, v: u8) {
     unsafe { (at as *mut u8).write_volatile(v) }
 }
 
+/// The going-back note (REFUTE A P1-1, S2-REVIEW-1 P1-1) is read ONLY by
+/// `going_back_covering` (and `prepare_rw` through it): a run mid-back is
+/// not a candidate (`runs_in`), does not cover a span (`run_covers`) and is
+/// not walked by an asking (`by_allocation` treats it as a hole). The note
+/// ends with the run's own `RUNS` re-note or the free.
+#[test]
+fn a_run_going_back_is_not_a_candidate_and_not_walked() {
+    let layout = Layout::new();
+    title_memory_low_private(layout.base, 8 * PAGE);
+    let at = layout.base + 3 * PAGE;
+    let len = 3 * PAGE;
+    title_memory_low_private_run(at, len, false);
+    title_memory_low_private_going_back(at, len, true);
+    assert!(going_back_covering(at as u64), "the note covers its first page");
+    assert!(going_back_covering((at + len - PAGE) as u64), "and its last");
+    assert!(!going_back_covering((at + len) as u64), "not the page past it");
+    assert!(runs_in(at as u64, len as u64).is_empty(), "MUST FAIL if the candidate pick consults the going-back note");
+    assert!(!run_covers(at as u64, len as u64), "MUST FAIL if the span guard consults the going-back note");
+    // An asking over the range treats the gone run as a hole (no answer from
+    // it, nothing refused by this note).
+    let asked = by_allocation(at, at + len, |_a, _b| Some(Vec::new()));
+    assert_eq!(asked, Some(Vec::new()), "the run is not walked; the hole holds no view");
+    title_memory_low_private_going_back(at, len, false);
+    assert!(!going_back_covering(at as u64), "cleared");
+    title_memory_low_private_run(at, len, true);
+    title_memory_low_private_gone(layout.base);
+}
+
 /// Not noted: refused across allocations, as before. Noted: asked run by
 /// run, and every written page named, no other (randomized); a view the
 /// runtime told of in a hole refuses the whole again.

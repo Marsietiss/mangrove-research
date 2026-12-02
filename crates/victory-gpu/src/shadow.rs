@@ -1106,10 +1106,15 @@ pub(crate) const L0_RUN_OPENED: usize = 4;
 /// submission was recorded: it went the CPU way on the next refresh (never a
 /// silent skip).
 pub(crate) const L0_NO_SLOT: usize = 5;
+/// A heap opened on a span the runtime made write-watched, but the write
+/// watch answered with no pages, or refused the span ([`crate::inplace::write_watch_probe`]):
+/// the refresh would send nothing for it and the card would keep stale
+/// bytes, so the heap was dropped and the copy path used (fail-closed).
+pub(crate) const L0_WATCH_SILENT: usize = 6;
 /// [`L0_TRIED`] and the rest, since the start: the fallback's answer to "why
 /// is L0_DMA zero" (switch off, no run, no GPU-RO piece, a wrong run, the
-/// host).
-pub(crate) static L0_FALLBACK: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// host, a silent watch).
+pub(crate) static L0_FALLBACK: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 /// Let-gos of a heap, and the ones that timed out waiting for the card, since
 /// the start.
 pub(crate) static L0_LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
@@ -1169,6 +1174,15 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
     crate::watch::prepare_for_l0_dma(start, len);
     match crate::inplace::place_part(device, start, len) {
         Ok(placed) => {
+            // S2-REVIEW-1 P1-2: the watch must answer over the span that was
+            // just opened; a silent one sends nothing for the copy and the
+            // card keeps stale bytes (no loss, no gain, and invisible), so
+            // the heap is dropped and the CPU copy path used.
+            let watch = l0_watch_probe(start, len);
+            if watch.is_some_and(l0_watch_silent) {
+                l0_watch_silent_stop(start, len, watch);
+                return None;
+            }
             crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} L0 DMA source"));
             L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
             L0_OPENED[1].fetch_add(len, Ordering::Relaxed);
@@ -1179,6 +1193,7 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                 off = 0u64,
                 span_len = len,
                 whole = true,
+                watch = ?watch,
                 "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on the title memory of a card copy; its dirty runs go straight to the card"
             );
             Some(L0Dma {
@@ -1207,6 +1222,14 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
             crate::watch::prepare_for_l0_dma(cand_start, cand_len);
             match crate::inplace::place_part(device, cand_start, cand_len) {
                 Ok(placed) => {
+                    // S2-REVIEW-1 P1-2, as for the whole-buffer path: the
+                    // run is a substrate allocation (write-watched), so the
+                    // watch must answer over it.
+                    let watch = l0_watch_probe(cand_start, cand_len);
+                    if watch.is_some_and(l0_watch_silent) {
+                        l0_watch_silent_stop(cand_start, cand_len, watch);
+                        return None;
+                    }
                     crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} run {cand_start:#x} L0 DMA source"));
                     L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
                     L0_OPENED[1].fetch_add(cand_len, Ordering::Relaxed);
@@ -1219,6 +1242,7 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                         span_len = cand_len,
                         run_base = format_args!("{cand_start:#x}"),
                         whole = false,
+                        watch = ?watch,
                         "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on one GPU-read-only private run of a card copy (the buffer is not one allocation); its dirty runs inside that span go straight to the card"
                     );
                     Some(L0Dma {
@@ -1256,6 +1280,37 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
             }
         }
     }
+}
+
+/// `VICTORY_LOW_L0_DMA`'s post-open watch probe (S2-REVIEW-1 P1-2): the
+/// write watch's answer over the span just opened, when the whole span is
+/// inside ONE noted substrate run (the runtime made it write-watched). `None`
+/// for any other span (a plain allocation: the original whole-buffer path
+/// on memory the runtime did not make write-watched), where today's
+/// behaviour stands and nothing is probed. One asking per open, flags 0 (no
+/// reset).
+fn l0_watch_probe(start: u64, len: u64) -> Option<crate::inplace::WatchAnswer> {
+    crate::watch::run_covers(start, len).then(|| crate::inplace::write_watch_probe(start, len))
+}
+
+/// Whether the watch's answer means the opened span must not be trusted: it
+/// answered and named no page, or it refused a span the runtime made
+/// write-watched. Opening a write-watched span in place names all its pages
+/// (MEASURED on the card), so either answer is the silent-watch case; the
+/// caller drops the heap and goes the copy path (fail-closed, no loss).
+fn l0_watch_silent(answer: crate::inplace::WatchAnswer) -> bool {
+    matches!(answer, crate::inplace::WatchAnswer::Pages(0) | crate::inplace::WatchAnswer::Refused)
+}
+
+/// Counts and reports [`l0_watch_silent`]'s stop of an open ([`L0_WATCH_SILENT`]).
+fn l0_watch_silent_stop(at: u64, len: u64, watch: Option<crate::inplace::WatchAnswer>) {
+    L0_FALLBACK[L0_WATCH_SILENT].fetch_add(1, Ordering::Relaxed);
+    tracing::warn!(
+        at = format_args!("{at:#x}"),
+        len,
+        watch = ?watch,
+        "L0 DMA not opened: the write watch names no page of the heap-opened span (or refuses it), so the refresh would send nothing for it and the card would keep stale bytes; the heap is dropped and its CPU side goes up as before"
+    );
 }
 
 /// [`try_open_low_l0_dma_on`]'s per-run candidate: the largest intersection
@@ -12397,6 +12452,33 @@ mod l0_dma_tests {
         0
     }
 
+    /// A plain (NOT write-watched) low private allocation of `bytes`, noted
+    /// as a run: the state the post-open watch probe exists to catch (a note
+    /// over memory the watch cannot track). 0 if the host would not place it
+    /// low.
+    fn one_plain_run(bytes: usize) -> usize {
+        for base in LOW {
+            // SAFETY: an allocation of the test's own at a hint address.
+            let at = unsafe {
+                mem::VirtualAlloc(
+                    base as *const c_void,
+                    bytes,
+                    mem::MEM_RESERVE | mem::MEM_COMMIT,
+                    mem::PAGE_READWRITE,
+                )
+            } as usize;
+            if at == base && at < 1 << 32 {
+                crate::title_memory_low_private_run(at, bytes, true);
+                return at;
+            }
+            if at != 0 {
+                // SAFETY: ours.
+                unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+            }
+        }
+        0
+    }
+
     /// T1 (REFUTE B P1-2): a 32 MiB buffer of two adjacent 16 MiB private
     /// write-watched runs (one allocation each) refuses the whole-buffer heap
     /// (`warp_opens_a_heap_over_two_adjacent_private_runs`); the per-run
@@ -12553,6 +12635,76 @@ mod l0_dma_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not go after its heap was dropped");
+    }
+
+    /// P1-2 (S2-REVIEW-1): the post-open watch probe fails an open whose
+    /// span the watch refuses. A run noted over private memory NOT made
+    /// write-watched opens (`place_part` takes it) but the watch refuses the
+    /// span (error 87), so the heap is dropped and the copy path used: a
+    /// silent watch would send nothing for the run and the card would keep
+    /// stale bytes. MUST FAIL without the probe: the heap opens and its runs
+    /// go straight. Positive control: a write-watched run of the same size
+    /// opens (the watch answers over it).
+    #[test]
+    fn a_run_the_watch_refuses_opens_nothing() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = 20 * MIB;
+        let plain = one_plain_run(bytes);
+        if plain == 0 {
+            return;
+        }
+        let _on = On::set();
+        let silent = L0_FALLBACK[L0_WATCH_SILENT].load(Ordering::Relaxed);
+        let opened = L0_OPENED[0].load(Ordering::Relaxed);
+        assert!(
+            try_open_low_l0_dma_on(&device, plain as u64, bytes as u64, false).is_none(),
+            "MUST FAIL without the post-open watch probe: a heap on memory the watch refuses would send nothing for its runs"
+        );
+        assert!(L0_FALLBACK[L0_WATCH_SILENT].load(Ordering::Relaxed) > silent, "counted as a silent watch");
+        assert_eq!(L0_OPENED[0].load(Ordering::Relaxed), opened, "the dropped open is not counted as opened");
+        crate::title_memory_low_private_run(plain, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the failed open's heap is dropped.
+            let done = unsafe { mem::VirtualFree(plain as *mut c_void, 0, mem::MEM_RELEASE) } != 0;
+            if !done {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done
+        });
+        assert!(freed);
+        // Positive control: a write-watched run of the same size opens.
+        let watched = one_run(bytes);
+        if watched == 0 {
+            return;
+        }
+        let l0 = try_open_low_l0_dma_on(&device, watched as u64, bytes as u64, false)
+            .expect("the watch answers over a write-watched run: the same open is taken");
+        assert_eq!((l0.off, l0.span_len), (0, bytes as u64), "the whole-buffer open");
+        drop(l0);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(watched as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                crate::title_memory_low_private_run(watched, bytes, false);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go after its heap was dropped");
+    }
+
+    /// The probe's answers, classified (S2-REVIEW-1 P1-2): only "named no
+    /// page" and "refused" stop an open; one or many pages start it. MUST
+    /// FAIL if either silent answer is taken as healthy (stale card bytes)
+    /// or a healthy answer as silent (no direct copies at all).
+    #[test]
+    fn the_watch_probe_stops_an_open_only_when_it_names_nothing_or_refuses() {
+        use crate::inplace::WatchAnswer::{Many, Pages, Refused};
+        assert!(l0_watch_silent(Pages(0)), "an answer with no page is the silent case");
+        assert!(l0_watch_silent(Refused), "a refusal is the silent case");
+        assert!(!l0_watch_silent(Pages(1)));
+        assert!(!l0_watch_silent(Pages(4096)));
+        assert!(!l0_watch_silent(Many));
     }
 
     /// T3 (REFUTE B P1-1, the P0-1 must-fail): a 32 MiB buffer whose GPU-RO
@@ -12715,11 +12867,15 @@ mod l0_dma_tests {
         (Arc::new(shadow), rig)
     }
 
-    /// T7 (REFUTE A P0-2, MUST FAIL): the let-go target is FINISHED >=
-    /// STARTED + queued, NOT `landed_ticket` (FINISHED minus the bury lag).
-    /// With no concurrent submitter the old rule never reaches its target:
-    /// the wait runs its whole 5 s (the mapping thread holds PHYSICAL) and
-    /// then the release fails 87. Pure targets and a stub wait, no card.
+    /// T7 (REFUTE A P0-2), a HELPER test (S2-REVIEW-1 P2-1): the target
+    /// helpers are FINISHED >= STARTED + queued, NOT `landed_ticket`
+    /// (FINISHED minus the bury lag), and a stub wait over them returns at
+    /// once. It drives the helpers only: if `l0_dma_let_go` were changed
+    /// back to `landed_ticket()` while these helpers stayed, T7 would still
+    /// pass. The real must-fail for P0-2 is T5
+    /// (`let_go_drops_a_sub_span_heap_before_views`): with no submitter the
+    /// old rule never reaches its target, so the production wait runs its
+    /// whole 5 s and T5's `< 1 s` assertion fails.
     #[test]
     fn let_go_target_does_not_subtract_bury_lag() {
         let (started, finished, queued) = (1000u64, 1000u64, 0u64);

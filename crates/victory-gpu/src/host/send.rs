@@ -576,8 +576,8 @@ impl Own {
                 // timed-out let-go, or the run went back to views first).
                 // NEVER a silent skip (P1-2): the runs go into the copy's
                 // changed ranges again, so the next refresh sends them the
-                // CPU way, and it is counted.
-                debug_assert!(false, "L0 runs laid out but the heap is gone at record: {} runs re-queued", copy.l0_runs.len());
+                // CPU way, and it is counted. A legitimate state (S2-REVIEW-1
+                // P2-4), so a counter, not an assertion.
                 shadow.card_l0_again(&copy.l0_runs);
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
