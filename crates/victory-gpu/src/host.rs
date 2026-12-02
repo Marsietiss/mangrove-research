@@ -7482,10 +7482,17 @@ fn late_line(frames: f64) {
             use crate::shadow::{L0_RING, ring_stat as r};
             let n = |i: usize| L0_RING[i].swap(0, Ordering::Relaxed) as f64 / frames.max(1.0);
             let (mb, ms) = (|v: f64| v / (1 << 20) as f64, |v: f64| v / 1000.0);
+            let share = |part: f64, whole: f64| if whole > 0.0 { 100.0 * part / whole } else { 0.0 };
             tracing::info!(
-                "L0_RING per frame (VICTORY_L0_RING_COUNT=1), on the opened heap's own span: hashing {:.0} passes over \
-                 {:.0} pieces, comparing {:.0} passes over {:.0} pieces; fetching {:.0} pieces {:.2} MB in {:.1} waits \
-                 ({:.2} ms); landing {:.0} pieces {:.2} MB, {:.2} MB put back in title memory ({:.2} ms merging)",
+                "L0_RING per frame (VICTORY_L0_RING_COUNT=1), on the GPU-RO per-run heap's own span (the ring; \
+                 whole-buffer and small heaps are not counted). EVERY ms BELOW IS AN UPPER BOUND on the ring's share, \
+                 scale by the byte share: hashing {:.0} passes over {:.0} pieces, comparing {:.0} passes over {:.0} pieces \
+                 (a group with a ring range counts whole; no GPU ms); fetching {:.0} pieces {:.2} MB in {:.1} waits \
+                 holding a ring piece ({:.2} ms whole waits, {:.2} ms scaled by ring bytes/plan bytes; those plans fetched \
+                 {:.2} MB, ring share {:.0}%; all fetch waits: {:.1}, {:.2} ms); landing {:.0} pieces {:.2} MB, {:.2} MB \
+                 put back in title memory ({:.2} ms merging, summed over land threads = CPU time, may exceed wall; runs \
+                 holding a ring piece are timed whole: those runs held {:.2} MB, {:.2} MB put back, ring byte share \
+                 {:.0}%; the put-back split by byte share is an estimate)",
                 n(r::HASH_PASSES),
                 n(r::HASH_PIECES),
                 n(r::COMPARE_PASSES),
@@ -7494,10 +7501,18 @@ fn late_line(frames: f64) {
                 mb(n(r::FETCH_BYTES)),
                 n(r::FETCH_WAITS),
                 ms(n(r::FETCH_US)),
+                ms(n(r::FETCH_SCALED_US)),
+                mb(n(r::FETCH_PLAN_BYTES)),
+                share(n(r::FETCH_BYTES), n(r::FETCH_PLAN_BYTES)),
+                n(r::FETCH_ALL_WAITS),
+                ms(n(r::FETCH_ALL_US)),
                 n(r::LAND_PIECES),
                 mb(n(r::LAND_BYTES)),
                 mb(n(r::LAND_MERGED)),
                 ms(n(r::LAND_US)),
+                mb(n(r::LAND_ALL_BYTES)),
+                mb(n(r::LAND_ALL_MERGED)),
+                share(n(r::LAND_BYTES), n(r::LAND_ALL_BYTES)),
             );
         }
     }
@@ -10297,12 +10312,7 @@ impl Host {
                     ring_bytes += (hi - lo) as u64;
                 }
             }
-            if ring_pieces > 0 {
-                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_PIECES, ring_pieces);
-                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_BYTES, ring_bytes);
-                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_WAITS, 1);
-                crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_US, us);
-            }
+            crate::shadow::ring_fetched(ring_pieces, ring_bytes, total, us);
         }
         if crate::allocclass::verifying() {
             // SAFETY: the mapping of the fetched bytes, `total` of them; the
@@ -10692,12 +10702,7 @@ impl Host {
                         ring_bytes += (hi - lo) as u64;
                     }
                 }
-                if ring_pieces > 0 {
-                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_PIECES, ring_pieces);
-                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_BYTES, ring_bytes);
-                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_WAITS, 1);
-                    crate::shadow::l0_ring_add(crate::shadow::ring_stat::FETCH_US, us);
-                }
+                crate::shadow::ring_fetched(ring_pieces, ring_bytes, total, us);
             }
             if crate::allocclass::verifying() {
                 // SAFETY: the mapping of the fetched bytes; the copy into it has run.

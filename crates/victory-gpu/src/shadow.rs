@@ -1153,7 +1153,19 @@ pub(crate) mod ring_stat {
     pub(crate) const LAND_BYTES: usize = 9;
     pub(crate) const LAND_MERGED: usize = 10;
     pub(crate) const LAND_US: usize = 11;
-    pub(crate) const COUNT: usize = 12;
+    /// Denominators (all of them over-count the ring on purpose; scale by the
+    /// byte share): the bytes of the fetch plans that carried a ring piece;
+    /// their wait scaled by the ring's byte share; every fetch plan's waits
+    /// and microseconds (ring or not); the bytes and the merged bytes of
+    /// every landing run or piece that was timed for the ring (a run holding
+    /// a ring piece is timed whole).
+    pub(crate) const FETCH_PLAN_BYTES: usize = 12;
+    pub(crate) const FETCH_SCALED_US: usize = 13;
+    pub(crate) const FETCH_ALL_WAITS: usize = 14;
+    pub(crate) const FETCH_ALL_US: usize = 15;
+    pub(crate) const LAND_ALL_BYTES: usize = 16;
+    pub(crate) const LAND_ALL_MERGED: usize = 17;
+    pub(crate) const COUNT: usize = 18;
 }
 
 /// [`ring_stat`] counters, since the last frame line.
@@ -1214,6 +1226,31 @@ pub(crate) fn ring_landed(pieces: u64, bytes: usize, all: usize, merged: u64, us
     let share = if all > 0 { merged * (bytes as u64) / (all as u64) } else { 0 };
     l0_ring_add(ring_stat::LAND_MERGED, share);
     l0_ring_add(ring_stat::LAND_US, us);
+    l0_ring_add(ring_stat::LAND_ALL_BYTES, all as u64);
+    l0_ring_add(ring_stat::LAND_ALL_MERGED, merged);
+}
+
+/// Attributes one fetch plan's wait: `plan_bytes` fetched in `us`, of which
+/// `ring_pieces` pieces / `ring_bytes` bytes lie in the ring. Every plan
+/// counts toward the all-plans denominators; a plan with a ring piece also
+/// adds the ring figures, its whole wait (an upper bound) and the wait scaled
+/// by the ring's byte share.
+pub(crate) fn ring_fetched(ring_pieces: u64, ring_bytes: u64, plan_bytes: u64, us: u64) {
+    if !l0_ring_count() {
+        return;
+    }
+    l0_ring_add(ring_stat::FETCH_ALL_WAITS, 1);
+    l0_ring_add(ring_stat::FETCH_ALL_US, us);
+    if ring_pieces == 0 {
+        return;
+    }
+    l0_ring_add(ring_stat::FETCH_PIECES, ring_pieces);
+    l0_ring_add(ring_stat::FETCH_BYTES, ring_bytes);
+    l0_ring_add(ring_stat::FETCH_WAITS, 1);
+    l0_ring_add(ring_stat::FETCH_US, us);
+    l0_ring_add(ring_stat::FETCH_PLAN_BYTES, plan_bytes);
+    let scaled = if plan_bytes > 0 { ((us as u128 * ring_bytes as u128) / plan_bytes as u128) as u64 } else { 0 };
+    l0_ring_add(ring_stat::FETCH_SCALED_US, scaled);
 }
 
 /// Submissions whose direct runs are laid out but not yet recorded
@@ -1502,6 +1539,14 @@ fn l0_run_allowed(
         && (to as u64) <= len
         && (from as u64) >= off
         && (to as u64) <= off.saturating_add(span_len)
+}
+
+/// Whether an opened heap is the per-run GPU-RO ring ([`Shadow::l0_ring_span`]):
+/// the buffer is shader-writable (so the heap went on a GPU-RO run), the heap
+/// is not the whole buffer, and it is at least [`L0_DMA_MIN`].
+#[inline]
+fn l0_is_ring(allow_uav: bool, off: u64, span_len: u64, len: u64) -> bool {
+    allow_uav && span_len >= L0_DMA_MIN && !(off == 0 && span_len >= len)
 }
 
 /// `VICTORY_L0_EPOCH_CLASS=1` (default off): the epoch classifier gates the
@@ -7949,7 +7994,11 @@ impl Shadow {
     #[inline]
     pub(crate) fn l0_ring_span(&self) -> Option<(usize, usize)> {
         let l0 = self.card.as_ref()?.l0_dma.as_ref()?;
-        Some((l0.off as usize, (l0.off + l0.span_len) as usize))
+        // The ring is the GPU-RO per-run heap only (EPOCH-COUNT-REVIEW-1
+        // P1-1): a shader-writable buffer whose heap covers one run of it,
+        // 16 MiB or more. Not the whole-buffer open, not a heap on a
+        // non-shader-writable buffer, not a small one.
+        l0_is_ring(l0.allow_uav, l0.off, l0.span_len, self.len).then(|| (l0.off as usize, (l0.off + l0.span_len) as usize))
     }
 
     /// Whether offsets `[from, to)` of this copy lie in the opened L0 heap's
@@ -7987,6 +8036,8 @@ impl Shadow {
         l0_ring_add(ring_stat::LAND_BYTES, bytes as u64);
         l0_ring_add(ring_stat::LAND_MERGED, merged as u64);
         l0_ring_add(ring_stat::LAND_US, us);
+        l0_ring_add(ring_stat::LAND_ALL_BYTES, bytes as u64);
+        l0_ring_add(ring_stat::LAND_ALL_MERGED, merged as u64);
     }
 
     /// `VICTORY_LOW_L0_DMA`, record: the runs were laid out to go straight
@@ -13186,7 +13237,7 @@ mod l0_dma_tests {
                 bias: 0,
                 off: (16 * MIB) as u64,
                 span_len: (16 * MIB) as u64,
-                allow_uav: false,
+                allow_uav: true,
                 stable: AtomicBool::new(false),
             },
         );
@@ -13210,6 +13261,73 @@ mod l0_dma_tests {
         assert_eq!(L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed), before + 1);
         assert_eq!(L0_RING[ring_stat::LAND_BYTES].load(Ordering::Relaxed), bytes_before + 4096);
         assert_eq!(L0_RING[ring_stat::LAND_MERGED].load(Ordering::Relaxed), merged + 10);
+        // EPOCH-COUNT-REVIEW-1 P1-1, MUST FAIL if "ring" is any opened heap:
+        // a SMALL heap of a shader-writable buffer (1 MiB of a 2 MiB buffer,
+        // under the 16 MiB a per-run heap has) lies in its own span, but is
+        // not the GPU-RO ring: nothing it does is counted.
+        let small_bytes = 2 * MIB;
+        let small_base = one_run(small_bytes);
+        if small_base != 0 {
+            let (small, small_rig) = carded_shadow(
+                &device,
+                small_base,
+                small_bytes,
+                L0Dma {
+                    slot: Mutex::new(None),
+                    gone: AtomicBool::new(false),
+                    bias: 0,
+                    off: 0,
+                    span_len: MIB as u64,
+                    allow_uav: true,
+                    stable: AtomicBool::new(false),
+                },
+            );
+            assert_eq!(small.l0_ring_span(), None, "a small heap is not the ring");
+            assert!(!small.l0_ring_covers(0, 4096), "MUST FAIL if any opened heap is counted as the ring");
+            assert!(small.l0_ring_begin(0, 4096).is_none(), "a landing in a small heap is not timed");
+            assert_eq!(small.l0_ring_pieces(0, MIB), 0, "no ring pieces in a small heap");
+            let (p, b, a) = ring_of(&small, &[(0, 4096, 0)]);
+            assert_eq!((p, b, a), (0, 0, 4096), "ring_of counts none of it, only the run's bytes");
+            let land = L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed);
+            ring_landed(p, b, a, 100, 5);
+            assert_eq!(L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed), land, "a small heap adds 0 to the ring");
+            drop(small);
+            drop(small_rig);
+            crate::title_memory_low_private_run(small_base, small_bytes, false);
+            for _ in 0..500 {
+                // SAFETY: ours.
+                if unsafe { mem::VirtualFree(small_base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // The other two kinds, by the predicate the span uses.
+        let (ring, whole_buffer, not_shader_writable, small_heap) = (
+            l0_is_ring(true, (16 * MIB) as u64, (16 * MIB) as u64, (32 * MIB) as u64),
+            l0_is_ring(true, 0, (32 * MIB) as u64, (32 * MIB) as u64),
+            l0_is_ring(false, (16 * MIB) as u64, (16 * MIB) as u64, (32 * MIB) as u64),
+            l0_is_ring(true, (16 * MIB) as u64, MIB as u64, (32 * MIB) as u64),
+        );
+        assert!(ring, "the GPU-RO per-run heap is the ring");
+        assert!(!whole_buffer, "the whole-buffer open is not the ring");
+        assert!(!not_shader_writable, "a heap on a buffer that is not shader-writable is not the ring");
+        assert!(!small_heap, "a heap under 16 MiB is not the ring");
+        // The fetch denominators: a plan with a ring piece adds its whole
+        // wait and the wait scaled by the ring's byte share; one without adds
+        // only to the all-plans figures.
+        let get = |i: usize| L0_RING[i].load(Ordering::Relaxed);
+        let (w0, a0, s0, pb0) = (get(ring_stat::FETCH_WAITS), get(ring_stat::FETCH_ALL_WAITS), get(ring_stat::FETCH_SCALED_US), get(ring_stat::FETCH_PLAN_BYTES));
+        ring_fetched(2, 1 * MIB as u64, 4 * MIB as u64, 800);
+        ring_fetched(0, 0, MIB as u64, 300);
+        assert_eq!(get(ring_stat::FETCH_WAITS), w0 + 1, "only the plan with a ring piece is a ring wait");
+        assert_eq!(get(ring_stat::FETCH_ALL_WAITS), a0 + 2, "both plans are in the all-plans denominator");
+        assert_eq!(get(ring_stat::FETCH_SCALED_US), s0 + 200, "800 us scaled by 1 MiB of 4 MiB");
+        assert_eq!(get(ring_stat::FETCH_PLAN_BYTES), pb0 + 4 * MIB as u64, "the plan's bytes, not the ring's");
+        // The put-back split (review P1-2): 1 MiB of an 8 MiB run, 800 merged.
+        let m0 = get(ring_stat::LAND_MERGED);
+        ring_landed(1, MIB, 8 * MIB, 800, 7);
+        assert_eq!(get(ring_stat::LAND_MERGED), m0 + 100, "the ring's byte share of the merged bytes");
         drop(_count);
         let fixed = L0_RING[ring_stat::LAND_PIECES].load(Ordering::Relaxed);
         shadow.l0_ring_note(4096, 10, 5);
