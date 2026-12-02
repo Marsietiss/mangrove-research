@@ -113,6 +113,16 @@ Every rule has a must-fail test (named in the canary/test suite).
       The one live ring-book run (121341) logged no book line: no reuse figure exists.
       Holding a give-back until the fence changes title-visible timing: SILENT, counted
       first, needs the user's sign-off.
+  ADMISSION IS ATOMIC (all of a, b, c): the guarantee covers the WHOLE interval from
+  capturing the intended source epoch to the card's consumption (the reading submission's
+  fence), with no unprotected gap. Order: take the protection first (snapshot copied, or
+  give-back held and writes to the read bytes prevented), THEN check that the source is
+  still the intended epoch, THEN record; release only at the consuming fence. A failed
+  check after the protection is taken releases it and takes the snapshot path. Check-then-
+  protect is forbidden: each step correct, the sequence still races (check passes ->
+  another thread releases or writes the chunk -> protection taken -> card reads the wrong
+  epoch). For (a) the same holds for the copy itself: a title write during the capture is
+  caught by the recheck before submit (refuse+rebuild), never shipped torn.
   FRAME-LEVEL SYNC IS TOO COARSE: PB-18 is a per-chunk rule. Pacing (PresentX hold, origin
   gating, present drain) bounds frames, not chunks: with even one frame of CPU lead a ring
   chunk can be rewritten before the card reads it (CODE/GUESS: holds whenever a chunk is
@@ -122,7 +132,9 @@ Every rule has a must-fail test (named in the canary/test suite).
   resume -> earlier destination holds later bytes; a queued live GPU copy offered as (a);
   (c) with a re-take before the reader's fence; (c) with a title write to a read byte
   while the chunk is held; (c) admitted on a retrospective count without a preventing
-  mechanism; (c) accepted while any coverage path lacks its positive control.
+  mechanism; (c) accepted while any coverage path lacks its positive control; any source
+  admitted with a release or title write injected between the admitting check and the
+  protection (the check-then-protect gap) or between record and the consuming fence.
 - PB-19 (overlap identity) descriptor/table and buffer views sharing backing use one backing
   identity + generation, exact inner offsets. Keeps AL-1/3, MEM-A16, PB-1/2/5. Must-fail:
   overlapping views resolve different bytes or wrongly invalidate each other.
