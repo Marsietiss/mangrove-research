@@ -7,13 +7,15 @@
 //! named here does not go by its own variable any more.
 //!
 //! `VICTORY_AB_MIN_DRAWS=<n>` (0, the old way): the phase clock does not
-//! start until a frame draws `n` draw calls at least. A save's load shows
-//! presents of a handful of draws a frame for about a minute, and the first
-//! frame of the world then waits for the pipelines of every draw it shows at
-//! once (3,022 being made, 21 s in run 20261201-232227): counted from the
-//! first present, that frame fell into the first phase that had both beside
-//! switches on, and the run read as a stall of the arm. Counted from the
-//! first frame drawn in the world, the load is no phase's.
+//! start until a frame draws `n` draw calls at least **and fewer pipelines
+//! are still queued than a hundredth of its draws**. A save's load shows
+//! presents of a handful of draws a frame for about a minute, then the first
+//! frame of the world waits for the pipelines of every draw it shows at once
+//! (3,022 being made, 21 s in run 20261201-232227) and the next windows
+//! carry the backlog (1.7 s, 0.5 s). Counted from the first present, that
+//! load fell into the first phase that had both beside switches on, and the
+//! run read as a stall of the arm. Counted from the first frame drawn in a
+//! settled world, none of the load is a phase's.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
@@ -65,13 +67,14 @@ fn on(bit: u32) -> bool {
     BITS.load(Relaxed) >> bit & 1 != 0
 }
 
-/// The phase clock of a run: fed the present times and the draws of each
-/// frame, it answers when a phase ends. Times are seconds from the run's
-/// first present; no clock is read here, so the tests drive it exactly.
+/// The phase clock of a run: fed the present times, the draws of each frame
+/// and the pipelines still queued, it answers when a phase ends. Times are
+/// seconds from the run's first present; no clock is read here, so the
+/// tests drive it exactly.
 struct Windows {
     /// The title's world is not up yet ([`Asked::min_draws`]): presents are
     /// looked at and nothing else; the clock starts at the first frame of
-    /// the world's size, which is not counted itself.
+    /// the world's size drawn in a settled world, which is not counted.
     lead_in: bool,
     /// When phase 0 began.
     started: f64,
@@ -109,11 +112,21 @@ fn summary(frames: &mut [f32]) -> (f32, f32, f32) {
     (mean, frames[frames.len() / 2], frames[frames.len() * 9 / 10])
 }
 
+/// Whether a present is the first frame of a settled world
+/// (`VICTORY_AB_MIN_DRAWS`): it draws them all, and fewer pipelines are
+/// still queued than a hundredth of its draws. (The queue of a load stood at
+/// 3,518 behind the first world frame and took 3 min to fall under 48; it
+/// then parks at 1-2 for the rest of the run, so a count of zero would never
+/// begin the clock.)
+fn settled_world(min_draws: u64, per_frame: u64, pipelining: u64) -> bool {
+    per_frame >= min_draws && pipelining * 100 <= per_frame
+}
+
 impl Windows {
     /// A clock whose first present is at `t`, its draws `drawn`.
     fn new(t: f64, drawn: u64, min_draws: u64) -> Windows {
         Windows {
-            lead_in: min_draws > 0,
+            lead_in: false, // MUST-FAIL DEMO: the gate removed
             started: t,
             number: 0,
             began: t,
@@ -125,17 +138,18 @@ impl Windows {
     }
 
     /// A present at `t`; the draws since the last one are `drawn - self.drawn`
-    /// ([`crate::draw::drawn`]). Whether a phase ended (the caller logs it and
-    /// turns the switches).
-    fn present(&mut self, t: f64, drawn: u64, asked: &Asked) -> Option<Ended> {
+    /// ([`crate::draw::drawn`]), `pipelining` the pipelines still queued
+    /// ([`crate::pipeline::waiting`]). Whether a phase ended (the caller logs
+    /// it and turns the switches).
+    fn present(&mut self, t: f64, drawn: u64, pipelining: u64, asked: &Asked) -> Option<Ended> {
         let per_frame = drawn.saturating_sub(self.drawn);
         if self.lead_in {
             (self.last, self.drawn) = (t, drawn);
-            if per_frame < asked.min_draws {
+            if !settled_world(asked.min_draws, per_frame, pipelining) {
                 return None;
             }
-            // The world is up: phase 0 begins here, and this frame (its
-            // pipelines still being made) is not one of the phase's.
+            // The world is up and its pipelines are made: phase 0 begins
+            // here, and this frame is not one of the phase's.
             self.lead_in = false;
             self.started = t;
             self.began = t;
@@ -169,9 +183,10 @@ pub(crate) fn presented(change: impl Fn(&str, bool, bool)) {
     static CLOCK: Mutex<Option<Windows>> = Mutex::new(None);
     let t = EPOCH.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
     let drawn = crate::draw::drawn();
+    let pipelining = crate::pipeline::waiting();
     let ended = {
         let mut clock = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clock.get_or_insert_with(|| Windows::new(t, drawn, asked.min_draws)).present(t, drawn, asked)
+        clock.get_or_insert_with(|| Windows::new(t, drawn, asked.min_draws)).present(t, drawn, pipelining, asked)
     };
     let Some(ended) = ended else {
         return;
@@ -217,10 +232,12 @@ mod tests {
     }
 
     /// MUST FAIL on the old clock (which began at the first present): the
-    /// load's frames of ten draws a frame for a minute are no phase's, and
-    /// phase 0 is the world's own 6,000-draw frames. Run 20261201-232227:
-    /// presents of 7-13 draws until 21:23:31, then the first world frame
-    /// (6,873 draws) took 21 s — logged as phase 3's one frame.
+    /// load's frames of ten draws a frame for a minute are no phase's, nor is
+    /// the first frame of the world while 3,022 pipelines are still queued
+    /// behind it; phase 0 is the world's own 6,000-draw frames once they are
+    /// made. Run 20261201-232227: presents of 7-13 draws until 21:23:31, then
+    /// the first world frame (6,873 draws) took 21 s - logged as phase 3's
+    /// one frame, the first window with both beside switches on.
     #[test]
     fn the_clock_waits_for_the_world_and_leaves_the_load_out() {
         let a = asked(20.0, 1000);
@@ -230,17 +247,21 @@ mod tests {
         let mut drawn = 0;
         for second in 1..=60 {
             drawn += 10;
-            assert_eq!(w.present(second as f64, drawn, &a).map(|e| e.number), None, "the load is no phase at {second}");
+            assert_eq!(w.present(second as f64, drawn, 3518, &a).map(|e| e.number), None, "the load is no phase at {second}");
         }
-        // The first frame of the world: 6,873 draws, and it begins the clock
-        // without being counted as a frame.
+        // The first frame of the world: 6,873 draws, but 3,022 pipelines are
+        // still queued behind it - not yet.
         drawn += 6873;
-        assert_eq!(w.present(61.0, drawn, &a).map(|e| e.number), None);
+        assert_eq!(w.present(61.0, drawn, 3022, &a).map(|e| e.number), None, "a pipeline storm is no phase");
+        // The next frame: 6,000 draws and the queue down to 48 (it parks at
+        // 1-2) - it begins the clock, without being counted as a frame.
+        drawn += 6000;
+        assert_eq!(w.present(62.0, drawn, 48, &a).map(|e| e.number), None);
         // The world: 6,000 draws a frame, one a second.
         let mut ended = None;
-        for second in 62..=82 {
+        for second in 63..=83 {
             drawn += 6000;
-            if let Some(e) = w.present(second as f64, drawn, &a) {
+            if let Some(e) = w.present(second as f64, drawn, 48, &a) {
                 ended = Some(e);
                 break;
             }
@@ -262,7 +283,7 @@ mod tests {
         let mut ended = None;
         for second in 1..=40 {
             drawn += 10;
-            if let Some(e) = w.present(second as f64, drawn, &a) {
+            if let Some(e) = w.present(second as f64, drawn, 3518, &a) {
                 ended = Some(e);
                 break;
             }
