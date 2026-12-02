@@ -248,10 +248,18 @@ pub extern "system" fn XMemVirtualAlloc(
         let reserve = base.is_null() || asked_kind & MEM_RESERVE != 0;
         victory_gpu::title_memory_protection(at as usize, size, asked, flags, reserve, base.is_null());
     }
-    // Reserved write-combined (0x400): memory the title's CPU writes and the
-    // GPU reads. Fixed at reserve time on the console (a commit cannot change
-    // it), so noted only for a reservation (`victory_gpu`'s `wc_no_back`).
-    if !at.is_null() && asked & 0x400 != 0 && (base.is_null() || asked_kind & MEM_RESERVE != 0) {
+    // Write-combined (console protection 0x400): memory the title's CPU writes
+    // and the GPU reads. Checked on the RAW protection asked (`asked`, captured
+    // before `protect` is masked to the host's bits below), so the console's WC
+    // bit is seen even though Win32 drops it. Noted for a reservation AND for a
+    // committed allocation: the title's ~4.6 GB of WC buffers are COMMITTED with
+    // protect 0x2404 (procotos-art, foxhound #413). The old reserve-only condition
+    // (`base.is_null() || asked_kind & MEM_RESERVE != 0`) left a commit at a
+    // fixed base unregistered, so `write_combined` was always false for it and
+    // `VICTORY_WC_BAR=3` placed nothing. Pure bookkeeping: with WC_BAR,
+    // WC_NO_BACK and unified_back off no consumer reads it (byte-identical old
+    // path). A decommit forgets the committed range (`title_virtual_free`).
+    if !at.is_null() && asked & 0x400 != 0 {
         victory_gpu::title_memory_write_combined(at as usize, size);
     }
     if !at.is_null() && base.is_null() {
@@ -2666,15 +2674,33 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     // `VICTORY_LOW_PRIVATE_WATCH`: memory shown through private memory is
     // mapped pages to the title; the host refuses this call on a view.
     if lowprivate::any() && lowprivate::refuses_free(&physical(), address as usize, size) {
+        // Splitting or joining placeholders that meets a private run is a no-op
+        // success: the host cannot coalesce private memory, and the run stays
+        // private (procotos-art, foxhound #413: returning 1 here keeps the title's
+        // coalesce from failing and falling back to splitting the 174 MiB Card
+        // buffer into pieces under the L0 DMA floor). The run's GPU read-only
+        // protection record is KEPT (the run still stands; `range_is_gpu_readonly`
+        // needs it), unlike procotos-art's whole-private reservation where a coalesce
+        // merges placeholders into fresh reserved memory. A plain release or
+        // decommit of a private run is still refused: the runtime manages it.
+        if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) != 0 {
+            return 1;
+        }
         // SAFETY: plain.
         unsafe { windows_sys::Win32::Foundation::SetLastError(windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER) };
         return 0;
     }
     // Splitting and joining placeholders changes nothing they show.
     if kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
+        const MEM_DECOMMIT: u32 = 0x4000;
         victory_gpu::title_memory_freed(address as usize, size);
         if kind & MEM_RELEASE != 0 {
             victory_gpu::title_memory_write_combined_released(address as usize, size);
+        } else if kind & MEM_DECOMMIT != 0 {
+            // A committed WC range given back: forget the registrations wholly
+            // inside it (a reservation covering it keeps its cache mode). Never
+            // leaves a WC note over decommitted memory a later commit could reuse.
+            victory_gpu::title_memory_write_combined_decommitted(address as usize, size);
         }
         victory_gpu::title_memory_protection_freed(address as usize, size, kind & MEM_RELEASE != 0);
     }
@@ -2844,6 +2870,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// MUST FAIL with the reserve-only WC registration bug (procotos-art, foxhound
+    /// #413): a COMMITTED write-combined allocation at a fixed base (the
+    /// title's ~4.6 GB of WC buffers, protect 0x2404) must register as
+    /// write-combined so `VICTORY_WC_BAR=3` can place it. The old condition
+    /// (`base.is_null() || asked_kind & MEM_RESERVE != 0`) skipped a commit at
+    /// a fixed base, so `is_write_combined` was false and nothing was placed.
+    /// A decommit forgets the committed range (no stale WC over freed memory).
+    #[test]
+    fn a_committed_write_combined_allocation_registers() {
+        const WC: u32 = 0x400;
+        const GPU_READ_WRITE: u32 = 0x2000;
+        // A reservation with no WC bit, then a COMMIT into it at that fixed
+        // base with the WC bit: base non-null, asked_kind has no MEM_RESERVE.
+        let res = XMemVirtualAlloc(std::ptr::null_mut(), 4 * MIB, PAGES_2M | MEM_RESERVE, GRAPHICS | 7 << 12, PAGE_NOACCESS);
+        assert!(!res.is_null());
+        assert!(!victory_gpu::is_write_combined(res as usize, 2 * MIB), "the reservation is not WC");
+        let p = XMemVirtualAlloc(res, 2 * MIB, PAGES_2M | MEM_COMMIT, GRAPHICS | 7 << 12, PAGE_READWRITE | WC | GPU_READ_WRITE);
+        assert_eq!(p, res, "committed at the fixed base");
+        assert!(
+            victory_gpu::is_write_combined(p as usize, 2 * MIB),
+            "MUST FAIL with the reserve-only bug: a committed WC allocation at a fixed base registers"
+        );
+        // The title's own VirtualFree (the hook): a decommit forgets the
+        // committed WC range (no stale WC over memory a later commit could reuse).
+        assert_ne!(title_virtual_free(p, 2 * MIB, 0x4000 /* MEM_DECOMMIT */), 0);
+        assert!(!victory_gpu::is_write_combined(p as usize, 2 * MIB), "a decommit forgets the committed WC range");
+        // SAFETY: our own reservation.
+        assert_ne!(unsafe { VirtualFree(res, 0, MEM_RELEASE) }, 0);
     }
 
     #[test]

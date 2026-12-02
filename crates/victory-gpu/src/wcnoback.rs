@@ -70,10 +70,37 @@ pub fn title_memory_write_combined_released(at: usize, len: usize) {
     }
 }
 
+/// The title decommitted `[at, at + len)`: the write-combined registrations
+/// FULLY INSIDE it (committed allocations, now registered too: procotos-art, foxhound
+/// #413) are forgotten. One that merely covers it (a reservation, whose cache
+/// mode stays on the console through a decommit) is kept, so its other live
+/// commits stay write-combined. Never leaves a write-combined note over
+/// decommitted memory a later commit could reuse as something else.
+pub fn title_memory_write_combined_decommitted(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let end = at.saturating_add(len);
+    let mut all = REGIONS.write().unwrap_or_else(|e| e.into_inner());
+    if all.is_empty() {
+        return;
+    }
+    let gone: Vec<usize> = all.range(at..end).filter(|(_, to)| **to <= end).map(|(from, _)| *from).collect();
+    for from in gone {
+        all.remove(&from);
+    }
+}
+
 /// Whether all of `[start, end)` lies in one write-combined region.
 pub(crate) fn write_combined(start: usize, end: usize) -> bool {
     let all = REGIONS.read().unwrap_or_else(|e| e.into_inner());
     all.range(..=start).next_back().is_some_and(|(_, to)| end <= *to)
+}
+
+/// Whether all of `[at, at + len)` is write-combined by the title's word
+/// (public: the runtime's tests and diagnostics ask it; [`write_combined`]).
+pub fn is_write_combined(at: usize, len: usize) -> bool {
+    len != 0 && write_combined(at, at.saturating_add(len))
 }
 
 /// The smallest copy left on the card, in bytes (`VICTORY_WC_NO_BACK_MIN_KB`,
