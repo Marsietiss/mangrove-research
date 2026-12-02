@@ -68,6 +68,42 @@ pub fn title_memory_low_private_run(at: usize, len: usize, there: bool) {
     }
 }
 
+/// The noted private runs intersecting `[at, at + len)`, in address order:
+/// each intersection's start and bytes ([`RUNS`] read; empty when none).
+///
+/// `VICTORY_LOW_L0_DMA`'s per-run heap asks this: a buffer the host will not
+/// open whole (the substrate makes one allocation per mapping call) may open
+/// on one of its runs, which is one allocation.
+pub(crate) fn runs_in(at: u64, len: u64) -> Vec<(u64, u64)> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let end = at.saturating_add(len);
+    let mut out = Vec::new();
+    let runs = RUNS.read().unwrap_or_else(|e| e.into_inner());
+    for (&base, &n) in runs.range(..end.min(usize::MAX as u64) as usize) {
+        let run_end = (base as u64).saturating_add(n as u64);
+        let from = (base as u64).max(at);
+        let to = run_end.min(end);
+        if from < to {
+            out.push((from, to - from));
+        }
+    }
+    out
+}
+
+/// Whether `at` lies in a noted private run ([`RUNS`], a leaf read).
+///
+/// `prepare_rw` skips these pages: a run going back to views is promoted
+/// read-only (`xmem::lowprivate::back`) so a title store faults and waits
+/// for the remap; restoring it read-write would remove that guard and the
+/// store could land in memory about to be freed.
+pub(crate) fn run_covering(at: u64) -> bool {
+    let at = at.min(usize::MAX as u64) as usize;
+    let runs = RUNS.read().unwrap_or_else(|e| e.into_inner());
+    runs.range(..=at).next_back().is_some_and(|(&base, &len)| at < base + len)
+}
+
 /// `VICTORY_LOW_L0_DMA`: let go of any heap the card opened on the private
 /// run `[at, at + len)` and wait for the flights that read it, before the
 /// runtime protects or releases the pages (a heap open on them makes those

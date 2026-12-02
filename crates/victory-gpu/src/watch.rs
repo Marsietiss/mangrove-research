@@ -757,6 +757,7 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
 mod lowprivate;
 pub use lowprivate::{title_memory_low_private, title_memory_low_private_gone, title_memory_low_private_let_go, title_memory_low_private_run};
 pub(crate) use lowprivate::line as low_private_line;
+pub(crate) use lowprivate::{run_covering, runs_in};
 
 /// `VICTORY_LOW_L0_DMA`: right before a heap is opened on title memory
 /// `[start, start + len)` ([`crate::inplace::place_part`]), restore
@@ -775,7 +776,16 @@ pub(crate) use lowprivate::line as low_private_line;
 /// going back to views is let go first, [`crate::shadow::l0_dma_let_go`]), so
 /// in this tree there is no future read-only promotion to block and the runs
 /// are already read-write: this restores a stale state if one ever appears and
-/// is otherwise a no-op. `VirtualProtect` to read-write keeps the write watch
+/// is otherwise a no-op.
+///
+/// A page inside a noted private run is NEVER restored (`run_covering`): a run
+/// going back to views is promoted read-only by `xmem::lowprivate::back` so
+/// that a concurrent title store faults and waits for the remap instead of
+/// landing in memory about to be freed. Restoring read-write there would
+/// remove that guard and the store would be lost. A run mid-back therefore
+/// stays read-only and `private_whole` refuses the open (fail-closed). procotos-art's
+/// stale read-only case is non-substrate private memory, not inside a run, and
+/// is still restored. `VirtualProtect` to read-write keeps the write watch
 /// (only `GetWriteWatch`/`ResetWriteWatch` reset its bits). No-op with the
 /// switch off (byte-identical old path).
 pub(crate) fn prepare_for_l0_dma(start: u64, len: u64) {
@@ -804,7 +814,11 @@ fn prepare_rw(start: u64, len: u64) {
         }
         let base = info.BaseAddress as usize as u64;
         let next = base.saturating_add(info.RegionSize as u64).max(at + 4096);
-        if info.State == MEM_COMMIT && info.Type == MEM_PRIVATE && info.Protect == PAGE_READONLY {
+        if info.State == MEM_COMMIT
+            && info.Type == MEM_PRIVATE
+            && info.Protect == PAGE_READONLY
+            && !lowprivate::run_covering(at)
+        {
             let from = at.max(base);
             let to = next.min(end);
             if to > from {
@@ -7490,6 +7504,11 @@ mod tests {
     /// one `VirtualQuery` reports, so `private_whole` refuses and no L0 heap
     /// opens. Restoring read-write makes it whole again. MUST FAIL without the
     /// restore: `private_whole` stays false after the read-only page appears.
+    ///
+    /// This is a NON-RUN page (the allocation is never noted as a
+    /// `VICTORY_LOW_PRIVATE_WATCH` run): procotos-art's stale read-only memory is not
+    /// substrate memory. A page inside a noted run is left read-only
+    /// ([`prepare_for_l0_dma_leaves_a_substrate_run_read_only`]).
     #[test]
     fn prepare_for_l0_dma_restores_a_stale_read_only_private_page() {
         use windows_sys::Win32::System::Memory::{PAGE_READONLY, VirtualProtect};
@@ -7514,6 +7533,48 @@ mod tests {
             crate::inplace::private_whole(p, 4 * PAGE),
             "MUST FAIL without prepare_rw: the range is read-write whole again"
         );
+        // SAFETY: our allocation.
+        unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// T8 (REFUTE A P1-1): a page of a noted `VICTORY_LOW_PRIVATE_WATCH` run
+    /// forced read-only, as `xmem::lowprivate::back` does before it copies
+    /// the run out, is NOT restored by `prepare_rw`. That read-only guard is
+    /// what makes a concurrent title store fault and wait for the remap;
+    /// restoring read-write would let the store land in memory about to be
+    /// freed (a lost title write). MUST FAIL if `prepare_rw` touches RUNS
+    /// pages (the page comes back read-write). Positive control: once the
+    /// page is no longer inside a noted run, the same walk restores it (a
+    /// non-substrate page, as procotos-art's).
+    #[test]
+    fn prepare_for_l0_dma_leaves_a_substrate_run_read_only() {
+        use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, PAGE_READONLY, VirtualProtect, VirtualQuery};
+        // SAFETY: a fresh private write-watched allocation of ours, freed at
+        // the end (nothing unpins it).
+        let p = unsafe { VirtualAlloc(std::ptr::null(), 4 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) } as usize;
+        assert_ne!(p, 0);
+        // The substrate notes the allocation's first two pages as a run.
+        lowprivate::title_memory_low_private_run(p, 2 * PAGE, true);
+        assert!(lowprivate::run_covering(p as u64), "the run covers its first page");
+        assert!(lowprivate::run_covering((p + PAGE) as u64), "and its last");
+        assert!(!lowprivate::run_covering((p + 2 * PAGE) as u64), "not the page past it");
+        let mut old = 0;
+        // SAFETY: a committed page of ours (the second page of the run).
+        assert_ne!(unsafe { VirtualProtect((p + PAGE) as *const _, PAGE, PAGE_READONLY, &mut old) }, 0);
+        prepare_rw(p as u64, (4 * PAGE) as u64);
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: plain data filled in by the query.
+        assert_ne!(unsafe { VirtualQuery((p + PAGE) as *const _, &mut info, std::mem::size_of_val(&info)) }, 0);
+        assert_eq!(
+            info.Protect, PAGE_READONLY,
+            "MUST FAIL if prepare_rw touches RUNS pages: the run's read-only guard stays"
+        );
+        // Positive control: the same page outside a noted run is restored.
+        lowprivate::title_memory_low_private_run(p, 2 * PAGE, false);
+        prepare_rw(p as u64, (4 * PAGE) as u64);
+        // SAFETY: plain data filled in by the query.
+        assert_ne!(unsafe { VirtualQuery((p + PAGE) as *const _, &mut info, std::mem::size_of_val(&info)) }, 0);
+        assert_eq!(info.Protect, PAGE_READWRITE, "a page no longer in a run is restored");
         // SAFETY: our allocation.
         unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
     }
