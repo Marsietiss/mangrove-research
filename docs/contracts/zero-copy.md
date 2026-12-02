@@ -80,7 +80,8 @@ Every rule has a must-fail test (named in the canary/test suite).
   no gain. Do not "fix the code to match" the old text.
 - PB-18 (FLIGHT-SNAPSHOT / source-epoch) [TEXT FROZEN 12-02: changes only from an audit or
   measurement finding, cited; AMENDED 12-02 after the snapshot-path audit: the epoch is
-  bounded by 'told done', not by the submit call] every copy a submission reads (direct
+  bounded by 'told done', not by the submit call; RE-FROZEN 12-02 after the event ladder:
+  next change only from a measured ladder outcome] every copy a submission reads (direct
   or snapshot) consumes bytes of its submission EPOCH = the window from its submit call to
   the first moment the title can have been TOLD the work is done (a fence value it can
   read, GX-A12; a frame origin, GX-A21; any other done signal). Inside the window: every
