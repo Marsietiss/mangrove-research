@@ -174,6 +174,21 @@ pub(super) fn touches(start: usize, end: usize) -> bool {
         && RANGES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|&(at, len)| start < at + len && at < end)
 }
 
+/// The noted reservation that holds the whole of `[start, end)`, as a page
+/// range (`[first, last)` pages). `None` when none does, or the range only
+/// overlaps one: a range reaching past a reservation stays with the per-copy
+/// path, which asks it whole. Reads [`RANGES`].
+pub(super) fn reservation_covering(start: usize, end: usize) -> Option<(usize, usize)> {
+    if start >= end || !ANY.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    let ranges = RANGES.read().unwrap_or_else(|e| e.into_inner());
+    ranges
+        .iter()
+        .find(|&&(at, len)| at <= start && end <= at + len)
+        .map(|&(at, len)| (at / PAGE, (at + len).div_ceil(PAGE)))
+}
+
 /// Whether any reservation was ever noted (the gate for [`coalesce_by_res`]).
 pub(super) fn any() -> bool {
     ANY.load(std::sync::atomic::Ordering::Acquire)
@@ -311,6 +326,28 @@ static BY: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// landing of ours wrote this frame or the last; and the others.
 static NAMED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
+/// Since the last frame line, under `VICTORY_ASK_FLUSH=1` and a noted
+/// reservation: whole-reservation walks made, per-copy askings inside one,
+/// and those answered from the journal without a walk. The last should be
+/// nearly all of the middle, so the per-copy walks go away (S3).
+static RES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// One walk of a whole noted reservation was made.
+pub(super) fn note_reservation_walk() {
+    RES[0].fetch_add(1, Relaxed);
+}
+
+/// A per-copy asking inside a noted reservation was made.
+pub(super) fn note_copy_asking() {
+    RES[1].fetch_add(1, Relaxed);
+}
+
+/// A per-copy asking inside a noted reservation answered from the journal,
+/// with no kernel call.
+pub(super) fn note_copy_covered() {
+    RES[2].fetch_add(1, Relaxed);
+}
+
 /// Counts what an asking there named ([`NAMED`]).
 pub(super) fn count(pages: &[(usize, u16)]) {
     let now = crate::frame::current();
@@ -341,10 +378,12 @@ pub(crate) fn line(frames: f64) -> Option<String> {
     let per = |a: &AtomicU64| a.swap(0, Relaxed) as f64 / frames.max(1.0);
     let [askings, runs, refused, ns, bytes] = BY.each_ref().map(per);
     let [ours, title] = NAMED.each_ref().map(per);
+    let [walks, asks, covered] = RES.each_ref().map(per);
     Some(format!(
         "write watch over the 32-bit private runs per frame (VICTORY_LOW_PRIVATE_WATCH): {askings:.1} askings made run by run \
          ({runs:.1} runs asked, {refused:.1} refused: a view there or a run gone), {:.2} ms in them, {:.0} MB walked; {:.0} 4 KiB pages named written: \
-         {ours:.0} landed by us this frame or the last (compared by the refresh, only what differs is sent), {title:.0} the title's",
+         {ours:.0} landed by us this frame or the last (compared by the refresh, only what differs is sent), {title:.0} the title's; \
+         {walks:.1} whole-reservation walks, {asks:.1} per-copy askings inside one ({covered:.1} from the journal)",
         ns / 1e6,
         bytes / 1048576.0,
         ours + title

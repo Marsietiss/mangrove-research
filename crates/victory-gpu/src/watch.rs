@@ -510,6 +510,19 @@ struct Journal {
     /// other ahead asking is made, and `ahead` stays, until
     /// [`ask_once_end`].
     kept: bool,
+    /// The noted reservations walked whole in the flush in force
+    /// (`VICTORY_ASK_FLUSH=1` and a reservation noted, [`ask_by_res`]): page
+    /// span, the flush it was walked in, and the asking that walked it. Only
+    /// this flush's entries answer; [`begin_flush`] clears the last flush's,
+    /// so a write between two flushes is found by the next one's walk.
+    res: Vec<(usize, usize, u64, u64)>,
+    /// The flush in force, counted up by every [`ask_more`] / [`ask_ahead`]
+    /// under [`ask_by_res`].
+    flush: u64,
+    /// Whether a flush's asking is in force: the per-copy path shares its
+    /// reservation walks ([`ask_reservation_once`]) only then, never after
+    /// the flush has ended.
+    asking: bool,
 }
 
 /// Read by many threads at once (a submission's refreshes run on several),
@@ -524,6 +537,9 @@ static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     ahead: Vec::new(),
     ahead_asked: 0,
     kept: false,
+    res: Vec::new(),
+    flush: 0,
+    asking: false,
 });
 
 fn journal() -> std::sync::RwLockReadGuard<'static, Journal> {
@@ -912,6 +928,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     if kept_first() && ranges.len() >= 2 && journal().kept {
         return;
     }
+    let by_res = ask_by_res();
     let mut pieces: Vec<(usize, usize)> = ranges
         .iter()
         // Not view memory known by its bits: the kernel would refuse the
@@ -921,7 +938,12 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         // Nor memory whose owner tells its writes.
         .filter(|&(first, last)| !owned(first, last))
         .collect();
-    if pieces.len() < 2 {
+    if pieces.len() < 2
+        && !(by_res && pieces.len() == 1 && lowprivate::reservation_covering(pieces[0].0 * PAGE, pieces[0].1 * PAGE).is_some())
+    {
+        // A lone range is left to `writes`, as before, unless it lies in a
+        // noted reservation and this ask is by reservation (S3): then it is
+        // asked here, once, with the whole reservation.
         return;
     }
     pieces.sort_unstable();
@@ -930,9 +952,14 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     if journal().kept {
         return;
     }
+    // A flush's asking begins: the reservation walks of the flush before it
+    // answer no longer (off unless VICTORY_ASK_FLUSH=1 and a reservation is
+    // noted).
+    if by_res {
+        begin_ahead_flush();
+    }
     // procotos-art's ask_once_by_res: one walk per reservation, the journal covers the
     // union (off unless VICTORY_ASK_FLUSH=1 and a reservation is noted).
-    let by_res = ask_by_res();
     let pieces = if by_res { lowprivate::coalesce_by_res(pieces) } else { pieces };
     let gap = if ask_tight() { 0 } else { AHEAD_GAP };
     #[cfg(feature = "diagnostics")]
@@ -959,14 +986,24 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         i = k;
     }
     let _all = Asking::hold_spans(&spans.iter().map(|g| (g.2, g.3)).collect::<Vec<_>>());
-    let (mut asked, mut written) = (Vec::new(), Vec::new());
+    let (mut asked, mut written, mut walked) = (Vec::new(), Vec::new(), Vec::new());
     for (i, k, first, last) in spans {
         if k - i >= 2 {
             ask_run(&pieces[i..k], &mut asked, &mut written);
+        } else if by_res && let Some((r0, r1)) = lowprivate::reservation_covering(first * PAGE, last * PAGE) {
+            // A lone asking inside a noted reservation: one walk of the WHOLE
+            // reservation this flush (S3), so every copy in it answers from
+            // the journal instead of one walk per copy.
+            if !known_view(r0, r1)
+                && let Some(pages) = reservation_walk_pages(r0, r1)
+            {
+                written.extend(pages);
+                asked.push((r0, r1));
+                walked.push((r0, r1));
+            }
         } else if by_res && lowprivate::touches(first * PAGE, last * PAGE) {
-            // A coalesced reservation span is one piece: ask it whole, once
-            // (ask_run leaves a lone piece to the per-copy writes; here it is
-            // the union of the asking's ranges in one reservation).
+            // (A lone piece reaching past a reservation: the piece itself,
+            // as before.)
             if !known_view(first, last)
                 && let Some(pages) = kernel_written(first, last)
             {
@@ -984,6 +1021,14 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     let now = j.ahead_asked;
     for (page, parts) in written {
         j.note_any(page, parts, now);
+    }
+    if by_res {
+        // This flush's walks: its copies answer from them.
+        let flush = j.flush;
+        for (r0, r1) in walked {
+            j.res.retain(|&(a, b, _, _)| !(a == r0 && b == r1));
+            j.res.push((r0, r1, flush, now));
+        }
     }
 }
 
@@ -1038,6 +1083,101 @@ fn ask_by_res() -> bool {
     ask_flush() && lowprivate::any()
 }
 
+/// A flush's asking begins ([`ask_more`], under [`ask_by_res`]): the
+/// whole-reservation walks of the flush before it are no longer an answer
+/// now, so a title write between the two flushes is found by this flush's
+/// walk, and the copies of this flush may share it.
+fn begin_flush() {
+    let mut j = journal_mut();
+    j.flush = j.flush.wrapping_add(1);
+    j.res.clear();
+    j.asking = true;
+}
+
+/// [`ask_ahead`]'s asking begins under [`ask_by_res`]: the walks of the
+/// flush before it answer no longer. It does not open the per-copy sharing:
+/// `ask_ahead` may stand for a whole submission ([`ask_once`]), and a walk
+/// made for it must not answer a later flush's copies.
+fn begin_ahead_flush() {
+    let mut j = journal_mut();
+    j.flush = j.flush.wrapping_add(1);
+    j.res.clear();
+}
+
+/// [`writes`] from this flush's walk of the noted reservation that holds
+/// `[first, last)`: the asking's number and the pages, if the walk was made
+/// in the flush in force. `None` if there was no such walk.
+fn reservation_covered(first: usize, last: usize) -> Option<(u64, Vec<(usize, u64)>)> {
+    let j = journal();
+    if !j.asking {
+        return None;
+    }
+    let flush = j.flush;
+    let at = j.res.iter().find(|&&(a, b, f, _)| a <= first && last <= b && f == flush)?.3;
+    if on_locked(&j) {
+        drop(j);
+        return Some((at, epochs_list(first, last)));
+    }
+    Some((at, j.written.range(first..last).map(|(&p, &w)| (p, w)).collect()))
+}
+
+/// One walk of the whole noted reservation `[r0, r1)` (pages) that holds
+/// `[first, last)`: its written pages noted under a new asking, the
+/// journal's answer for the range, and this flush's mark for the reservation
+/// set, so the flush's other askings answer from it. `None` if the kernel
+/// refuses the whole (a view in a hole, a run gone): the caller falls to the
+/// guards, as for [`kernel_written`]'s `None`. The caller holds `[r0, r1)`
+/// in [`ASKING`].
+fn walk_reservation(r0: usize, r1: usize, first: usize, last: usize) -> Option<(u64, Vec<(usize, u64)>)> {
+    lowprivate::note_reservation_walk();
+    let pages = kernel_written(r0, r1)?;
+    let answer = if pages.is_empty() { journal_now(first, last) } else { note_found(&pages, first, last) };
+    let mut j = journal_mut();
+    if j.asking {
+        let flush = j.flush;
+        let asked = answer.0;
+        j.res.retain(|&(a, b, _, _)| !(a == r0 && b == r1));
+        j.res.push((r0, r1, flush, asked));
+    }
+    Some(answer)
+}
+
+/// One asking for `[first, last)` by reservation (S3, [`ask_by_res`] only).
+/// `None`: the range is not wholly in a noted reservation (the old per-copy
+/// path). `Some(None)`: it is, and the kernel refused the whole reservation
+/// (the guards decide, as for [`kernel_written`]'s `None`). `Some(Some)`:
+/// this flush's walk of the whole reservation, made now or already, and the
+/// journal's answer for the range, with no kernel call when it was already
+/// made.
+fn ask_reservation_once(first: usize, last: usize) -> Option<Option<(u64, Vec<(usize, u64)>)>> {
+    let (r0, r1) = lowprivate::reservation_covering(first * PAGE, last * PAGE)?;
+    lowprivate::note_copy_asking();
+    if let Some(known) = reservation_covered(first, last) {
+        lowprivate::note_copy_covered();
+        return Some(Some(known));
+    }
+    // The whole reservation, held: no other asking of any of it comes
+    // between the kernel's answer and the journal's note.
+    let _res = Asking::hold(r0, r1);
+    if let Some(known) = answer_ahead(true, first, last) {
+        lowprivate::note_copy_covered();
+        return Some(Some(known));
+    }
+    if let Some(known) = reservation_covered(first, last) {
+        lowprivate::note_copy_covered();
+        return Some(Some(known));
+    }
+    Some(walk_reservation(r0, r1, first, last))
+}
+
+/// One walk of the whole noted reservation `[r0, r1)` (pages), counted:
+/// `None` if the kernel refuses it. The caller holds it in [`ASKING`] (or
+/// everything, as [`ask_more`] does).
+fn reservation_walk_pages(r0: usize, r1: usize) -> Option<Vec<(usize, u16)>> {
+    lowprivate::note_reservation_walk();
+    kernel_written(r0, r1)
+}
+
 /// One asking for a flush's `ranges` while a submission's asking stands
 /// ([`is_kept`], `VICTORY_ASK_FLUSH=1`): asked together, as [`ask_ahead`]
 /// asks them, and `ahead` keeps what it held and takes them too, so the
@@ -1053,7 +1193,17 @@ fn ask_by_res() -> bool {
 /// only reset by an asking whose answer the journal keeps (WT-A7). `ahead`
 /// is extended, never replaced: the standing asking's coverage stays.
 pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
-    if ranges.len() < 2 || !journal().kept {
+    let by_res = ask_by_res();
+    if !journal().kept {
+        return false;
+    }
+    // A flush's asking begins: the reservation walks of the flush before it
+    // answer no longer (off unless VICTORY_ASK_FLUSH=1 and a reservation is
+    // noted).
+    if by_res {
+        begin_flush();
+    }
+    if ranges.len() < 2 && !by_res {
         return false;
     }
     let mut pieces: Vec<(usize, usize)> = ranges
@@ -1062,7 +1212,12 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         .map(|&(start, end)| (start / PAGE, end.div_ceil(PAGE)))
         .filter(|&(first, last)| !owned(first, last))
         .collect();
-    if pieces.len() < 2 {
+    if pieces.len() < 2
+        && !(by_res && pieces.len() == 1 && lowprivate::reservation_covering(pieces[0].0 * PAGE, pieces[0].1 * PAGE).is_some())
+    {
+        // A lone range is left to `writes`, as before, unless it lies in a
+        // noted reservation and this flush asks by reservation (S3): then it
+        // is asked here, once, with the whole reservation.
         return false;
     }
     pieces.sort_unstable();
@@ -1070,7 +1225,6 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
     // union so the flush's copies answer from it (off unless VICTORY_ASK_FLUSH=1
     // and a reservation is noted). Re-asked each flush: a write between two
     // flushes is still found (the must-fail below).
-    let by_res = ask_by_res();
     let pieces = if by_res { lowprivate::coalesce_by_res(pieces) } else { pieces };
     let gap = if ask_tight() { 0 } else { AHEAD_GAP };
     let mut spans = Vec::new();
@@ -1092,12 +1246,24 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         i = k;
     }
     let _all = Asking::hold_spans(&spans.iter().map(|g| (g.2, g.3)).collect::<Vec<_>>());
-    let (mut asked, mut written) = (Vec::new(), Vec::new());
+    let (mut asked, mut written, mut walked) = (Vec::new(), Vec::new(), Vec::new());
     for (i, k, first, last) in spans {
         if k - i >= 2 {
             ask_run(&pieces[i..k], &mut asked, &mut written);
+        } else if by_res && let Some((r0, r1)) = lowprivate::reservation_covering(first * PAGE, last * PAGE) {
+            // A lone asking inside a noted reservation: one walk of the WHOLE
+            // reservation this flush, so every copy in it answers from the
+            // journal instead of one walk per copy (S3).
+            if !known_view(r0, r1)
+                && let Some(pages) = reservation_walk_pages(r0, r1)
+            {
+                written.extend(pages);
+                asked.push((r0, r1));
+                walked.push((r0, r1));
+            }
         } else if by_res && lowprivate::touches(first * PAGE, last * PAGE) {
-            // A coalesced reservation span is one piece: ask it whole, once.
+            // (A lone piece reaching past a reservation: the piece itself,
+            // as before.)
             if !known_view(first, last)
                 && let Some(pages) = kernel_written(first, last)
             {
@@ -1123,6 +1289,15 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
     j.ahead = disjoint(all);
     for (page, parts) in written {
         j.note_any(page, parts, now);
+    }
+    if by_res {
+        // This flush's walks: its copies answer from them (`answer_ahead`
+        // covers the span, and the mark names the asking).
+        let flush = j.flush;
+        for (r0, r1) in walked {
+            j.res.retain(|&(a, b, _, _)| !(a == r0 && b == r1));
+            j.res.push((r0, r1, flush, now));
+        }
     }
     true
 }
@@ -1297,6 +1472,13 @@ pub(crate) fn ask_ahead_done() {
     let mut j = journal_mut();
     if !j.kept {
         j.ahead.clear();
+    }
+    if ask_by_res() {
+        // The flush is over: its reservation walks answer no later asking
+        // (a write between two flushes is found by the next flush's walk).
+        j.flush = j.flush.wrapping_add(1);
+        j.res.clear();
+        j.asking = false;
     }
     // (`written_epochs` changes between submissions.)
     epochs_follow(&mut j);
@@ -1554,6 +1736,13 @@ pub(crate) fn ask_once_end() {
         j.kept = false;
         j.ahead.clear();
     }
+    if ask_by_res() {
+        // The submission is over: no reservation walk of its answers the
+        // next one.
+        j.flush = j.flush.wrapping_add(1);
+        j.res.clear();
+        j.asking = false;
+    }
     // (`written_epochs` changes between submissions.)
     epochs_follow(&mut j);
 }
@@ -1746,18 +1935,33 @@ fn writes_with(start: usize, end: usize, guarded: bool, standing: bool) -> Optio
         }
         return Some(journal_now(first, last));
     }
+    let mut guards_asked = false;
+    // (View memory read-only by our hand: the kernel would refuse.)
+    let refused = guarded && light() && PROTECTED.any(first, last);
+    // (Known view memory, `VICTORY_SKIP_VIEW_ASK`: the kernel would refuse.)
+    let skipped = !refused && known_view(first, last);
+    // S3 (`VICTORY_ASK_FLUSH=1` and a reservation noted): a per-copy asking
+    // inside one noted reservation answers from this flush's one walk of the
+    // whole reservation, not from a walk of its own. Ranges outside noted
+    // reservations, and every path with the switch off, take the old way.
+    let mut reservation_refused = false;
+    if !refused && !skipped && standing && ask_by_res() && journal().asking {
+        match ask_reservation_once(first, last) {
+            Some(Some(known)) => return Some(known),
+            // The kernel refused the whole (a view in a hole, a run gone):
+            // the guards decide below, as for `kernel_written`'s `None`.
+            Some(None) => reservation_refused = true,
+            // Not wholly in a noted reservation: the old per-copy path.
+            None => {}
+        }
+    }
     // Asked, and the answer noted, with the range held: nothing else asks
     // about any of it in between.
     let _range = Asking::hold(first, last);
     if let Some(known) = answer_ahead(standing, first, last) {
         return Some(known);
     }
-    let mut guards_asked = false;
-    // (View memory read-only by our hand: the kernel would refuse.)
-    let refused = guarded && light() && PROTECTED.any(first, last);
-    // (Known view memory, `VICTORY_SKIP_VIEW_ASK`: the kernel would refuse.)
-    let skipped = !refused && known_view(first, last);
-    let pages = match if refused || skipped { None } else { kernel_written(first, last) } {
+    let pages = match if refused || skipped || reservation_refused { None } else { kernel_written(first, last) } {
         Some(pages) => pages,
         None => {
             guards_asked = true;
@@ -7404,6 +7608,9 @@ mod parts_tests {
             ahead: Vec::new(),
             ahead_asked: 0,
             kept: false,
+            res: Vec::new(),
+            flush: 0,
+            asking: false,
         };
         assert_eq!(j.parts_since(7, 0), WHOLE);
         assert_eq!(j.note(7, WHOLE, 3), 0);
@@ -7482,6 +7689,9 @@ mod parts_tests {
             ahead: Vec::new(),
             ahead_asked: 0,
             kept: false,
+            res: Vec::new(),
+            flush: 0,
+            asking: false,
         };
         let page = 11;
         // The kernel named parts 1 and 2 at asking 3; our write met part 9 at 5.
@@ -13661,6 +13871,9 @@ mod epochs_tests {
                 ahead: Vec::new(),
                 ahead_asked: 0,
                 kept: false,
+                res: Vec::new(),
+                flush: 0,
+                asking: false,
             };
             let t = Box::new(crate::epochs::Table::new());
             let base = 3 * LEAF - 20;
