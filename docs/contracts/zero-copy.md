@@ -78,7 +78,8 @@ Every rule has a must-fail test (named in the canary/test suite).
   because the run still stands and range_is_gpu_readonly needs it to route GPU-RO runs
   (ZEROCOPY-L0-PERRUN-1-REFUTE-A P2-2). Clearing it makes the gate refuse every run: safe,
   no gain. Do not "fix the code to match" the old text.
-- PB-18 (FLIGHT-SNAPSHOT / source-epoch) every direct L0 copy consumes bytes of its
+- PB-18 (FLIGHT-SNAPSHOT / source-epoch) [TEXT FROZEN 12-02: changes only from an audit or
+  measurement finding, cited] every direct L0 copy consumes bytes of its
   submission epoch; a title write after that epoch belongs to a later flight and must not
   alter the earlier destination. A live-memory read at GPU execution violates this when the
   source is reused between record and execution. MEASURED (card canary FAIL for live L0,
