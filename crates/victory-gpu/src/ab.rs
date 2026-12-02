@@ -126,7 +126,7 @@ impl Windows {
     /// A clock whose first present is at `t`, its draws `drawn`.
     fn new(t: f64, drawn: u64, min_draws: u64) -> Windows {
         Windows {
-            lead_in: false, // MUST-FAIL DEMO: the gate removed
+            lead_in: min_draws > 0,
             started: t,
             number: 0,
             began: t,
