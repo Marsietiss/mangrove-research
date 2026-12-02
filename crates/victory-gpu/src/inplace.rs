@@ -2022,6 +2022,533 @@ pub(crate) mod tests {
         }
     }
 
+    // ---- card canaries: L0 byte exactness and the flight snapshot ----
+
+    use windows::Win32::Graphics::Direct3D12::{ID3D12CommandList, ID3D12Resource};
+
+    /// The PC's first adapter (the card), with `ID3D12Device13` (a heap on a
+    /// part of an allocation). A canary that finds neither says so in one
+    /// line and fails: a silent return would read as a pass.
+    fn card_device() -> ID3D12Device {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device13};
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: device creation on the default adapter.
+        if let Err(e) = unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) } {
+            eprintln!("CANARY INCONCLUSIVE: the real adapter could not be created: {e}");
+            panic!("CANARY INCONCLUSIVE: no card device");
+        }
+        let device = device.unwrap_or_else(|| panic!("CANARY INCONCLUSIVE: D3D12CreateDevice gave no device"));
+        if let Err(e) = device.cast::<ID3D12Device13>() {
+            eprintln!("CANARY INCONCLUSIVE: the card has no ID3D12Device13 (a part of an allocation): {e}");
+            panic!("CANARY INCONCLUSIVE: no ID3D12Device13");
+        }
+        device
+    }
+
+    /// A private write-watched allocation of `bytes`, below 4 GiB if the host
+    /// places it there (the L0 gate's 32-bit reservation), else anywhere.
+    /// Returns the base and whether it is below 4 GiB.
+    fn card_low_allocation(bytes: usize) -> (usize, bool) {
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        const LOW: [usize; 8] = [
+            0x3000_0000, 0x3800_0000, 0x4000_0000, 0x4800_0000, 0x5000_0000, 0x5800_0000, 0x6000_0000, 0x6800_0000,
+        ];
+        for hint in LOW {
+            // SAFETY: an allocation of the canary's own at a hint address.
+            let at = unsafe {
+                mem::VirtualAlloc2(
+                    GetCurrentProcess(),
+                    hint as *const c_void,
+                    bytes,
+                    mem::MEM_RESERVE | mem::MEM_COMMIT | MEM_WRITE_WATCH,
+                    mem::PAGE_READWRITE,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } as usize;
+            if at == hint {
+                return (at, true);
+            }
+            if at != 0 {
+                // SAFETY: ours.
+                unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+            }
+        }
+        // SAFETY: anywhere the host likes.
+        let at = unsafe {
+            mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                bytes,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+                std::ptr::null_mut(),
+                0,
+            )
+        } as usize;
+        (at, false)
+    }
+
+    /// Frees an allocation of [`card_low_allocation`] once its heaps are gone.
+    fn card_release(base: usize) {
+        for _ in 0..500 {
+            // SAFETY: the canary's own allocation.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the allocation did not go after its heaps were dropped");
+    }
+
+    /// Every 8-byte word of `[at, at + bytes)` is a pattern of its offset:
+    /// a wrong offset of even one page reads different bytes.
+    fn fill_offsets(at: usize, bytes: usize) {
+        for w in 0..(bytes / 8) {
+            // SAFETY: the canary's own committed memory.
+            unsafe { (at as *mut u64).add(w).write_volatile((w as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) };
+        }
+    }
+
+    /// Every 8-byte word of `[at, at + bytes)` is a pattern of its offset and
+    /// `epoch`: an epoch change alters every word.
+    fn fill_epoch(at: usize, bytes: usize, epoch: u64) {
+        for w in 0..(bytes / 8) {
+            // SAFETY: the canary's own committed memory.
+            unsafe {
+                (at as *mut u64).add(w).write_volatile(
+                    (w as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ epoch.wrapping_mul(0x0123_4567_89AB_CDEF),
+                )
+            };
+        }
+    }
+
+    /// The bytes of `[at, at + bytes)` as the CPU sees them.
+    fn cpu_bytes(at: usize, bytes: usize) -> Vec<u8> {
+        // SAFETY: the canary's own committed memory.
+        unsafe { std::slice::from_raw_parts(at as *const u8, bytes).to_vec() }
+    }
+
+    /// Compares `got` with `expect` (the source's bytes captured before the
+    /// copy), printing the first differing bytes; returns how many differ.
+    fn compare_bytes(expect: &[u8], got: &[u8], title_at: usize) -> usize {
+        let mut bad = 0usize;
+        for (i, (&w, &g)) in expect.iter().zip(got.iter()).enumerate() {
+            if w != g {
+                bad += 1;
+                if bad <= 8 {
+                    eprintln!("  MISMATCH at title {:#x} (byte {i}): want {w:#04x}, got {g:#04x}", title_at + i);
+                }
+            }
+        }
+        bad
+    }
+
+    /// Records one `CopyBufferRegion` on the rig's own list, closed, not
+    /// submitted: the caller may change the source before [`execute`].
+    fn record_copy(rig: &mut Rig, dest: &ID3D12Resource, dest_at: u64, src: &ID3D12Resource, src_at: u64, n: u64) {
+        // SAFETY: the rig's own allocator and list, nothing in flight on them.
+        unsafe {
+            rig.allocator.Reset().expect("allocator reset");
+            rig.list.Reset(&rig.allocator, None).expect("list reset");
+            rig.list.CopyBufferRegion(dest, dest_at, src, src_at, n);
+            rig.list.Close().expect("list close");
+        }
+    }
+
+    /// Submits what [`record_copy`] recorded, without waiting.
+    fn execute(rig: &mut Rig) {
+        // SAFETY: the rig's own queue, list and fence.
+        unsafe {
+            rig.queue.ExecuteCommandLists(&[Some(rig.list.cast::<ID3D12CommandList>().expect("list as a command list"))]);
+            rig.done += 1;
+            rig.queue.Signal(&rig.fence, rig.done).expect("fence signal");
+            rig.fence.SetEventOnCompletion(rig.done, rig.event).expect("fence event");
+        }
+    }
+
+    /// Waits for the list [`execute`] submitted (ten seconds at most).
+    fn wait(rig: &mut Rig) {
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: the rig's own event and device.
+        unsafe {
+            let rc = WaitForSingleObject(rig.event, 10_000).0;
+            assert_eq!(rc, 0, "the fence did not signal within ten seconds");
+            rig.device.GetDeviceRemovedReason().expect("the device stayed");
+        }
+    }
+
+    /// An upload buffer holding `bytes`, as the CPU path snapshots a copy at
+    /// its prepare.
+    fn snapshot(rig: &Rig, bytes: &[u8]) -> ID3D12Resource {
+        use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ};
+        let up = rig
+            .committed(D3D12_HEAP_TYPE_UPLOAD, bytes.len() as u64, D3D12_RESOURCE_STATE_GENERIC_READ)
+            .expect("an upload buffer");
+        let mut data = std::ptr::null_mut();
+        // SAFETY: the mapping holds the buffer's bytes until unmapped.
+        unsafe {
+            up.Map(0, None, Some(&mut data)).expect("map");
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast::<u8>(), bytes.len());
+            up.Unmap(0, None);
+        }
+        up
+    }
+
+    /// REAL-CARD canary: the L0 direct copy is byte exact on the 5080.
+    ///
+    /// The patchy, stale road-tile picture after a live session could be the
+    /// L0 direct path reading the wrong bytes. The existing byte-exact test is
+    /// on the software adapter (`warp_direct_copy_from_a_sub_span_heap_is_byte_exact`),
+    /// and a software pass does not clear the card. This test does the same
+    /// compare on the PC's adapter: a heap on the SECOND 16 MiB of a 32 MiB
+    /// private write-watched allocation (off = 16 MiB) and a heap on the whole
+    /// buffer (off = 0), a copy read through the heap on a real queue, a wait
+    /// on its fence, and every byte compared with the title's bytes captured
+    /// before the copy.
+    ///
+    /// Also: the write watch after the open (a CPU store is named, a GPU copy
+    /// into the span names nothing: the DMA blindness), two overlapping heaps
+    /// over one backing (case C), the bytes just outside a copied run (case
+    /// D), and every compare after the fence (case E). MUST FAIL on the old
+    /// formula `bias + off + a` (out of the placed span here; a one-page
+    /// shift in range is shown to change the bytes).
+    #[test]
+    #[ignore = "opens the card"]
+    fn card_l0_sub_span_copy_is_byte_exact_canary() {
+        const MIB: usize = 1 << 20;
+        const BYTES: usize = 32 * MIB;
+        const SPAN: usize = 16 * MIB;
+        const OFF: u64 = SPAN as u64;
+
+        let device = card_device();
+        let (base, low) = card_low_allocation(BYTES);
+        assert_ne!(base, 0, "CANARY INCONCLUSIVE: no private write-watched allocation");
+        eprintln!("card canary: {BYTES} bytes at {base:#x}..{:#x}, below 4 GiB: {low}", base + BYTES);
+        fill_offsets(base, BYTES);
+        let mut rig = Rig::new(&device).expect("a rig of the canary's own");
+        let mut compared = 0usize;
+        let mut runs = 0usize;
+        let mut mismatches = 0usize;
+
+        // The whole-buffer heap (off 0): today's path, the positive control.
+        {
+            let placed = place_part(&device, base as u64, BYTES as u64).unwrap_or_else(|e| {
+                eprintln!("CANARY INCONCLUSIVE: the card refused the heap on the whole 32 MiB: {e:?}");
+                panic!("CANARY INCONCLUSIVE: whole-buffer open refused");
+            });
+            assert_eq!(placed.bias, 0, "a 64 KiB aligned start: bias 0");
+            let before = mismatches;
+            for (a, n) in [(0x1000usize, 0x8000usize), (SPAN + 0x2000, 0x1_0000usize)] {
+                let src = crate::shadow::l0_source_offset(placed.bias, 0, a);
+                let expect = cpu_bytes(base + a, n);
+                let got = rig.fetch(&placed.buffer, src, n).expect("a copy at the whole-buffer offset");
+                compared += n;
+                runs += 1;
+                mismatches += compare_bytes(&expect, &got, base + a);
+            }
+            eprintln!(
+                "CASE whole-buffer (off=0): {}; {} bytes, {} mismatches",
+                if mismatches == before { "PASS" } else { "FAIL" },
+                compared,
+                mismatches - before
+            );
+            drop(placed);
+        }
+
+        // The watch is clean before the open, so a probe that names pages
+        // after it is the open's doing (MEASURED on the card, one part).
+        unsafe { mem::ResetWriteWatch(base as *const c_void, BYTES) };
+        let placed = place_part(&device, (base + SPAN) as u64, SPAN as u64).unwrap_or_else(|e| {
+            eprintln!("CANARY INCONCLUSIVE: the card refused the heap on the second 16 MiB: {e:?}");
+            panic!("CANARY INCONCLUSIVE: per-run open refused");
+        });
+        assert_eq!(placed.bias, 0, "a 64 KiB aligned start: bias 0");
+        let probe = write_watch_probe((base + SPAN) as u64, SPAN as u64);
+        eprintln!("post-open write watch over the opened 16 MiB: {probe:?}");
+        assert!(
+            matches!(probe, WatchAnswer::Pages(n) if n > 0) || probe == WatchAnswer::Many,
+            "MUST FAIL if the watch names nothing after the open: the refresh would send nothing for it"
+        );
+
+        // The per-run runs. a is the buffer offset; the source offset is the
+        // production helper bias + a - off.
+        let mut out_of_range = 0usize;
+        let before = mismatches;
+        for (a, n) in [
+            (SPAN, 0x8000usize),
+            (SPAN + 4 * MIB + 0x2000, 0x1_0000usize),
+            (SPAN + 15 * MIB, 0x1000usize),
+        ] {
+            let src = crate::shadow::l0_source_offset(placed.bias, OFF, a);
+            let wrong = placed.bias + OFF + a as u64;
+            assert_ne!(wrong, src, "the old formula differs when off is not 0");
+            if wrong >= SPAN as u64 {
+                out_of_range += 1;
+            }
+            let expect = cpu_bytes(base + a, n);
+            let guards = (cpu_bytes(base + a - 64, 64), cpu_bytes(base + a + n, 64));
+            let got = rig.fetch(&placed.buffer, src, n).expect("a copy from the second 16 MiB at the production offset");
+            compared += n;
+            runs += 1;
+            mismatches += compare_bytes(&expect, &got, base + a);
+            // CASE D: the bytes just outside the run are untouched.
+            assert_eq!(cpu_bytes(base + a - 64, 64), guards.0, "CASE D FAIL: the 64 bytes before a={a:#x} changed");
+            assert_eq!(cpu_bytes(base + a + n, 64), guards.1, "CASE D FAIL: the 64 bytes after a={a:#x} changed");
+        }
+        eprintln!(
+            "CASE sub-span (off=16 MiB): {}; {} bytes, {} mismatches; old formula out of the placed span for {out_of_range}/3 runs",
+            if mismatches == before { "PASS" } else { "FAIL" },
+            compared,
+            mismatches - before
+        );
+        assert_eq!(out_of_range, 3, "the old formula bias+off+a must read out of the placed span");
+
+        // The byte compare itself can fail in range: a one-page shift of the
+        // source offset must read different bytes.
+        eprintln!("negative control: a one-page shift of the source offset");
+        let src0 = crate::shadow::l0_source_offset(placed.bias, OFF, SPAN);
+        let expect0 = cpu_bytes(base + SPAN, 0x8000);
+        let shifted = rig.fetch(&placed.buffer, src0 + 4096, 0x8000).expect("a one-page shifted read");
+        assert!(compare_bytes(&expect0, &shifted, base + SPAN) > 0, "the byte compare must tell a one-page shift apart");
+        eprintln!("CASE shift: PASS (an in-range wrong offset gives different bytes)");
+
+        // CASE C: a second, overlapping heap over the same backing resolves
+        // the same bytes at the shared pages.
+        {
+            let nested_at = base + SPAN + K64;
+            let nested_len = 8 * MIB;
+            let nested = place_part(&device, nested_at as u64, nested_len as u64).unwrap_or_else(|e| {
+                eprintln!("CASE C FAIL: the card refused a nested heap over the opened span: {e:?}");
+                panic!("CASE C FAIL: nested open refused");
+            });
+            assert_eq!(nested.bias, 0, "a 64 KiB aligned start: bias 0");
+            let shared_at = nested_at + MIB;
+            let n = 0x1_0000usize;
+            let a_parent = shared_at - base;
+            let src_parent = crate::shadow::l0_source_offset(placed.bias, OFF, a_parent);
+            let src_nested = (shared_at - nested_at) as u64;
+            let got_parent = rig.fetch(&placed.buffer, src_parent, n).expect("the parent heap's read");
+            let got_nested = rig.fetch(&nested.buffer, src_nested, n).expect("the nested heap's read");
+            let cpu = cpu_bytes(shared_at, n);
+            assert!(got_parent == cpu, "CASE C FAIL: the parent heap diverges from the CPU at the shared pages");
+            assert!(got_nested == cpu, "CASE C FAIL: the nested heap diverges from the CPU at the shared pages");
+            assert!(got_parent == got_nested, "CASE C FAIL: two heaps over one backing disagree");
+            eprintln!("CASE C (overlapping heaps, one backing): PASS");
+            drop(nested);
+        }
+
+        // A CPU store with the heap standing is named by the write watch.
+        unsafe { mem::ResetWriteWatch(base as *const c_void, BYTES) };
+        unsafe {
+            (base as *mut u8).write_volatile(0x11);
+            ((base + SPAN + 4096) as *mut u8).write_volatile(0x22);
+        }
+        let mut found = vec![std::ptr::null_mut::<c_void>(); BYTES / 4096];
+        let (mut count, mut granularity) = (found.len(), 0u32);
+        let rc = unsafe { mem::GetWriteWatch(0, base as *const c_void, BYTES, found.as_mut_ptr(), &mut count, &mut granularity) };
+        assert_eq!(rc, 0, "the watch answers with the heap standing");
+        let named: Vec<usize> = found[..count].iter().map(|&p| p as usize).collect();
+        eprintln!(
+            "CPU stores with the heap standing: {count} pages named (outside the heap: {}, inside the opened span: {})",
+            named.contains(&base),
+            named.contains(&(base + SPAN + 4096))
+        );
+        assert!(named.contains(&base), "MUST FAIL if the watch goes silent: a CPU page outside the heap");
+        assert!(named.contains(&(base + SPAN + 4096)), "MUST FAIL if the watch goes silent: a CPU page inside the opened span");
+
+        // A GPU copy into the opened span lands at the title's address and
+        // names no page: the DMA blindness (landings are declared for this).
+        unsafe { mem::ResetWriteWatch(base as *const c_void, BYTES) };
+        let a_gpu = SPAN + 4096;
+        let src_gpu = crate::shadow::l0_source_offset(placed.bias, OFF, a_gpu);
+        rig.store(&placed.buffer, src_gpu, &[0x3c; 256]).expect("a GPU copy into the opened span");
+        assert!(same((base + a_gpu) as *const u8, &[0x3c; 256]), "the GPU's write is at the title's address through the heap");
+        let (mut count, mut granularity) = (found.len(), 0u32);
+        let rc = unsafe { mem::GetWriteWatch(0, base as *const c_void, BYTES, found.as_mut_ptr(), &mut count, &mut granularity) };
+        assert_eq!(rc, 0, "the watch answers after a GPU write");
+        eprintln!("GPU DMA write into the opened span: {count} pages named (the DMA blindness: expected 0)");
+        assert_eq!(count, 0, "MUST FAIL if the card's own DMA is named: the watch cannot see it");
+
+        // CASE E: Rig::fetch waits on the fence before it maps the readback;
+        // every compare above is against the bytes captured before the copy.
+        eprintln!("CASE E (every compare after the fence): PASS");
+
+        drop(placed);
+        drop(rig);
+        card_release(base);
+        eprintln!(
+            "CANARY {} (L0 byte exactness on the card): {compared} bytes in {runs} runs, {mismatches} mismatching bytes; old formula out of range 3/3; a one-page shift differs",
+            if mismatches == 0 { "PASS" } else { "FAIL" }
+        );
+        assert_eq!(mismatches, 0, "CANARY FAIL: the L0 direct copy is not byte exact on the card (see the mismatches above)");
+    }
+
+    /// REAL-CARD canary: what an L0 direct copy samples, the bytes at its
+    /// recording or the title's live memory when the flight runs.
+    ///
+    /// The CPU path copies the bytes into an upload buffer when the copy is
+    /// prepared, so the flight holds the bytes of the frame that laid it out.
+    /// An L0 direct copy names the title's own memory, so the card reads it
+    /// when the flight runs. A title ring reused between prepare and execution
+    /// would then be read at the newer value, or half old and half new. This
+    /// canary records the copy, rewrites the source, then submits: the
+    /// snapshot rule wants the bytes of the recording; live memory gives the
+    /// rewrite. The upload-snapshot copy is the control (it must hold the
+    /// recording's bytes).
+    ///
+    /// Case letters follow the peer review: A the single flight, B two flights
+    /// on one ring slot, F the ordered CPU/GPU collision. The A FAIL is the
+    /// finding: an L0 direct copy from a reused ring is not a snapshot.
+    #[test]
+    #[ignore = "opens the card"]
+    fn card_l0_flight_snapshot_canary() {
+        use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON};
+        const MIB: usize = 1 << 20;
+        const BYTES: usize = 16 * MIB;
+        const SLOT: usize = 0x1000;
+        const N: usize = 4096;
+
+        let device = card_device();
+        let (base, low) = card_low_allocation(BYTES);
+        assert_ne!(base, 0, "CANARY INCONCLUSIVE: no private write-watched allocation");
+        eprintln!("card canary (flight snapshot): {BYTES} bytes at {base:#x}, below 4 GiB: {low}");
+        let placed = place_part(&device, base as u64, BYTES as u64).unwrap_or_else(|e| {
+            eprintln!("CANARY INCONCLUSIVE: the card refused the heap: {e:?}");
+            panic!("CANARY INCONCLUSIVE: open refused");
+        });
+        assert_eq!(placed.bias, 0, "a 64 KiB aligned start: bias 0");
+        let mut rig = Rig::new(&device).expect("a rig of the canary's own");
+
+        // ---- A: one flight, the source rewritten between record and execute.
+        fill_epoch(base + SLOT, N, 1);
+        let recorded = cpu_bytes(base + SLOT, N);
+        let dest = rig
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig, &dest, 0, &placed.buffer, SLOT as u64, N as u64);
+        fill_epoch(base + SLOT, N, 2);
+        let rewritten = cpu_bytes(base + SLOT, N);
+        execute(&mut rig);
+        wait(&mut rig);
+        let got = rig.fetch(&dest, 0, N).expect("the flight's readback");
+        let a_recording = got == recorded;
+        let a_rewrite = got == rewritten;
+        let a_bad = if a_recording { 0 } else { compare_bytes(&recorded, &got, base + SLOT) };
+        eprintln!(
+            "CASE A (one L0 flight, source rewritten between record and execute): destination is the recording's bytes: {a_recording}; the rewrite's bytes: {a_rewrite}; mismatches against the recording: {a_bad}"
+        );
+
+        // The control: the upload snapshot the CPU path makes at prepare.
+        fill_epoch(base + SLOT, N, 1);
+        let snap1 = cpu_bytes(base + SLOT, N);
+        let up = snapshot(&rig, &snap1);
+        let dest_c = rig
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig, &dest_c, 0, &up, 0, N as u64);
+        fill_epoch(base + SLOT, N, 2);
+        execute(&mut rig);
+        wait(&mut rig);
+        let got_c = rig.fetch(&dest_c, 0, N).expect("the control's readback");
+        let control_a = got_c == snap1;
+        eprintln!("CASE A control (upload snapshot at prepare): destination is the recording's bytes: {control_a}");
+
+        // ---- B: two flights on one ring slot, both recorded before either ran.
+        let mut rig_n = Rig::new(&device).expect("a rig");
+        let mut rig_n1 = Rig::new(&device).expect("a rig");
+        fill_epoch(base + SLOT, N, 1);
+        let n_bytes = cpu_bytes(base + SLOT, N);
+        let dest_n = rig_n
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig_n, &dest_n, 0, &placed.buffer, SLOT as u64, N as u64);
+        fill_epoch(base + SLOT, N, 2);
+        let n1_bytes = cpu_bytes(base + SLOT, N);
+        let dest_n1 = rig_n1
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig_n1, &dest_n1, 0, &placed.buffer, SLOT as u64, N as u64);
+        execute(&mut rig_n);
+        execute(&mut rig_n1);
+        wait(&mut rig_n);
+        wait(&mut rig_n1);
+        let got_n = rig_n.fetch(&dest_n, 0, N).expect("flight N's readback");
+        let got_n1 = rig_n1.fetch(&dest_n1, 0, N).expect("flight N+1's readback");
+        let b_n = got_n == n_bytes;
+        let b_n1 = got_n1 == n1_bytes;
+        eprintln!(
+            "CASE B (two L0 flights on one slot, both recorded before either ran): flight N holds its own epoch: {b_n}; flight N+1 holds its own epoch: {b_n1}; contamination: {}",
+            if b_n { "none" } else { "flight N read the next flight's bytes" }
+        );
+
+        // The control: two upload snapshots, one per flight.
+        fill_epoch(base + SLOT, N, 1);
+        let s1 = cpu_bytes(base + SLOT, N);
+        fill_epoch(base + SLOT, N, 2);
+        let s2 = cpu_bytes(base + SLOT, N);
+        let up_n = snapshot(&rig, &s1);
+        let up_n1 = snapshot(&rig, &s2);
+        let c_n = rig_n
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        let c_n1 = rig_n1
+            .committed(D3D12_HEAP_TYPE_DEFAULT, N as u64, D3D12_RESOURCE_STATE_COMMON)
+            .expect("a destination buffer");
+        record_copy(&mut rig_n, &c_n, 0, &up_n, 0, N as u64);
+        record_copy(&mut rig_n1, &c_n1, 0, &up_n1, 0, N as u64);
+        execute(&mut rig_n);
+        execute(&mut rig_n1);
+        wait(&mut rig_n);
+        wait(&mut rig_n1);
+        let got_cn = rig_n.fetch(&c_n, 0, N).expect("control N's readback");
+        let got_cn1 = rig_n1.fetch(&c_n1, 0, N).expect("control N+1's readback");
+        let control_b = got_cn == s1 && got_cn1 == s2;
+        eprintln!("CASE B control (two upload snapshots): both flights hold their own epoch: {control_b}");
+
+        // ---- F: a CPU store and a GPU write to one byte, in a stated order.
+        // The later one wins: the CPU after the GPU's fence, and the GPU after
+        // the CPU store.
+        rig.store(&placed.buffer, 0x800, &[0xAA; 8]).expect("a GPU store");
+        // SAFETY: the canary's own committed memory.
+        let cpu_after_gpu = unsafe {
+            *((base + 0x800) as *mut u8) = 0xBB;
+            *((base + 0x800) as *const u8)
+        };
+        // SAFETY: the canary's own committed memory.
+        unsafe { *((base + 0x900) as *mut u8) = 0xCC };
+        rig.store(&placed.buffer, 0x900, &[0xDD; 8]).expect("a GPU store");
+        // SAFETY: the canary's own committed memory.
+        let gpu_after_cpu = unsafe { *((base + 0x900) as *const u8) };
+        let control_f = cpu_after_gpu == 0xBB && gpu_after_cpu == 0xDD;
+        eprintln!(
+            "CASE F (same byte, ordered): CPU after the GPU's fence gives {cpu_after_gpu:#04x} (declared 0xbb); GPU after the CPU store gives {gpu_after_cpu:#04x} (declared 0xdd)"
+        );
+
+        drop(rig_n1);
+        drop(rig_n);
+        drop(rig);
+        drop(placed);
+        card_release(base);
+        let pass = a_recording && control_a && b_n && b_n1 && control_b && control_f;
+        eprintln!(
+            "CANARY {} (flight snapshot on the card): A recording held {a_recording}; A control {control_a}; B flight N {b_n}; B flight N+1 {b_n1}; B control {control_b}; F ordered collision {control_f}",
+            if pass { "PASS" } else { "FAIL" }
+        );
+        assert!(control_a, "CANARY FAIL (control): the upload snapshot did not hold the recording's bytes");
+        assert!(control_b, "CANARY FAIL (control): the two upload snapshots did not hold their epochs");
+        assert!(control_f, "CANARY FAIL (control): an ordered CPU/GPU collision broke coherence");
+        assert!(
+            a_recording,
+            "CANARY FAIL (flight-snapshot): an L0 direct copy read the title's live memory at execution, not the bytes at its recording; the source ring changed between record and execute. A reused ring can reach the card at a newer epoch, or half old and half new: the road-quilt class."
+        );
+        assert!(
+            b_n,
+            "CANARY FAIL (flight-snapshot): two flights on one ring slot cross-contaminate: flight N read the bytes flight N+1 recorded"
+        );
+    }
+
     #[test]
     fn views_gone_empty_range_leaves_existing_views_alone() {
         let base = 0x7_9000_0000usize;
