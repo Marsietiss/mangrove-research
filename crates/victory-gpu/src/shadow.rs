@@ -1180,6 +1180,7 @@ pub(crate) fn l0_ring_count() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| low_l0_dma() && std::env::var_os("VICTORY_L0_RING_COUNT").is_some_and(|v| v == "1"))
 }
+victory_core::launch_var!("VICTORY_L0_RING_COUNT", "", "Count the compare, fetch and landing work on the L0 ring (the GPU-read-only per-run heap) in the frame line; upper bounds (needs VICTORY_LOW_L0_DMA; diagnostic, default off)");
 
 #[cfg(test)]
 thread_local! {
@@ -1564,6 +1565,7 @@ pub(crate) fn l0_epoch_class() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_L0_EPOCH_CLASS").is_some_and(|v| v == "1"))
 }
+victory_core::launch_var!("VICTORY_L0_EPOCH_CLASS", "", "Send straight from title memory only for sources declared immutable; any other source takes the snapshot copy (PB-23; with no declarations L0 is off; default off)");
 
 #[cfg(test)]
 thread_local! {
