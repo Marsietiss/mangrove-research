@@ -200,6 +200,40 @@ struct Copy {
 pub(super) struct Own {
     memory: Memory,
     copies: Vec<Copy>,
+    /// `VICTORY_LOW_L0_DMA`: a hold on [`crate::shadow::L0_IN_LAYOUT`] while
+    /// direct runs laid out against a heap are not yet recorded. Released at
+    /// the end of [`Own::record`], or on drop if it never is, so a let-go
+    /// waits for the record before it samples the flights and the counter
+    /// cannot leak.
+    l0_in_layout: Option<L0InLayout>,
+}
+
+/// One submission's laid-out direct runs, counted in
+/// [`crate::shadow::L0_IN_LAYOUT`] from BEFORE the first gate look of the
+/// layout (a let-go that marks the heap gone after that point must wait for
+/// this submission's record, not miss it between the gate and the count).
+/// Idempotent: released once.
+pub(super) struct L0InLayout {
+    counted: std::sync::atomic::AtomicBool,
+}
+
+impl L0InLayout {
+    fn new() -> L0InLayout {
+        crate::shadow::L0_IN_LAYOUT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        L0InLayout { counted: std::sync::atomic::AtomicBool::new(true) }
+    }
+
+    fn done(&self) {
+        if self.counted.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            crate::shadow::L0_IN_LAYOUT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
+impl Drop for L0InLayout {
+    fn drop(&mut self) {
+        self.done();
+    }
 }
 
 /// Whether a submission's sends are copied out on several threads from
@@ -401,7 +435,13 @@ pub(super) fn prepare<'a>(
     // places as offsets into the memory (made once its size is known).
     let mut laid: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
     let mut l0_total = 0u64;
+    // The hold is taken BEFORE this loop's first gate look: a let-go that
+    // marks a heap gone after the look but before the count below waits here.
+    let mut l0_in_layout: Option<L0InLayout> = None;
     for (shadow, ranges) in dirty {
+        if shadow.has_l0_dma() {
+            l0_in_layout.get_or_insert_with(L0InLayout::new);
+        }
         // `VICTORY_LOW_L0_DMA`: this copy's large runs may go straight from
         // the title's memory to the card's side (`Shadow::card_l0_dma_allows`).
         let l0 = |a: usize, b: usize| shadow.card_l0_dma_allows(a, b);
@@ -470,7 +510,9 @@ pub(super) fn prepare<'a>(
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(copies.iter().map(|c| u64::from(c.pairs.1)).sum(), Ordering::Relaxed);
     let (moves, move_chunks) = if chunked { chunk_moves(&moves, MOVE_CHUNK_BYTES) } else { (moves, Vec::new()) };
-    Some(Prepared { own: Own { memory, copies }, work, moves, move_chunks, began })
+    // Nothing went straight: no hold is kept (and it is released now).
+    let l0_in_layout = l0_in_layout.filter(|_| l0_total > 0);
+    Some(Prepared { own: Own { memory, copies, l0_in_layout }, work, moves, move_chunks, began })
 }
 
 /// Takes what `dirty` sends up out of the CPU sides.
@@ -518,7 +560,9 @@ impl Own {
             // lies inside the opened span (`card_l0_dma_allows`), so its
             // source offset is `bias + a - off` (not `bias + a`: a per-run
             // heap does not start at the buffer's first byte).
-            if let Some((l0, bias, off)) = shadow.card_l0_dma() {
+            if copy.l0_runs.is_empty() {
+                // Nothing was laid out against the heap.
+            } else if let Some((l0, bias, off)) = shadow.card_l0_dma() {
                 for &(a, n) in &copy.l0_runs {
                     // SAFETY: live heap-placed buffer over the title memory's
                     // span; the run lies inside that span, whose first byte is
@@ -527,6 +571,14 @@ impl Own {
                     let src = crate::shadow::l0_source_offset(bias, off, a);
                     unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &l0, src, n as u64) };
                 }
+            } else {
+                // The heap was let go between the layout and this record (a
+                // timed-out let-go, or the run went back to views first).
+                // NEVER a silent skip (P1-2): the runs go into the copy's
+                // changed ranges again, so the next refresh sends them the
+                // CPU way, and it is counted.
+                debug_assert!(false, "L0 runs laid out but the heap is gone at record: {} runs re-queued", copy.l0_runs.len());
+                shadow.card_l0_again(&copy.l0_runs);
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
             let mut state = (looked(shadow) || copied_any).then_some(dest);
@@ -572,6 +624,12 @@ impl Own {
             if !last.is_empty() {
                 list.ResourceBarrier(&last);
             }
+        }
+        // Every laid-out direct run is in this list now: a let-go may sample
+        // the flights (they include this submission, whose STARTED was
+        // taken before the layout).
+        if let Some(hold) = &self.l0_in_layout {
+            hold.done();
         }
     }
 

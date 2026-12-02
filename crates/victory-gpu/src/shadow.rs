@@ -1381,16 +1381,29 @@ fn buffer_has_gpu_ro(start: u64, len: u64) -> bool {
 /// opened on it ([`L0Dma`]) must go before the runtime protects or releases
 /// the pages: while it stands, `VirtualProtect`/`VirtualFree` fail (error 87).
 /// Take those heaps out (no new run goes straight from them), wait until every
-/// submission that could name them is finished and past the bury lag
-/// ([`crate::host::landed_ticket`]: the margin for a list recorded but not yet
-/// sent), then drop them. Returns how many were let go.
+/// submission that could name them is finished, then drop them. Returns how
+/// many were let go.
+///
+/// The wait is two steps:
+/// (a) mark the heap gone (no new direct run);
+/// (b) wait [`L0_IN_LAYOUT`] to 0, so every submission that laid direct runs
+///     out against the heap has recorded them (its flights are then counted);
+/// (c) sample the target AFTER that (every submission begun or queued now,
+///     [`let_go_target`]) and wait for the card to finish it
+///     ([`let_go_reached`]).
+/// NOT `landed_ticket()` (FINISHED minus the bury lag): the mapping thread is
+/// often the only submitter, so there are no further submissions to bring
+/// FINISHED up to the old target; the wait then ran its whole 5 s while
+/// holding the runtime's physical lock, and the release failed 87.
 ///
 /// Called with only the runtime's mapping lock held (`xmem::lowprivate::back`,
 /// before its change-of-mapping lock): no lock a landing takes is held while
 /// we wait, so the card finishes. If it does not within five seconds the heaps
 /// are retired ([`crate::host::retire`], dropped after the flights) rather than
 /// dropped here, and the runtime's release fails and keeps the run private
-/// (counted) -- never a free under a flight that still reads it.
+/// (counted) -- never a free under a flight that still reads it. A timed-out
+/// let-go makes the title's mapping call fail (it frees the run and keeps it
+/// private; the title retries the mapping later); it is counted.
 pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     if !low_l0_dma() || len == 0 {
         return 0;
@@ -1421,16 +1434,28 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     }
     L0_LET_GO[0].fetch_add(1, Ordering::Relaxed);
     let n = marked.len() as u64;
-    let (started, _) = crate::host::submissions();
-    let target = started.saturating_add(crate::queue::queued());
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut timed_out = false;
-    while crate::host::landed_ticket() < target {
+    // (b) Every layout against the heap has been recorded: its flights are
+    // counted below.
+    while L0_IN_LAYOUT.load(Ordering::Acquire) != 0 {
         if std::time::Instant::now() >= until {
             timed_out = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // (c) The target is sampled after the layouts, so it includes them.
+    if !timed_out {
+        let (started, _) = crate::host::submissions();
+        let target = let_go_target(started, crate::queue::queued());
+        while !let_go_reached(crate::host::submissions().1, target) {
+            if std::time::Instant::now() >= until {
+                timed_out = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
     // The flights that named them are done (or we time out): take the heaps.
     let mut taken: Vec<L0Slot> = Vec::new();
@@ -1442,7 +1467,8 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
         }
     }
     if timed_out {
-        tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish before a private run went back to views; the heaps wait with the retired objects (the release keeps the run private)");
+        L0_LET_GO[1].fetch_add(1, Ordering::Relaxed);
+        tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish before a private run went back to views; the heaps wait with the retired objects (the release keeps the run private, so the title's mapping call fails and is retried)");
         for slot in taken {
             crate::host::retire(slot);
         }
@@ -1451,6 +1477,21 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
         tracing::info!(at = format_args!("{at:#x}"), len, n, "L0 DMA: heaps let go before the title memory went back to views (VICTORY_LOW_PRIVATE_WATCH)");
     }
     n
+}
+
+/// The newest flight [`l0_dma_let_go`] must wait for: every submission begun
+/// or queued when the layouts against the heap are recorded.
+///
+/// NOT `crate::host::landed_ticket()` (FINISHED minus the bury lag): with no
+/// concurrent submitter that target is never reached, the wait runs its whole
+/// 5 s and the run's release fails 87 (REFUTE A P0-2). Pure for its test.
+pub(crate) fn let_go_target(started: u64, queued: u64) -> u64 {
+    started.saturating_add(queued)
+}
+
+/// Whether the card has finished `target` ([`let_go_target`]).
+pub(crate) fn let_go_reached(finished: u64, target: u64) -> bool {
+    finished >= target
 }
 
 // ---------------------------------------------------------------------------
@@ -7704,6 +7745,22 @@ impl Shadow {
         self.card.as_ref().is_some_and(|c| c.l0_dma.is_some())
     }
 
+    /// `VICTORY_LOW_L0_DMA`, record: the runs were laid out to go straight
+    /// from the title's memory, but the heap was gone when the submission was
+    /// recorded (a let-go timed out, or the run went back to views first).
+    /// They go into the copy's changed ranges again, so the next refresh
+    /// sends them the CPU way, and the fallback is counted: never a silent
+    /// skip with the bytes unsent (a title store would be lost, the stretch
+    /// class). Called by [`crate::host::send`]'s record in the slot-gone
+    /// branch.
+    pub(crate) fn card_l0_again(&self, runs: &[(usize, usize)]) {
+        if runs.is_empty() || self.card.is_none() {
+            return;
+        }
+        L0_FALLBACK[L0_NO_SLOT].fetch_add(1, Ordering::Relaxed);
+        self.card_changed_runs(runs.iter().map(|&(a, n)| (a, a.saturating_add(n))));
+    }
+
     /// Whether a dirty run `[from, to)` (offsets in the copy) may go straight
     /// from the title's memory to the card's side (`VICTORY_LOW_L0_DMA`).
     ///
@@ -12625,5 +12682,125 @@ mod l0_dma_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not go after its heap was let go");
+    }
+/// A copy's `Shadow` with a card whose `L0Dma` is `l0` on a WARP device,
+    /// and the rig that made its two buffers. The run is `[base, base + bytes)`.
+    fn carded_shadow(
+        device: &ID3D12Device,
+        base: usize,
+        bytes: usize,
+        l0: L0Dma,
+    ) -> (Arc<Shadow>, crate::inplace::Rig) {
+        let mut rig = crate::inplace::Rig::new(device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: std::sync::atomic::AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        (Arc::new(shadow), rig)
+    }
+
+    /// T7 (REFUTE A P0-2, MUST FAIL): the let-go target is FINISHED >=
+    /// STARTED + queued, NOT `landed_ticket` (FINISHED minus the bury lag).
+    /// With no concurrent submitter the old rule never reaches its target:
+    /// the wait runs its whole 5 s (the mapping thread holds PHYSICAL) and
+    /// then the release fails 87. Pure targets and a stub wait, no card.
+    #[test]
+    fn let_go_target_does_not_subtract_bury_lag() {
+        let (started, finished, queued) = (1000u64, 1000u64, 0u64);
+        let target = let_go_target(started, queued);
+        assert_eq!(target, 1000, "every submission begun or queued");
+        assert!(
+            let_go_reached(finished, target),
+            "MUST FAIL if the wait uses landed_ticket: no further submission comes to raise FINISHED"
+        );
+        let lag = crate::host::bury_lag();
+        if lag > 0 {
+            assert!(
+                finished.saturating_sub(lag) < target,
+                "FINISHED - bury_lag is below the target with no new submissions: the old wait cannot end"
+            );
+        }
+        // The stub wait returns at once when nothing is in the air (the real
+        // one samples this target after L0_IN_LAYOUT reaches 0).
+        let began = Instant::now();
+        let mut done = let_go_reached(finished, target);
+        for _ in 0..1_000_000 {
+            if done {
+                break;
+            }
+            done = let_go_reached(finished, target);
+        }
+        assert!(done && began.elapsed() < Duration::from_millis(100), "no 5 s timeout with no submitter");
+        // A flight still in the air is waited for, not skipped.
+        assert!(!let_go_reached(finished, let_go_target(started + 1, 0)));
+        assert!(!let_go_reached(finished, let_go_target(started, 2)));
+        assert!(let_go_reached(finished + 2, let_go_target(started, 2)));
+    }
+
+    /// T9 (REFUTE A P1-2, MUST FAIL): runs laid out for the heap whose slot
+    /// was taken between prepare and record are put back in the copy's
+    /// changed ranges (they go up the CPU way on the next refresh) and
+    /// counted; never a silent skip with the bytes unsent. Calls exactly what
+    /// `send`'s record calls in that branch.
+    #[test]
+    fn record_never_silently_skips_l0_runs() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let base = one_run(MIB);
+        if base == 0 {
+            return;
+        }
+        let (shadow, rig) = carded_shadow(
+            &device,
+            base,
+            MIB,
+            L0Dma {
+                slot: Mutex::new(None), // taken between prepare and record
+                gone: AtomicBool::new(true),
+                bias: 0,
+                off: 0,
+                span_len: MIB as u64,
+                allow_uav: false,
+            },
+        );
+        assert!(shadow.card_l0_dma().is_none(), "the heap is gone");
+        let counted = L0_FALLBACK[L0_NO_SLOT].load(Ordering::Relaxed);
+        shadow.card_l0_again(&[(4096, 8192)]);
+        assert_eq!(L0_FALLBACK[L0_NO_SLOT].load(Ordering::Relaxed), counted + 1, "the fallback is counted");
+        assert!(
+            shadow.card_dirty_now().contains(&(4096, 12288)),
+            "MUST FAIL if record drops them: the runs are in the copy's changed ranges, {:?}",
+            shadow.card_dirty_now()
+        );
+        // An empty list (the normal no-direct-run copy) does nothing.
+        shadow.card_l0_again(&[]);
+        assert_eq!(L0_FALLBACK[L0_NO_SLOT].load(Ordering::Relaxed), counted + 1);
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, MIB, false);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go");
     }
 }
