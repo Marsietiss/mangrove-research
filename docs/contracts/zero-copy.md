@@ -52,6 +52,7 @@ Every rule has a must-fail test (named in the canary/test suite).
 - PB-13 GPU DMA writes bypass the CPU dirty bit (GetWriteWatch names 0): landings must be
   DECLARED and the refresh compares landed pages vs title bytes, sending only what differs.
   MEASURED (card: GPU write names 0); KIT SILENT on host watch. Keeps MEM-7, LD-A16.
+  Classification: H_Lim (architecture: DMA does not cross the CPU MMU dirty bit).
   Must-fail: an undeclared landing, or a title store lost in a landed page.
 
 ## E. L0 eligibility and the epoch
@@ -71,11 +72,14 @@ Every rule has a must-fail test (named in the canary/test suite).
   submission epoch; a title write after that epoch belongs to a later flight and must not
   alter the earlier destination. A live-memory read at GPU execution violates this when the
   source ring is reused between record and execution. MEASURED (card canary FAIL for live
-  L0; upload-snapshot control PASS); THEIRS native assumed serialized flights; IMPOSSIBILITY:
-  no mechanism lets the title overwrite a live ring while a delayed GPU copy reads previous
-  contents. => mutable sources use a flight-private epoch-frozen snapshot (exact offsets,
-  retain to consuming fence, recheck before submit / refuse+rebuild, never refresh while
-  active); L0 live only provably-immutable. Must-fail: record, pause, reuse ring, resume;
+  L0; upload-snapshot control PASS); THEIRS native assumed serialized flights; Classification (HARD rule): NOT H_Lim. The wrong-epoch live read is I_Lim (our D3D12/host
+  implementation: placed-heap GPU VA fixed at open, protect/release fail under a standing
+  heap, deferred queue backlog, per-page guard cost) plus U_Lim (a cheaper freeze/rename/
+  remap mechanism not yet known or measured). Hardware does not forbid freezing or renaming
+  the source; our current mechanisms make it costly. => mutable sources use a flight-private
+  epoch-frozen snapshot (exact offsets, retain to consuming fence, recheck before submit /
+  refuse+rebuild, never refresh while active); L0 live only provably-immutable. The ring-book
+  give-back hook (memory-at-the-source) is the candidate cheap epoch event (I_Lim work). Must-fail: record, pause, reuse ring, resume;
   earlier destination holds later bytes.
 - PB-19 (overlap identity) descriptor/table and buffer views sharing backing use one backing
   identity + generation, exact inner offsets. Keeps AL-1/3, MEM-A16, PB-1/2/5. Must-fail:
