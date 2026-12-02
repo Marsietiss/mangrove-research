@@ -393,6 +393,13 @@ fn views_mut() -> std::sync::RwLockWriteGuard<'static, Views> {
     VIEWS.write().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The views' lock held for writing, until dropped: for the tests that time
+/// a wait for it (on the thread that took it).
+#[cfg(test)]
+pub(crate) fn views_held_for_test() -> impl Sized {
+    views_mut()
+}
+
 /// The runtime made a section of `bytes` for physical pages; `committed`
 /// if with `SEC_COMMIT` (only such a section can be opened as a heap).
 pub fn title_memory_section(section: usize, bytes: u64, committed: bool) {

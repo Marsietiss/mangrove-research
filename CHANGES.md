@@ -1,5 +1,30 @@
 # Changes
 
+## branch max/fox-all (integration: fox-freeze + fox-copyup + fox-zerocopy + fox-prelude + beside-fix3; every switch off)
+
+One build joining the four foxhound #413 ports (MIT-0, adapted, re-derived for
+this tree) and the beside stack. With every switch off the build is the exp2
+path, byte for byte. The ports' own notes: FOX-FREEZE-1, FOX-COPYUP-1,
+FOX-ZEROCOPY-1 (work folder), BESIDE-FIX-4.
+
+- **`VICTORY_GUARD_SHARDED=1`** / **`VICTORY_LOCK_TRIM=1`** (launch, off):
+  64 address-striped protection locks outside the guards' lock; a trimmed
+  `title_memory_written` and 64 retirement shards with lock-free oldest
+  watermarks. After foxhound #413 patches 01 and 09.
+- **`VICTORY_PRELUDE_SHARED_ALLOC=1`** (launch, off): one command allocator for
+  a submission's preludes and the last-key cache of `Batch::add`. After
+  foxhound #413 patch 07.
+- **`VICTORY_WC_BAR=3`** / **`VICTORY_LOW_L0_DMA=1`** (launch, off): a mapped
+  GPU_UPLOAD host copy for whole write-combined buffers no shader writes;
+  direct `CopyBufferRegion` from a heap opened on the title's own memory for
+  dirty runs >= 512 B. After foxhound #413 patch 03 and the WC_BAR mechanism.
+- **`VICTORY_COPY_BESIDE=1`** / **`VICTORY_STORE_BESIDE=1`** (live in a
+  diagnostics build, off): copies and stores put beside the frame's own work,
+  in flight, told to the texture pass. The both-on "21 s stall" of run
+  20261201-232227 was the save's load frame (6,873 draws waiting for their
+  pipelines), not the beside path; `VICTORY_AB_MIN_DRAWS` now begins the phase
+  clock at the first settled world frame so no load is a phase's.
+
 ## branch max/fox-copyup (port of foxhound #413 patches 02, 08, 10; every switch off)
 
 Three copy-up switches, each launch only and off by default (a fourth, the

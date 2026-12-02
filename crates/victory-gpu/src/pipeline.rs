@@ -1446,6 +1446,10 @@ mod library;
 #[cfg(windows)]
 mod make;
 
+/// Pipelines queued and not made yet (for the A/B in-world gate, `crate::ab`).
+#[cfg(feature = "diagnostics")]
+pub(crate) use make::waiting;
+
 /// Whether draws are held for pipelines now (`VICTORY_GATE_ALWAYS=3`'s load
 /// hold), the world was not entered yet, or a loading screen shows: a wait of
 /// the title's held on the card then counts apart (`crate::throttle`).
