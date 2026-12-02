@@ -78,10 +78,26 @@ unsafe impl Sync for Host {}
 /// releases reach the host at once, from its own threads, while the host
 /// runs a submission: freeing there is a GPU page fault on the freed
 /// texture (a device hang).
-const RETIRED_SHARDS: usize = 16;
+const RETIRED_SHARDS: usize = 64;
 static RETIRED: [Mutex<std::collections::VecDeque<(u64, Retired)>>; RETIRED_SHARDS] =
     [const { Mutex::new(std::collections::VecDeque::new()) }; RETIRED_SHARDS];
+/// The oldest submission number in each [`RETIRED`] shard, or `u64::MAX`
+/// when it is empty: written under the shard's lock when it changes, read
+/// without the lock by `bury` (`VICTORY_LOCK_TRIM`), which then leaves a
+/// shard whose oldest entry has not finished yet alone. Cache-line padded so
+/// neighbouring shards' watermarks never share a line.
+#[repr(align(64))]
+struct RetiredOldest(std::sync::atomic::AtomicU64);
+static RETIRED_OLDEST: [RetiredOldest; RETIRED_SHARDS] =
+    [const { RetiredOldest(std::sync::atomic::AtomicU64::new(u64::MAX)) }; RETIRED_SHARDS];
 static RETIRED_NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// [`RETIRED_OLDEST`]`[shard]` from `queue`, its oldest entry (or none): the
+/// caller holds the shard's lock, so the value it stores is the queue's.
+fn note_retired_oldest(shard: usize, queue: &std::collections::VecDeque<(u64, Retired)>) {
+    let oldest = queue.front().map_or(u64::MAX, |(at, _)| *at);
+    RETIRED_OLDEST[shard].0.store(oldest, Ordering::Release);
+}
 /// Submissions started and finished (waited for).
 static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -772,13 +788,16 @@ pub(crate) fn drop_later<T: 'static>(object: T) {
 fn with_retired_shard(f: impl FnOnce(&mut std::collections::VecDeque<(u64, Retired)>)) {
     let start = RETIRED_NEXT.fetch_add(1, Ordering::Relaxed) & (RETIRED_SHARDS - 1);
     for offset in 0..RETIRED_SHARDS {
-        if let Ok(mut shard) = RETIRED[(start + offset) & (RETIRED_SHARDS - 1)].try_lock() {
+        let index = (start + offset) & (RETIRED_SHARDS - 1);
+        if let Ok(mut shard) = RETIRED[index].try_lock() {
             f(&mut shard);
+            note_retired_oldest(index, &shard);
             return;
         }
     }
     let mut shard = RETIRED[start].lock().unwrap_or_else(|e| e.into_inner());
     f(&mut shard);
+    note_retired_oldest(start, &shard);
 }
 
 fn push_retired(entry: (u64, Retired)) {
@@ -945,15 +964,37 @@ pub(crate) fn bury_now() {
     bury_lagged(FINISHED.load(Ordering::Acquire), bury_lag().min(2));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: bury's shard skip for this thread (None: the switch).
+    static BURY_SKIP_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `VICTORY_LOCK_TRIM`: whether `bury` may skip a shard by its watermark.
+fn retired_skip() -> bool {
+    #[cfg(test)]
+    if let Some(on) = BURY_SKIP_HERE.get() {
+        return on;
+    }
+    crate::watch::lock_trim()
+}
+
 fn bury_lagged(finished: u64, lag: u64) {
     let finished = finished.saturating_sub(lag);
+    // `VICTORY_LOCK_TRIM`: a shard whose oldest entry has not finished has
+    // nothing due; leave it without taking its lock (one load when off).
+    let watermark = retired_skip();
     let mut done = Vec::new();
-    for shard in &RETIRED {
+    for (index, shard) in RETIRED.iter().enumerate() {
+        if watermark && RETIRED_OLDEST[index].0.load(Ordering::Acquire) > finished {
+            continue;
+        }
         let mut retired = shard.lock().unwrap_or_else(|e| e.into_inner());
         let n = retired.iter().take_while(|(at, _)| *at <= finished).count();
         if n > 0 {
             done.extend(retired.drain(..n));
         }
+        note_retired_oldest(index, &retired);
     }
     if !done.is_empty() {
         burial::handed_old(done.len());
@@ -19216,5 +19257,99 @@ mod retired_batch_tests {
         assert_eq!(super::Host::sweep_every_ms(true), 1_500);
         assert!(super::fence_device_removed(u64::MAX));
         assert!(!super::fence_device_removed(u64::MAX - 1));
+    }
+}
+
+#[cfg(test)]
+mod retired_watermark_tests {
+    use super::{
+        BURY_SKIP_HERE, RETIRED, RETIRED_OLDEST, Retired, bury_lagged, note_retired_oldest,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// `bury_lagged` walks every shard, so these two tests do not run beside
+    /// each other (they would drop each other's entries).
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Dropped when the retired object is let go.
+    struct Flag(Arc<AtomicBool>);
+
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    /// Put `at` into shard `shard` in number order (as `push_retired` does)
+    /// and note the watermark, as that path does.
+    fn push_into(shard: usize, at: u64, dropped: &Arc<AtomicBool>) {
+        let mut queue = RETIRED[shard].lock().unwrap_or_else(|e| e.into_inner());
+        let entry = (at, Retired::Any(Box::new(Flag(dropped.clone()))));
+        let index = queue.partition_point(|e| e.0 <= at);
+        queue.insert(index, entry);
+        note_retired_oldest(shard, &queue);
+    }
+
+    fn clear(shard: usize) {
+        let mut queue = RETIRED[shard].lock().unwrap_or_else(|e| e.into_inner());
+        queue.clear();
+        note_retired_oldest(shard, &queue);
+    }
+
+    fn wait_dropped(flag: &AtomicBool, ms: u64) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < deadline {
+            if flag.load(Ordering::Acquire) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        flag.load(Ordering::Acquire)
+    }
+
+    /// `VICTORY_LOCK_TRIM`: the watermark leaves a shard whose oldest entry
+    /// has not finished alone, and drops exactly what a lock-every-shard bury
+    /// would. `must fail` control below shows the skip is not blind.
+    #[test]
+    fn a_shard_whose_oldest_has_not_finished_is_left_alone() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let due = Arc::new(AtomicBool::new(false));
+        let later = Arc::new(AtomicBool::new(false));
+        push_into(60, 5, &due);
+        push_into(61, 100, &later);
+        BURY_SKIP_HERE.with(|skip| skip.set(Some(true)));
+        bury_lagged(50, 0);
+        assert!(wait_dropped(&due, 2000), "the entry that finished is dropped");
+        assert!(!later.load(Ordering::Acquire), "the one that has not is kept");
+        // And the kept one goes at the next bury that reaches it.
+        bury_lagged(100, 0);
+        assert!(wait_dropped(&later, 2000), "the kept entry goes once due");
+        clear(60);
+        clear(61);
+        BURY_SKIP_HERE.with(|skip| skip.set(None));
+    }
+
+    /// Must fail: a watermark trusted blindly (here stored too high by hand,
+    /// as a push that forgot to lower it would leave it) skips a shard with a
+    /// due entry, and nothing is dropped. `bury_lagged` restores the true
+    /// watermark after every push and drain, so the live path cannot leave it
+    /// so; this shows the counter is not blind to what it guards.
+    #[test]
+    fn a_wrong_watermark_would_hold_a_due_entry() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let due = Arc::new(AtomicBool::new(false));
+        push_into(62, 5, &due);
+        RETIRED_OLDEST[62].0.store(u64::MAX, Ordering::Release);
+        BURY_SKIP_HERE.with(|skip| skip.set(Some(true)));
+        bury_lagged(5, 0);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!due.load(Ordering::Acquire), "a trusted-high watermark skips a due entry");
+        // The true watermark (recomputed from the queue) drops it.
+        note_retired_oldest(62, &RETIRED[62].lock().unwrap_or_else(|e| e.into_inner()));
+        bury_lagged(5, 0);
+        assert!(wait_dropped(&due, 2000), "with the right watermark it goes");
+        clear(62);
+        BURY_SKIP_HERE.with(|skip| skip.set(None));
     }
 }

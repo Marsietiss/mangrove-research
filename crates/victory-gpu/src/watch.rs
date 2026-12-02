@@ -1843,6 +1843,37 @@ static PUBLISHED: Bits = Bits::new();
 /// no view.
 static PROTECTED: Bits = Bits::new();
 
+/// The blocks an asking has noted read-only and clean and not yet made so
+/// (`Guards::arming`, one bit each): set under the guards' lock with
+/// `PROTECTED`, cleared under it when the arming is settled. The fast path of
+/// `title_memory_written` looks here without the lock (`VICTORY_LOCK_TRIM`):
+/// a block being armed is neither `protected` nor made so yet, and a write
+/// under it must still open it.
+static ARMING: Bits = Bits::new();
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`lock_trim`] for this thread, whatever the switch says.
+    static LOCK_TRIM_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `VICTORY_LOCK_TRIM=1` (default 0): `title_memory_written` skips the
+/// guards' lock when neither `PROTECTED` nor `ARMING` marks a block of its
+/// range (nothing to count or open), and `bury` skips a retirement shard
+/// whose oldest entry has not finished yet. Off: exactly the paths above.
+pub(crate) fn lock_trim() -> bool {
+    #[cfg(test)]
+    if let Some(on) = LOCK_TRIM_HERE.get() {
+        return on;
+    }
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_LOCK_TRIM") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_LOCK_TRIM").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// The blocks the title's bytes were put in beside their guards
 /// ([`put_beside`]) and that no asking has told as written since. Such a
 /// block is as it was else: read-only, clean, and an asking that finds its
@@ -2592,6 +2623,100 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     arming: Blocks::new(),
     disturbed: Blocks::new(),
 });
+
+// --- `VICTORY_GUARD_SHARDED`: striped protection changes outside GUARDS ---
+//
+// Why. An asking makes view memory read-only again (`guard`); the protection
+// change (VirtualProtect), the look at what the pages are (VirtualQuery) and
+// the look for the other views of them are the expensive parts. Holding the
+// one `GUARDS` lock across them makes every other thread wait for it.
+// `VICTORY_GUARD_OUTSIDE` already leaves a lone run's change out, and
+// `VICTORY_ALIAS_PROTECT_UNLOCKED` a run with other views; what this adds is
+// the lock those changes take: 64 address-striped 4 MiB locks, so two
+// askings on different stripes change protections at once, while one on the
+// same stripe waits. A title-memory change (a mapping or a free) takes all
+// the stripes before `GUARDS`, so no protection change lands on memory that
+// is changed or gone after it.
+//
+// Lock order: `VP_STRIPE` (ascending index) -> `GUARDS`. Nothing takes a
+// stripe with `GUARDS` held, so the order recorded for the guards' lock is
+// kept. Ported from the MIT-0 freeze/VAD stack (patch 01, base e1251c31);
+// re-derived on this tree, where the outside-lock path and its notes already
+// exist (`Arming`, `OPENING`), not blind-applied.
+const VP_STRIPES: usize = 64;
+static VP_STRIPE: [Mutex<()>; VP_STRIPES] = [const { Mutex::new(()) }; VP_STRIPES];
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`guard_sharded`] for this thread, whatever the switch says.
+    static GUARD_SHARDED_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// `VICTORY_GUARD_SHARDED=1` (default 0): protection changes made outside the
+/// guards' lock take the 4 MiB stripe of what they change (`VP_STRIPE`), and
+/// runs with other views are armed outside the lock too. Off: exactly the
+/// paths above, as before (`VICTORY_GUARD_OUTSIDE` still decides lone runs).
+fn guard_sharded() -> bool {
+    #[cfg(test)]
+    if let Some(on) = GUARD_SHARDED_HERE.get() {
+        return on;
+    }
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_GUARD_SHARDED") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_GUARD_SHARDED").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// The stripes of the blocks `[first, last)`, held until dropped (none when
+/// `VICTORY_GUARD_SHARDED` is off: one read).
+struct VpStripes(Vec<std::sync::MutexGuard<'static, ()>>);
+
+/// The 4 MiB stripe (64 blocks) of block `block` (tests).
+#[cfg(test)]
+const fn vp_stripe_of(block: usize) -> usize {
+    (block >> 6) & (VP_STRIPES - 1)
+}
+
+/// [`VpStripes`] of the blocks `[first, last)`, in ascending stripe order
+/// (all of them for a range reaching past the last stripe).
+fn lock_vp_range(first: usize, last: usize) -> VpStripes {
+    if !guard_sharded() || first >= last {
+        return VpStripes(Vec::new());
+    }
+    let first_s = first >> 6;
+    let last_s = (last - 1) >> 6;
+    let mut mask = 0u64;
+    if last_s.saturating_sub(first_s) + 1 >= VP_STRIPES {
+        mask = u64::MAX;
+    } else {
+        for s in first_s..=last_s {
+            mask |= 1u64 << (s & (VP_STRIPES - 1));
+        }
+    }
+    let mut held = Vec::with_capacity(mask.count_ones() as usize);
+    for index in 0..VP_STRIPES {
+        if (mask >> index) & 1 != 0 {
+            held.push(VP_STRIPE[index].lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    }
+    VpStripes(held)
+}
+
+/// [`VpStripes`] of every stripe: taken before `GUARDS` by whoever changes
+/// what is mapped at an address (or frees it), so no protection change made
+/// outside the lock lands on memory that is changed after it.
+fn lock_vp_all() -> VpStripes {
+    if !guard_sharded() {
+        return VpStripes(Vec::new());
+    }
+    let mut held = Vec::with_capacity(VP_STRIPES);
+    for stripe in &VP_STRIPE {
+        held.push(stripe.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    VpStripes(held)
+}
 
 #[track_caller]
 fn guards() -> Held {
@@ -3753,10 +3878,12 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     let mut g = asked_settled(kept_guards.unwrap_or_else(|| guards_timed()), first, last, skip, true);
     // With [`guard_outside`]: the blocks to make read-only once the lock is
     // let go, before the caller reads them.
-    let later = guard_outside();
-    // With `alias_protect_unlocked` too: runs with other views are armed
-    // outside the lock as well, with those views ([`cover_armed`]).
-    let mut arming = Arming::new(later && alias_sides().1);
+    let sharded = guard_sharded();
+    let later = guard_outside() || sharded;
+    // With `alias_protect_unlocked` or `VICTORY_GUARD_SHARDED` too: runs with
+    // other views are armed outside the lock as well, with those views
+    // ([`cover_armed`]).
+    let mut arming = Arming::new(later && (sharded || alias_sides().1));
     #[cfg(feature = "diagnostics")]
     tally(4, 1);
     for &(block, view) in &came {
@@ -3936,6 +4063,7 @@ fn arm_run(g: &mut Guards, from: usize, to: usize, arming: &mut Arming) {
     crate::faultbook::note(crate::faultbook::What::Taken, from, to, 0);
     // Ahead of the protection (`PROTECTED`), as `protect_here` notes them.
     (from..to).for_each(|block| PROTECTED.set(block));
+    (from..to).for_each(|block| ARMING.set(block));
     g.protected.insert_all(from..to);
     g.clean.insert_all(from..to);
     g.arming.insert_all(from..to);
@@ -4034,6 +4162,10 @@ impl Arming {
             return;
         }
         let set = |from: usize, to: usize| {
+            // `VICTORY_GUARD_SHARDED`: this change (outside the guards' lock)
+            // holds its 4 MiB stripe, so another asking on the same stripe
+            // waits and one on another goes at once (one read when off).
+            let _vp = lock_vp_range(from, to);
             let mut old = 0;
             let timed = protection_timed();
             #[cfg(feature = "diagnostics")]
@@ -4169,6 +4301,7 @@ fn settle_arming(g: &mut Guards, done: ArmDone) {
         }
         for &block in &views {
             g.arming.remove(block);
+            ARMING.clear(block);
             if g.disturbed.remove(block) {
                 let mut old = 0;
                 // SAFETY: a block of ours opened while it was being made
@@ -4209,6 +4342,7 @@ fn settle_arming(g: &mut Guards, done: ArmDone) {
         for &(from, to) in &runs {
             for block in from..to {
                 g.arming.remove(block);
+                ARMING.clear(block);
                 if g.disturbed.remove(block) {
                     let mut old = 0;
                     // SAFETY: a block of ours opened while it was being made
@@ -5307,6 +5441,7 @@ fn alias_note(g: &mut Guards, block: usize, rests: usize, arming: &mut Arming) -
     }
     // Ahead of the protection, as `protect_alias`.
     PROTECTED.set(block);
+    ARMING.set(block);
     g.protected.insert(block);
     g.arming.insert(block);
     arming.views.push(block);
@@ -5585,7 +5720,12 @@ pub fn writing(at: usize, len: usize) {
     // The length is the title's (`fread`'s size times count, saturated).
     let last = at.saturating_add(len).div_ceil(BLOCK);
     if !light() || PROTECTED.any(at / BLOCK, last) {
-        let mut g = guards_timed();
+        // Stripes first (`VICTORY_GUARD_SHARDED`): a protection change made
+        // outside the lock is done before what is mapped there is looked at.
+        let mut g = {
+            let _vp = lock_vp_all();
+            guards_timed()
+        };
         let opened = open(&mut g, at, at.saturating_add(len));
         #[cfg(feature = "diagnostics")]
         {
@@ -5627,7 +5767,10 @@ pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
     crate::lazy::land_range(at, len, crate::lazy::Who::KernelFile);
     let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
     {
-        let mut g = guards_timed();
+        let mut g = {
+            let _vp = lock_vp_all();
+            guards_timed()
+        };
         open(&mut g, at, at.saturating_add(len));
         if len != 0 {
             // Nothing known of them stands while they are left alone.
@@ -5726,9 +5869,17 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
             return;
         }
     }
-    {
-        let mut g = guards();
-        let guarded = g.protected.range(at / BLOCK..end.div_ceil(BLOCK)).count() as u64;
+    let (first, last) = (at / BLOCK, end.div_ceil(BLOCK));
+    // `VICTORY_LOCK_TRIM`: with neither `PROTECTED` nor `ARMING` set in the
+    // range there is no guarded block to count and none to open, so the look
+    // under the lock would find nothing. (A block an asking is arming is in
+    // `ARMING` before its protection changes, so it is never skipped.)
+    if !lock_trim() || PROTECTED.any(first, last) || ARMING.any(first, last) {
+        let mut g = {
+            let _vp = lock_vp_all();
+            guards()
+        };
+        let guarded = g.protected.range(first..last).count() as u64;
         if pages {
             WRITTEN[2].fetch_add(guarded, Relaxed);
         }
@@ -5759,7 +5910,10 @@ pub(crate) fn views_mapped(section: usize, offset: u64, len: usize) {
     // since that look, relying on those that are opened here. And all
     // together: none may be writable while another is clean (who asks about
     // that one by its bits takes no lock).
-    let mut g = guards();
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
     let blocks: Vec<usize> =
         ranges.iter().flat_map(|&(at, n)| g.protected.range(at / BLOCK..(at + n).div_ceil(BLOCK)).collect::<Vec<_>>()).collect();
     #[cfg(feature = "diagnostics")]
@@ -5777,7 +5931,10 @@ pub fn title_memory_splitting(at: usize, len: usize) {
     if others.is_empty() {
         return;
     }
-    let mut g = guards();
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
     // (The view itself too: the part that stays is read-only until then. And
     // all of them told as written before the first is writable.)
     for &other in &others {
@@ -5926,7 +6083,15 @@ fn came_back(at: usize, write: bool) -> bool {
             return readable_view(at);
         }
         // (A refresh may have guarded the page that came back.)
-        open(&mut guards(), at, at + 1) != 0 || writable(at)
+        open(
+            &mut {
+                let _vp = lock_vp_all();
+                guards()
+            },
+            at,
+            at + 1,
+        ) != 0
+            || writable(at)
     };
     let before = changes();
     if there() || again_after_change(before, there) {
@@ -6287,7 +6452,10 @@ pub fn title_memory_freed(at: usize, len: usize) {
     // No page of it stays inaccessible for the next memory there.
     crate::lazy::freed(at, len);
     let first = at / BLOCK;
-    let mut g = guards();
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
     // Not while a fault opens a block of it outside the lock
     // ([`open_alone_note`]): the caller frees the memory next, and the
     // protection change would land on what is there then. The block is no
@@ -6303,9 +6471,10 @@ pub fn title_memory_freed(at: usize, len: usize) {
         wait_opening(first, end);
         g = guards();
     }
-    // (And for armings with other views: `alias_protect_unlocked`; none:
-    // one load.)
-    if ALIAS_ARMINGS.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+    // (And for armings with other views: `alias_protect_unlocked`; with
+    // `VICTORY_GUARD_SHARDED` every arming, its change outside the lock
+    // under a stripe, may still land: wait for it before the memory goes.)
+    if guard_sharded() || ALIAS_ARMINGS.load(std::sync::atomic::Ordering::SeqCst) != 0 {
         let end = if len != 0 { at.saturating_add(len) } else { allocation_end(at, at) };
         g = armed_and_opened(g, first, end.div_ceil(BLOCK).max(first + 1), false);
     }
@@ -6353,7 +6522,7 @@ fn armed_and_opened(mut g: Held, first: usize, last: usize, shut: bool) -> Held 
     loop {
         // (Once `port_guard` `free` was on, every arming: its notes may be
         // settled by whoever takes the lock next, after the range went.)
-        if (ALIAS_ARMINGS.load(SeqCst) != 0 || FREE_EVER.load(SeqCst)) && g.arming.range(first..last).next().is_some() {
+        if (guard_sharded() || ALIAS_ARMINGS.load(SeqCst) != 0 || FREE_EVER.load(SeqCst)) && g.arming.range(first..last).next().is_some() {
             g = g.wait(&ARMED);
         } else if (waited || ALIAS_ARMINGS.load(SeqCst) != 0) && opening_any(first, last) {
             drop(g);
@@ -6409,7 +6578,10 @@ fn title_memory_freed_walked_first(at: usize, len: usize) {
     }
     crate::lazy::freed(at, len);
     let first = at / BLOCK;
-    let mut g = guards();
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
     while OPENING_N.load(std::sync::atomic::Ordering::SeqCst) != 0 {
         let end = if len != 0 { at.saturating_add(len) } else { whole };
         let end = end.div_ceil(BLOCK).max(first + 1);
@@ -6500,7 +6672,10 @@ fn title_memory_changed(at: usize, len: usize) -> Held {
     // caller's change opens or forgets under this same take.)
     // (Openings outside the lock begin anywhere, `open_unlocked`: none of the
     // range's from here on, then those under way are waited for.)
-    let mut g = guards();
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
     shut_unlocked(&g, range.start, range.end);
     while opening_any(range.start, range.end) {
         drop(g);
@@ -6629,7 +6804,10 @@ pub(crate) fn install() {
             let began = std::time::Instant::now();
             // (Let go again before the next look: the runtime wants the
             // guards to end a change.)
-            let mut g = guards();
+            let mut g = {
+                let _vp = lock_vp_all();
+                guards()
+            };
             #[cfg(feature = "diagnostics")]
             let waited = began.elapsed();
             // An opening for writing outside the lock ([`open_unlocked`])
@@ -8241,6 +8419,78 @@ mod tests {
             crate::inplace::title_memory_view(two, bytes, section as usize, 0);
             (section as usize, one, two)
         }
+    }
+
+    /// `VICTORY_GUARD_SHARDED` (must fail without it): a range spanning two
+    /// 4 MiB stripes is guarded whole, each stripe by its own lock, and a
+    /// write to each is seen by the asking of that stripe. A stripe that
+    /// split a run (or was left out) would leave one block writable, and its
+    /// write unseen.
+    #[test]
+    fn a_range_across_two_stripes_is_guarded_at_both() {
+        const SIZE: usize = 65 * BLOCK;
+        let (section, one, two) = two_views(SIZE);
+        GUARD_SHARDED_HERE.with(|on| on.set(Some(true)));
+        assert_ne!(vp_stripe_of(one / BLOCK), vp_stripe_of(one / BLOCK + 64), "two stripes");
+        assert_eq!(guard(one, one + BLOCK), Some(vec![one / PAGE]));
+        assert_eq!(guard(one + 64 * BLOCK, one + 65 * BLOCK), Some(vec![(one + 64 * BLOCK) / PAGE]));
+        // Both views of both blocks are read-only (the same pages).
+        assert!(!writable(one) && !writable(two));
+        assert!(!writable(one + 64 * BLOCK) && !writable(two + 64 * BLOCK));
+        // SAFETY: read-write once the handler opens them.
+        unsafe {
+            ((one + 8) as *mut u8).write(1);
+            ((one + 64 * BLOCK + 8) as *mut u8).write(2);
+        }
+        // Each asking sees what was written in its own stripe.
+        assert_eq!(guard(one, one + BLOCK), Some(vec![one / PAGE]));
+        assert_eq!(guard(one + 64 * BLOCK, one + 65 * BLOCK), Some(vec![(one + 64 * BLOCK) / PAGE]));
+        GUARD_SHARDED_HERE.with(|on| on.set(None));
+        drop_views(section, &[one, two], SIZE);
+    }
+
+    /// `VICTORY_LOCK_TRIM` (must fail without the `ARMING` bit): a block an
+    /// asking is arming, whose `PROTECTED` bit was cleared by a change that
+    /// failed before its notes settled, is still opened by a write told
+    /// there. A fast path that looked at `PROTECTED` alone would skip it and
+    /// the write would be lost.
+    #[test]
+    fn the_lock_trim_fast_path_does_not_skip_a_block_being_armed() {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile};
+        // SAFETY: a fresh pagefile section mapped once; closed by `drop_views`.
+        let (section, view) = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, BLOCK as u32, std::ptr::null());
+            assert!(!section.is_null());
+            let view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, BLOCK).Value as usize;
+            assert_ne!(view, 0);
+            crate::inplace::title_memory_view(view, BLOCK, section as usize, 0);
+            (section as usize, view)
+        };
+        let block = view / BLOCK;
+        assert!(guard(view, view + BLOCK).is_some());
+        {
+            let mut g = guards();
+            // What is left the moment an arming's change fails, before its
+            // notes are settled: `ARMING` set, `PROTECTED` clear, still
+            // `protected`.
+            g.clean.remove(block);
+            PUBLISHED.clear(block);
+            PROTECTED.clear(block);
+            ARMING.set(block);
+            g.arming.insert(block);
+        }
+        LOCK_TRIM_HERE.with(|on| on.set(Some(true)));
+        title_memory_written(view, BLOCK, true);
+        assert!(!PROTECTED.any(block, block + 1) && writable(view), "a block being armed is opened");
+        {
+            let mut g = guards();
+            g.arming.remove(block);
+            g.disturbed.remove(block);
+            ARMING.clear(block);
+        }
+        LOCK_TRIM_HERE.with(|on| on.set(None));
+        drop_views(section, &[view], BLOCK);
     }
 
     /// A guarded block no other view shows is opened by itself, and one that
