@@ -275,3 +275,83 @@ fn bench_asking_by_range() {
 fn kernel_written_bytes(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
     super::super::kernel_written_in(start, end)
 }
+
+/// procotos-art's ask_once_by_res (foxhound #413): with VICTORY_ASK_FLUSH on and a
+/// private reservation noted, a flush's far-apart ranges in ONE reservation are
+/// coalesced into ONE walk (the journal covers the union, so the flush's copies
+/// answer from it instead of re-walking per copy), and a write between two
+/// flushes is STILL found. MUST FAIL (a) if the coalescing is dropped: the two
+/// lone ranges are left to the per-copy writes, ask_more asks nothing (0 walks,
+/// returns false); (b) if the cache skipped the re-ask: the between-flush write
+/// is lost. Positive control: the existing
+/// `ask_flush_asks_a_flush_once_and_a_later_write_is_still_found` (no reservation).
+#[test]
+fn ask_by_res_coalesces_one_reservation_and_a_later_write_is_still_found() {
+    use super::super::{ASK_FLUSH_IN_TEST, ask_more, ask_once, ask_once_end, covers, is_kept, journal, noted_at, writes};
+    use std::sync::atomic::Ordering::Relaxed;
+    let n = 40 * PAGE;
+    // SAFETY: a fresh private write-watched allocation of ours.
+    let p = unsafe { mem::VirtualAlloc(std::ptr::null(), n, mem::MEM_RESERVE | mem::MEM_COMMIT | 0x20_0000, mem::PAGE_READWRITE) } as usize;
+    assert_ne!(p, 0);
+    title_memory_low_private(p, n);
+    title_memory_low_private_run(p, n, true);
+    ASK_FLUSH_IN_TEST.set(2);
+    // The submission's asking stands (asked about the reservation's last page).
+    ask_once(&[(p + 39 * PAGE, p + 40 * PAGE)]);
+    assert!(is_kept(), "the submission's asking stands");
+    let (a, b) = (p, p + PAGE);
+    let (c, d) = (p + 30 * PAGE, p + 31 * PAGE);
+    let walks0 = BY[0].load(Relaxed);
+    assert!(
+        ask_more(&[(a, b), (c, d)]),
+        "the flush's far-apart ranges are asked (MUST FAIL without coalescing: two lone spans are left to the per-copy writes)"
+    );
+    assert_eq!(
+        BY[0].load(Relaxed) - walks0,
+        1,
+        "MUST FAIL without coalescing: ONE walk of the reservation, not one per span"
+    );
+    assert!(
+        covers(&journal().ahead, a / PAGE, (p + 31 * PAGE).div_ceil(PAGE)),
+        "the journal covers the union (the dirty caching: the flush's copies answer from it)"
+    );
+    let first = journal().ahead_asked;
+    // A title write between the two flushes (page 30).
+    // SAFETY: a committed page of ours.
+    unsafe { (c as *mut u8).write_volatile(7) };
+    assert!(ask_more(&[(c, d), (p + 32 * PAGE, p + 33 * PAGE)]), "the second flush asks again");
+    let noted = noted_at(c / PAGE).expect("the write the second asking found");
+    assert!(noted > first, "MUST FAIL if the cache skipped the re-ask: noted {noted} is newer than the first asking {first}");
+    let (now, written) = writes(c, d, false).expect("watched");
+    assert!(now > first);
+    assert!(
+        written.iter().any(|&(pg, w)| pg == c / PAGE && w > first),
+        "a copy after the asking sees the between-flush write: {written:?}"
+    );
+    ask_once_end();
+    ASK_FLUSH_IN_TEST.set(0);
+    title_memory_low_private_run(p, n, false);
+    title_memory_low_private_gone(p);
+    // SAFETY: our allocation.
+    unsafe { mem::VirtualFree(p as *mut _, 0, mem::MEM_RELEASE) };
+}
+
+/// `coalesce_by_res` merges the ranges touching one reservation into their
+/// union and leaves the rest: the pure half of ask_once_by_res, with a case
+/// that must fail if the merge is dropped.
+#[test]
+fn coalesce_by_res_merges_one_reservations_ranges() {
+    let base = 0x3000_0000usize;
+    title_memory_low_private(base, 40 * PAGE);
+    let b = base / PAGE;
+    // Two far-apart ranges in the reservation, one outside it.
+    let pieces = vec![(b, b + 1), (b + 30, b + 31), (b + 100, b + 101)];
+    let got = coalesce_by_res(pieces);
+    assert!(got.contains(&(b, b + 31)), "the reservation's ranges merge to their union: {got:?}");
+    assert!(got.contains(&(b + 100, b + 101)), "a range outside the reservation is left: {got:?}");
+    assert_eq!(got.len(), 2, "one merged reservation span + the outside range: {got:?}");
+    title_memory_low_private_gone(base);
+    // Not noted: unchanged (byte-identical old path).
+    let pieces = vec![(b, b + 1), (b + 30, b + 31)];
+    assert_eq!(coalesce_by_res(pieces.clone()), pieces, "no reservation noted: unchanged");
+}

@@ -758,6 +758,67 @@ mod lowprivate;
 pub use lowprivate::{title_memory_low_private, title_memory_low_private_gone, title_memory_low_private_let_go, title_memory_low_private_run};
 pub(crate) use lowprivate::line as low_private_line;
 
+/// `VICTORY_LOW_L0_DMA`: right before a heap is opened on title memory
+/// `[start, start + len)` ([`crate::inplace::place_part`]), restore
+/// `PAGE_READWRITE` on any committed private page inside it that a stale
+/// write-guard left `PAGE_READONLY`. A read-only page splits the region one
+/// `VirtualQuery` reports, so [`crate::inplace::private_whole`] (the whole
+/// range private, committed, read-write) refuses and no heap opens (procotos-art,
+/// foxhound #413: their cold-write-watch read-only pass marks pages inside the
+/// range before the open).
+///
+/// Only committed PRIVATE memory is touched. View memory (`MEM_MAPPED`) and
+/// the guards' read-only views are left alone: the asking refuses them anyway,
+/// and changing their protection would break write tracking. The private runs
+/// of `VICTORY_LOW_PRIVATE_WATCH` carry no guards, and nothing promotes them to
+/// read-only while they stand (the guards act on views only, [`guard`]; a run
+/// going back to views is let go first, [`crate::shadow::l0_dma_let_go`]), so
+/// in this tree there is no future read-only promotion to block and the runs
+/// are already read-write: this restores a stale state if one ever appears and
+/// is otherwise a no-op. `VirtualProtect` to read-write keeps the write watch
+/// (only `GetWriteWatch`/`ResetWriteWatch` reset its bits). No-op with the
+/// switch off (byte-identical old path).
+pub(crate) fn prepare_for_l0_dma(start: u64, len: u64) {
+    if !crate::shadow::low_l0_dma() || len == 0 {
+        return;
+    }
+    prepare_rw(start, len);
+}
+
+/// [`prepare_for_l0_dma`]'s walk, without the switch (for its test): restore
+/// read-write on the committed private read-only regions inside
+/// `[start, start + len)`, each region its own call (never across allocations).
+fn prepare_rw(start: u64, len: u64) {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READONLY, PAGE_READWRITE, VirtualProtect, VirtualQuery,
+    };
+    let end = start.saturating_add(len);
+    let mut at = start;
+    while at < end {
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out pointer of the right size.
+        let n = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of_val(&info)) };
+        if n == 0 {
+            break;
+        }
+        let base = info.BaseAddress as usize as u64;
+        let next = base.saturating_add(info.RegionSize as u64).max(at + 4096);
+        if info.State == MEM_COMMIT && info.Type == MEM_PRIVATE && info.Protect == PAGE_READONLY {
+            let from = at.max(base);
+            let to = next.min(end);
+            if to > from {
+                let mut old = 0;
+                // SAFETY: committed private read-only pages of one region,
+                // asked about just above; restored to read-write, write watch
+                // kept. A refusal is ignored (the open then refuses, counted).
+                unsafe { VirtualProtect(from as *const _, (to - from) as usize, PAGE_READWRITE, &mut old) };
+            }
+        }
+        at = next;
+    }
+}
+
 /// Ranges of one submission closer than this are asked about together:
 /// walking the pages between them costs less than another kernel call (a
 /// call that resets written pages costs 30-70 microseconds whatever the
@@ -847,6 +908,10 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     if journal().kept {
         return;
     }
+    // procotos-art's ask_once_by_res: one walk per reservation, the journal covers the
+    // union (off unless VICTORY_ASK_FLUSH=1 and a reservation is noted).
+    let by_res = ask_by_res();
+    let pieces = if by_res { lowprivate::coalesce_by_res(pieces) } else { pieces };
     let gap = if ask_tight() { 0 } else { AHEAD_GAP };
     #[cfg(feature = "diagnostics")]
     WANTED.fetch_add(
@@ -873,8 +938,20 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     }
     let _all = Asking::hold_spans(&spans.iter().map(|g| (g.2, g.3)).collect::<Vec<_>>());
     let (mut asked, mut written) = (Vec::new(), Vec::new());
-    for (i, k, _, _) in spans {
-        ask_run(&pieces[i..k], &mut asked, &mut written);
+    for (i, k, first, last) in spans {
+        if k - i >= 2 {
+            ask_run(&pieces[i..k], &mut asked, &mut written);
+        } else if by_res && lowprivate::touches(first * PAGE, last * PAGE) {
+            // A coalesced reservation span is one piece: ask it whole, once
+            // (ask_run leaves a lone piece to the per-copy writes; here it is
+            // the union of the asking's ranges in one reservation).
+            if !known_view(first, last)
+                && let Some(pages) = kernel_written(first, last)
+            {
+                written.extend(pages);
+                asked.push((first, last));
+            }
+        }
     }
     note_hot(&written);
     epochs_start();
@@ -907,12 +984,36 @@ victory_core::launch_var!("VICTORY_ASK_FLUSH", "0", "A flush's copies ask the ke
 /// [`ask_more`] asks them together on the submitting thread, before the
 /// threads start, and the copies answer from the journal.
 pub(crate) fn ask_flush() -> bool {
+    #[cfg(test)]
+    match ASK_FLUSH_IN_TEST.get() {
+        1 => return false,
+        2 => return true,
+        _ => {}
+    }
     #[cfg(feature = "diagnostics")]
     if let Some(on) = crate::ab::pick("VICTORY_ASK_FLUSH") {
         return on;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_FLUSH").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`ask_flush`] for what this thread asks: as the environment says (0),
+    /// off (1), on (2).
+    static ASK_FLUSH_IN_TEST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// procotos-art's `ask_once_by_res` gate (foxhound #413): coalesce an asking's ranges
+/// per noted reservation ([`lowprivate::coalesce_by_res`]) when
+/// `VICTORY_ASK_FLUSH=1` and a private reservation is noted. One walk of the
+/// reservation's runs per asking, and the journal covers the union so the
+/// flush's copies answer from it instead of re-walking per copy. Off (the
+/// default, or no reservation noted): the old span-by-span asking, byte for
+/// byte.
+fn ask_by_res() -> bool {
+    ask_flush() && lowprivate::any()
 }
 
 /// One asking for a flush's `ranges` while a submission's asking stands
@@ -943,6 +1044,12 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         return false;
     }
     pieces.sort_unstable();
+    // procotos-art's ask_once_by_res: one walk per reservation, the journal covers the
+    // union so the flush's copies answer from it (off unless VICTORY_ASK_FLUSH=1
+    // and a reservation is noted). Re-asked each flush: a write between two
+    // flushes is still found (the must-fail below).
+    let by_res = ask_by_res();
+    let pieces = if by_res { lowprivate::coalesce_by_res(pieces) } else { pieces };
     let gap = if ask_tight() { 0 } else { AHEAD_GAP };
     let mut spans = Vec::new();
     let mut i = 0;
@@ -964,8 +1071,18 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
     }
     let _all = Asking::hold_spans(&spans.iter().map(|g| (g.2, g.3)).collect::<Vec<_>>());
     let (mut asked, mut written) = (Vec::new(), Vec::new());
-    for (i, k, _, _) in spans {
-        ask_run(&pieces[i..k], &mut asked, &mut written);
+    for (i, k, first, last) in spans {
+        if k - i >= 2 {
+            ask_run(&pieces[i..k], &mut asked, &mut written);
+        } else if by_res && lowprivate::touches(first * PAGE, last * PAGE) {
+            // A coalesced reservation span is one piece: ask it whole, once.
+            if !known_view(first, last)
+                && let Some(pages) = kernel_written(first, last)
+            {
+                written.extend(pages);
+                asked.push((first, last));
+            }
+        }
     }
     if asked.is_empty() {
         // Nothing asked (a piece alone, or the kernel refused it): what is
@@ -7367,6 +7484,67 @@ mod tests {
         MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
     };
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
+
+    /// `prepare_for_l0_dma` (procotos-art, foxhound #413): a stale write-guard
+    /// read-only page inside a private write-watched range splits the region
+    /// one `VirtualQuery` reports, so `private_whole` refuses and no L0 heap
+    /// opens. Restoring read-write makes it whole again. MUST FAIL without the
+    /// restore: `private_whole` stays false after the read-only page appears.
+    #[test]
+    fn prepare_for_l0_dma_restores_a_stale_read_only_private_page() {
+        use windows_sys::Win32::System::Memory::{PAGE_READONLY, VirtualProtect};
+        // SAFETY: a fresh private write-watched allocation of ours.
+        let p = unsafe { VirtualAlloc(std::ptr::null(), 4 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE) } as usize;
+        assert_ne!(p, 0);
+        for k in 0..4 {
+            // SAFETY: a committed page of ours.
+            unsafe { ((p + k * PAGE) as *mut u8).write_volatile(1) };
+        }
+        assert!(crate::inplace::private_whole(p, 4 * PAGE), "whole read-write to start");
+        // A stale write-guard leaves the second page read-only.
+        let mut old = 0;
+        // SAFETY: a committed page of ours.
+        assert_ne!(unsafe { VirtualProtect((p + PAGE) as *const _, PAGE, PAGE_READONLY, &mut old) }, 0);
+        assert!(
+            !crate::inplace::private_whole(p, 4 * PAGE),
+            "a read-only page splits the region: private_whole refuses (the state prepare fixes)"
+        );
+        prepare_rw(p as u64, (4 * PAGE) as u64);
+        assert!(
+            crate::inplace::private_whole(p, 4 * PAGE),
+            "MUST FAIL without prepare_rw: the range is read-write whole again"
+        );
+        // SAFETY: our allocation.
+        unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// Positive control for the guard safety of `prepare_for_l0_dma`: a
+    /// read-only VIEW (`MEM_MAPPED`, the guards' state) is left read-only.
+    /// Restoring it would break write tracking; the walk touches private
+    /// memory only. MUST FAIL if the `MEM_PRIVATE` check is dropped.
+    #[test]
+    fn prepare_for_l0_dma_leaves_a_read_only_view_alone() {
+        use windows_sys::Win32::System::Memory::{
+            CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, MEM_COMMIT, MEMORY_BASIC_INFORMATION,
+            PAGE_READONLY, UnmapViewOfFile, VirtualProtect, VirtualQuery,
+        };
+        // SAFETY: a pagefile section of ours, mapped read-write then guarded.
+        unsafe {
+            let section = CreateFileMappingW(-1isize as _, std::ptr::null(), PAGE_READWRITE, 0, PAGE as u32, std::ptr::null());
+            assert!(!section.is_null());
+            let view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, PAGE).Value as usize;
+            assert_ne!(view, 0);
+            let mut old = 0;
+            assert_ne!(VirtualProtect(view as *const _, PAGE, PAGE_READONLY, &mut old), 0);
+            prepare_rw(view as u64, PAGE as u64);
+            let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+            assert_ne!(VirtualQuery(view as *const _, &mut info, std::mem::size_of_val(&info)), 0);
+            assert_eq!(info.State, MEM_COMMIT);
+            assert_eq!(info.Protect, PAGE_READONLY, "MUST FAIL if the MEM_PRIVATE check is dropped: a guarded view stays read-only");
+            UnmapViewOfFile(windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: view as *mut _ });
+            windows_sys::Win32::Foundation::CloseHandle(section);
+        }
+    }
 
     #[test]
     fn a_block_with_a_smaller_mapping_opens_the_pages_that_exist() {

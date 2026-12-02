@@ -84,6 +84,57 @@ pub(super) fn touches(start: usize, end: usize) -> bool {
         && RANGES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|&(at, len)| start < at + len && at < end)
 }
 
+/// Whether any reservation was ever noted (the gate for [`coalesce_by_res`]).
+pub(super) fn any() -> bool {
+    ANY.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// procotos-art's `ask_once_by_res` coalescing (foxhound #413): merge the page-ranges
+/// that touch the same noted reservation into one range spanning their union,
+/// so one asking walks the reservation's runs ONCE instead of once per span,
+/// and the journal's `ahead` then covers the union (the flush's copies answer
+/// from it, the dirty caching, instead of re-walking per copy: ~147 askings /
+/// ~3.9 GB walked = ~21 full walks of the 185 MiB reservation a frame). Ranges
+/// touching no reservation are left as they are. The union of the ASKED pieces
+/// is walked, not the whole reservation when nothing asks its far end; a
+/// straddling piece is still handled run by run ([`by_allocation`], P1-A).
+/// Called only with `VICTORY_ASK_FLUSH=1` and a reservation noted; off =
+/// byte-identical. Re-asking each flush is the caller's (it does not skip
+/// covered ranges), so a write between two flushes is still found.
+pub(super) fn coalesce_by_res(pieces: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    if !ANY.load(std::sync::atomic::Ordering::Acquire) || pieces.is_empty() {
+        return pieces;
+    }
+    let ranges = RANGES.read().unwrap_or_else(|e| e.into_inner());
+    if ranges.is_empty() {
+        return pieces;
+    }
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut used = vec![false; pieces.len()];
+    for &(at, len) in ranges.iter() {
+        let (r0, r1) = (at / PAGE, (at + len).div_ceil(PAGE));
+        let (mut first, mut last, mut any) = (usize::MAX, 0usize, false);
+        for (i, &(a, b)) in pieces.iter().enumerate() {
+            if a < r1 && r0 < b {
+                first = first.min(a);
+                last = last.max(b);
+                used[i] = true;
+                any = true;
+            }
+        }
+        if any {
+            out.push((first, last));
+        }
+    }
+    for (i, &p) in pieces.iter().enumerate() {
+        if !used[i] {
+            out.push(p);
+        }
+    }
+    drop(ranges);
+    super::disjoint(out)
+}
+
 /// The pages of `[start, end)` written since last asked, as `ask` gives them
 /// for one range, asked run by run ([`RUNS`]): holes tell nothing. `None`
 /// if a hole holds a view the runtime told of, or the kernel refuses a run

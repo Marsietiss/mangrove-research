@@ -1502,6 +1502,112 @@ mod tests {
         }
     }
 
+    /// Diagnostic for procotos-art's L0 DMA (foxhound #413): the 174 MiB Card buffer is
+    /// three CONTIGUOUS private runs, each its own mapping call's allocation
+    /// (`xmem::lowprivate::make` replaces a placeholder sub-range per call).
+    /// `private_whole` is ONE `VirtualQuery`: does it span two adjacent private
+    /// write-watched runs of one reservation, or stop at the first run's end?
+    /// This is the runtime fact that decides whether the L0 heap can open on the
+    /// whole buffer with our per-call substrate (printed, `--nocapture`); each
+    /// run alone is whole (the positive control).
+    #[test]
+    fn private_whole_over_two_adjacent_private_runs() {
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a placeholder reservation of ours, two adjacent private runs.
+        unsafe {
+            let base = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                4 * K64,
+                mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                mem::PAGE_NOACCESS,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            assert_ne!(base, 0);
+            // Split off the front half; the remainder [2,4) stays a placeholder.
+            assert_ne!(mem::VirtualFree(base as *mut _, 2 * K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER), 0);
+            for (a, b) in [(0usize, 2usize), (2, 4)] {
+                let at = mem::VirtualAlloc2(
+                    GetCurrentProcess(),
+                    (base + a * K64) as *const _,
+                    (b - a) * K64,
+                    mem::MEM_RESERVE | mem::MEM_COMMIT | mem::MEM_REPLACE_PLACEHOLDER | 0x20_0000,
+                    mem::PAGE_READWRITE,
+                    std::ptr::null_mut(),
+                    0,
+                ) as usize;
+                assert_eq!(at, base + a * K64, "private write-watched run in the placeholder");
+            }
+            assert!(private_whole(base, 2 * K64), "the first run alone is whole");
+            assert!(private_whole(base + 2 * K64, 2 * K64), "the second run alone is whole");
+            let spans = private_whole(base, 4 * K64);
+            eprintln!("DIAGNOSTIC private_whole spans two adjacent private write-watched runs of one reservation: {spans}");
+            mem::VirtualFree(base as *mut _, 0, mem::MEM_RELEASE);
+        }
+    }
+
+    /// Decisive for procotos-art's L0 DMA on OUR per-call substrate (foxhound #413):
+    /// the 174 MiB Card buffer is contiguous private runs, each its own
+    /// allocation, and `private_whole` (one `VirtualQuery`) refuses a
+    /// multi-allocation span (the diagnostic above). Does
+    /// `OpenExistingHeapFromAddress1` ITSELF accept it? If yes, `private_whole`
+    /// can be generalized to contiguous private committed read-write runs and
+    /// the heap opens on the whole buffer; if no, the substrate must make the
+    /// buffer one allocation. WARP (software adapter), not a game run.
+    #[test]
+    fn warp_opens_a_heap_over_two_adjacent_private_runs() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp() else { return };
+        if device.cast::<ID3D12Device13>().is_err() {
+            return;
+        }
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a placeholder reservation of ours, two adjacent private runs.
+        unsafe {
+            let base = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                4 * K64,
+                mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                mem::PAGE_NOACCESS,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            assert_ne!(base, 0);
+            assert_ne!(mem::VirtualFree(base as *mut _, 2 * K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER), 0);
+            for (a, b) in [(0usize, 2usize), (2, 4)] {
+                let at = mem::VirtualAlloc2(
+                    GetCurrentProcess(),
+                    (base + a * K64) as *const _,
+                    (b - a) * K64,
+                    mem::MEM_RESERVE | mem::MEM_COMMIT | mem::MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH,
+                    mem::PAGE_READWRITE,
+                    std::ptr::null_mut(),
+                    0,
+                ) as usize;
+                assert_eq!(at, base + a * K64);
+            }
+            fill(base as *mut u8, 4 * K64, 9);
+            // Open directly (bypassing `private_whole`) over the whole span.
+            match open(&device, From::Part(base, 4 * K64)) {
+                Ok(heap) => {
+                    let buffer = place(&device, &heap, 0, 4 * K64 as u64).expect("a buffer over the heap");
+                    let mut rig = Rig::new(&device).unwrap();
+                    let got = rig.fetch(&buffer, 0, 4 * K64).unwrap();
+                    assert!(same(base as *const u8, &got), "the GPU reads both runs' bytes");
+                    eprintln!("DIAGNOSTIC OpenExistingHeapFromAddress1 ACCEPTS two adjacent private runs (GPU reads both)");
+                    drop(buffer);
+                    drop(heap);
+                }
+                Err(e) => {
+                    eprintln!("DIAGNOSTIC OpenExistingHeapFromAddress1 REFUSES two adjacent private runs: {e}");
+                }
+            }
+            mem::VirtualFree(base as *mut _, 0, mem::MEM_RELEASE);
+        }
+    }
+
     pub(crate) fn warp() -> Option<ID3D12Device> {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows::Win32::Graphics::Dxgi::*;
