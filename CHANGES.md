@@ -1,5 +1,39 @@
 # Changes
 
+## branch max/fox-copyup (port of foxhound #413 patches 02, 08, 10; every switch off)
+
+Three copy-up switches, each launch only and off by default (a fourth, the
+listed twins, is the existing `VICTORY_SKIP_UNREAD_TWINS=1`). With all off the
+build is the exp2 path, byte for byte.
+
+- **`VICTORY_ASK_FLUSH=1`**: while a submission's one asking stands
+  (`watch::is_kept`), a flush's copies ask the kernel once, together
+  (`watch::ask_more`), instead of one asking per copy on the refresh threads.
+  Every page the kernel names is noted under a new asking before anything
+  reads, and the standing coverage is extended, never replaced: a write the
+  title made between two flushes is asked about by the next flush's asking
+  (test `ask_flush_asks_a_flush_once_and_a_later_write_is_still_found`, whose
+  control fails if the asking were skipped for a range already covered).
+  After foxhound #413 patch 10 (adapted from XSEmu PR #162, MIT-0).
+- **`VICTORY_STEPS_FAST=1`**: a title write forgets the copy ranges kept ahead
+  by an envelope test and a binary search over them in address order, not by a
+  walk over all of them. The same ranges are forgotten, in the same order
+  (tests `steps_fast_forgets_the_same_ranges_as_the_walk`, a differential over
+  random spans and writes, and `steps_fast_keeps_the_spans_a_write_only_touches`
+  for the boundaries). After foxhound #413 patch 02.
+- **`VICTORY_SOFT_FAST=1`**: `Step::Fill` copies are gathered even with wide
+  fills off and drained in order by one flush, instead of a timer reading and
+  a copy of their own in the lists (about 12,000 a frame). A gathered fill is
+  done before a title write that overlaps what it reads
+  (`soft_fast_gathered_fills_all_land_and_before_a_write_they_read`). After
+  foxhound #413 patch 08 (the half that fits this tree; the patch's XMem stack
+  `soft_read` has no counterpart here).
+- Not ported: patch 04's `VICTORY_SOFT_BATCH` (the XMem `LAZY` soft-view layer
+  it batches does not exist in this tree; XMem physical pages are read through
+  the title's own views, `xmem.rs` `Physical::views`), and patch 08's XMem
+  half (same reason). Unmeasured in a game run: the A/B spec is prepared,
+  not run.
+
 ## 0.4.5-exp2 (since 0.4.5-exp)
 
 Experimental pre-release: 0.4.5-exp plus a fix that the option **Experimental:
