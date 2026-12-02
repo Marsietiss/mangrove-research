@@ -677,11 +677,27 @@ thread_local! {
 /// last asked, in order, each once, with their written parts; `None` if the range is not write-watched
 /// memory of one reservation. The caller holds the range ([`Asking`]).
 fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
+    // `VICTORY_LOW_PRIVATE_WATCH`: the runtime's 32-bit reservation is one
+    // write-watched allocation per mapping call, with placeholders between;
+    // an asking across them is made allocation by allocation.
+    if lowprivate::touches(first * PAGE, last * PAGE) {
+        let pages = lowprivate::by_allocation(first * PAGE, last * PAGE, kernel_written_in);
+        if let Some(pages) = &pages {
+            lowprivate::count(pages);
+        }
+        return pages;
+    }
+    kernel_written_in(first * PAGE, last * PAGE)
+}
+
+/// [`kernel_written`] of the bytes `[start, end)` (whole kernel pages), in
+/// one asking.
+fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     FOUND.with(|found| {
         let mut found = found.borrow_mut();
-        let mut count = (last - first) * PAGE / KERNEL_PAGE;
+        let mut count = (end - start) / KERNEL_PAGE;
         if found.len() < count {
             found.resize(count, 0);
         }
@@ -694,8 +710,8 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
         let failed = unsafe {
             GetWriteWatch(
                 WRITE_WATCH_FLAG_RESET,
-                (first * PAGE) as *const _,
-                (last - first) * PAGE,
+                start as *const _,
+                end - start,
                 found.as_mut_ptr().cast(),
                 &mut count,
                 &mut granularity,
@@ -722,7 +738,7 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
             add(C::WatchUs, started.elapsed().as_micros() as u64);
             slow(started.elapsed().as_micros() as u64);
             tally(0, 1);
-            tally(1, ((last - first) * (PAGE >> 10)) as u64);
+            tally(1, ((end - start) >> 10) as u64);
         }
         let mut pages: Vec<(usize, u16)> = Vec::new();
         for &at in &found[..count] {
@@ -736,6 +752,11 @@ fn kernel_written(first: usize, last: usize) -> Option<Vec<(usize, u16)>> {
         Some(pages)
     })
 }
+
+/// `VICTORY_LOW_PRIVATE_WATCH`: the runtime's write-watched 32-bit runs.
+mod lowprivate;
+pub use lowprivate::{title_memory_low_private, title_memory_low_private_gone, title_memory_low_private_let_go, title_memory_low_private_run};
+pub(crate) use lowprivate::line as low_private_line;
 
 /// Ranges of one submission closer than this are asked about together:
 /// walking the pages between them costs less than another kernel call (a
@@ -839,7 +860,9 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         let mut last = pieces[i].1;
         let mut k = i + 1;
         while k < pieces.len()
-            && pieces[k].0 <= last + gap
+            // (`VICTORY_LOW_PRIVATE_WATCH`: inside the 32-bit runs, what is
+            // walked is what is read: joined across small gaps only.)
+            && pieces[k].0 <= last + ahead_gap(gap, last, pieces[k].0)
             && last.max(pieces[k].1) - first <= AHEAD_MAX
         {
             last = last.max(pieces[k].1);
@@ -928,7 +951,9 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         let mut last = pieces[i].1;
         let mut k = i + 1;
         while k < pieces.len()
-            && pieces[k].0 <= last + gap
+            // (`VICTORY_LOW_PRIVATE_WATCH`: inside the 32-bit runs, what is
+            // walked is what is read: joined across small gaps only.)
+            && pieces[k].0 <= last + ahead_gap(gap, last, pieces[k].0)
             && last.max(pieces[k].1) - first <= AHEAD_MAX
         {
             last = last.max(pieces[k].1);
@@ -961,6 +986,14 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         j.note_any(page, parts, now);
     }
     true
+}
+
+/// The gap [`ask_ahead`] (and [`ask_more`]) joins ranges across between page
+/// `last` and page `next`: `gap`, but inside the 32-bit runs of
+/// `VICTORY_LOW_PRIVATE_WATCH` at most [`lowprivate::GAP`] (there an asking
+/// walks what it is asked).
+fn ahead_gap(gap: usize, last: usize, next: usize) -> usize {
+    if gap > lowprivate::GAP && lowprivate::touches(last * PAGE, next.max(last + 1) * PAGE) { lowprivate::GAP } else { gap }
 }
 
 /// Whether [`ask_ahead`] looks for a standing asking before anything else

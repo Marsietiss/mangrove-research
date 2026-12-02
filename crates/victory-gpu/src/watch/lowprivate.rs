@@ -1,0 +1,200 @@
+//! `VICTORY_LOW_PRIVATE_WATCH` (the runtime's `xmem::lowprivate`): the
+//! title's 32-bit graphics reservation shows each mapping call through a
+//! write-watched private allocation of its own (a "run"), with placeholders
+//! between them. The kernel refuses an asking across two allocations, and a
+//! refused asking means "not write-watched": the copy over them (the 174 MB
+//! heap of the game spans three of them and a 2 MB hole) was taken and sent
+//! whole at every refresh, 3.1 GB a frame (run 20261130-135943). Here such an
+//! asking is made run by run, from the runtime's table of runs: a hole holds
+//! nothing to tell; a view there refuses the whole, as before.
+//!
+//! Cost (this PC, 12 busy threads beside, as in the game): an asking with
+//! reset walks the range, 14 us for 1 MB, 154 us for 27 MB, 477 us for 100
+//! MB; `VirtualQuery` on such a region walks it too (90-130 us), so the runs
+//! come from the runtime's table, never from the host. Inside the
+//! reservation, ranges a submission asks about are joined only across gaps
+//! under [`GAP`] (elsewhere 8 MiB): what is walked is what is read.
+//!
+//! Also counted: the 4 KiB pages the kernel names there, split into those a
+//! landing of ours wrote this frame or the last (`LANDED`; the refresh then
+//! compares them and sends only what differs, `shadow::land_echo`) and the
+//! others (the title's). An asking cannot tell our write from the title's
+//! in the same page, so nothing it names is dropped: that would lose a
+//! title write made beside a landing.
+
+use std::collections::BTreeMap;
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+use super::{KERNEL_PAGE, LANDED, PAGE, PARTS};
+
+/// Reservations noted by the runtime: address and bytes.
+static RANGES: RwLock<Vec<(usize, usize)>> = RwLock::new(Vec::new());
+/// The runs in them now: address to bytes.
+static RUNS: RwLock<BTreeMap<usize, usize>> = RwLock::new(BTreeMap::new());
+/// Whether one was ever noted (nothing else is looked at before).
+static ANY: AtomicBool = AtomicBool::new(false);
+
+/// Ranges a submission asks about inside a noted reservation are joined
+/// across gaps up to this, in 64 KiB pages (1 MiB: about what one more
+/// asking costs to walk).
+pub(super) const GAP: usize = (1 << 20) / PAGE;
+
+/// The runtime shows `[at, at + len)` (a reservation) through write-watched
+/// private allocations, one per mapping call (`VICTORY_LOW_PRIVATE_WATCH=1`).
+pub fn title_memory_low_private(at: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    RANGES.write().unwrap_or_else(|e| e.into_inner()).push((at, len));
+    ANY.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// The reservation at `at` is gone.
+pub fn title_memory_low_private_gone(at: usize) {
+    if ANY.load(std::sync::atomic::Ordering::Acquire) {
+        RANGES.write().unwrap_or_else(|e| e.into_inner()).retain(|r| r.0 != at);
+    }
+}
+
+/// A run `[at, at + len)` is there (`true`: told after it is made) or is
+/// about to go (`false`: told before it is let go).
+pub fn title_memory_low_private_run(at: usize, len: usize, there: bool) {
+    let mut runs = RUNS.write().unwrap_or_else(|e| e.into_inner());
+    if there {
+        runs.insert(at, len);
+    } else {
+        runs.remove(&at);
+    }
+}
+
+/// `VICTORY_LOW_L0_DMA`: let go of any heap the card opened on the private
+/// run `[at, at + len)` and wait for the flights that read it, before the
+/// runtime protects or releases the pages (a heap open on them makes those
+/// calls fail, error 87). Nothing when no reservation was noted.
+pub fn title_memory_low_private_let_go(at: usize, len: usize) {
+    if ANY.load(std::sync::atomic::Ordering::Acquire) {
+        crate::shadow::l0_dma_let_go(at as u64, len as u64);
+    }
+}
+
+/// Whether `[start, end)` touches a noted reservation.
+pub(super) fn touches(start: usize, end: usize) -> bool {
+    ANY.load(std::sync::atomic::Ordering::Acquire)
+        && RANGES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|&(at, len)| start < at + len && at < end)
+}
+
+/// The pages of `[start, end)` written since last asked, as `ask` gives them
+/// for one range, asked run by run ([`RUNS`]): holes tell nothing. `None`
+/// if a hole holds a view the runtime told of, or the kernel refuses a run
+/// (one let go meanwhile).
+pub(super) fn by_allocation(
+    start: usize,
+    end: usize,
+    mut ask: impl FnMut(usize, usize) -> Option<Vec<(usize, u16)>>,
+) -> Option<Vec<(usize, u16)>> {
+    let began = std::time::Instant::now();
+    BY[0].fetch_add(1, Relaxed);
+    let parts: Vec<(usize, usize, bool)> = {
+        let runs = RUNS.read().unwrap_or_else(|e| e.into_inner());
+        let mut parts = Vec::new();
+        let mut at = start;
+        while at < end {
+            if let Some((&base, &len)) = runs.range(..=at).next_back()
+                && at < base + len
+            {
+                let to = (base + len).min(end);
+                parts.push((at, to, true));
+                at = to;
+            } else {
+                let to = runs.range(at..).next().map_or(end, |(&base, _)| base.min(end));
+                parts.push((at, to, false));
+                at = to;
+            }
+        }
+        parts
+    };
+    let mut out: Vec<(usize, u16)> = Vec::new();
+    let mut refused = false;
+    for (at, to, run) in parts {
+        if !run {
+            // A hole: nothing there, unless the runtime mapped a view.
+            if crate::inplace::any_view(at, to) {
+                refused = true;
+                break;
+            }
+            continue;
+        }
+        BY[1].fetch_add(1, Relaxed);
+        BY[4].fetch_add((to - at) as u64, Relaxed);
+        let Some(pages) = ask(at, to) else {
+            refused = true;
+            break;
+        };
+        for (page, parts) in pages {
+            // (A 64 KiB page cut between two runs.)
+            match out.last_mut() {
+                Some((last, have)) if *last == page => *have |= parts,
+                _ => out.push((page, parts)),
+            }
+        }
+    }
+    BY[3].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+    if refused {
+        BY[2].fetch_add(1, Relaxed);
+        return None;
+    }
+    Some(out)
+}
+
+/// Since the last frame line: askings made run by run, the runs asked in
+/// them, those refused (a view there, or a run the kernel would not tell),
+/// nanoseconds in them (the kernel's walks and the rest), bytes walked.
+static BY: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// Since the last frame line: 4 KiB pages named written there that a
+/// landing of ours wrote this frame or the last; and the others.
+static NAMED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Counts what an asking there named ([`NAMED`]).
+pub(super) fn count(pages: &[(usize, u16)]) {
+    let now = crate::frame::current();
+    let since = now.saturating_sub(1);
+    let (mut ours, mut title) = (0u64, 0u64);
+    for &(page, parts) in pages {
+        for part in 0..PARTS {
+            if parts >> part & 1 == 0 {
+                continue;
+            }
+            let kernel_page = (page * PAGE + part * KERNEL_PAGE) / KERNEL_PAGE;
+            if LANDED.since(kernel_page, since, now) {
+                ours += 1;
+            } else {
+                title += 1;
+            }
+        }
+    }
+    NAMED[0].fetch_add(ours, Relaxed);
+    NAMED[1].fetch_add(title, Relaxed);
+}
+
+/// The frame line, once a reservation is noted.
+pub(crate) fn line(frames: f64) -> Option<String> {
+    if !ANY.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    let per = |a: &AtomicU64| a.swap(0, Relaxed) as f64 / frames.max(1.0);
+    let [askings, runs, refused, ns, bytes] = BY.each_ref().map(per);
+    let [ours, title] = NAMED.each_ref().map(per);
+    Some(format!(
+        "write watch over the 32-bit private runs per frame (VICTORY_LOW_PRIVATE_WATCH): {askings:.1} askings made run by run \
+         ({runs:.1} runs asked, {refused:.1} refused: a view there or a run gone), {:.2} ms in them, {:.0} MB walked; {:.0} 4 KiB pages named written: \
+         {ours:.0} landed by us this frame or the last (compared by the refresh, only what differs is sent), {title:.0} the title's",
+        ns / 1e6,
+        bytes / 1048576.0,
+        ours + title
+    ))
+}
+
+#[cfg(test)]
+mod tests;

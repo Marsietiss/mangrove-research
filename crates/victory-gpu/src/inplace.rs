@@ -480,6 +480,14 @@ pub(crate) fn views_gone(at: usize, len: usize) {
     }
 }
 
+/// Whether a view the runtime told of holds any byte of `[start, end)`.
+pub(crate) fn any_view(start: usize, end: usize) -> bool {
+    let v = views();
+    start < end
+        && (v.views.range(..=start).next_back().is_some_and(|(base, view)| base + view.0 > start)
+            || v.views.range(start..end).next().is_some())
+}
+
 /// Whether any page of `[start, end)` has another title view, including
 /// pages shared too widely to enumerate for write watching.
 pub(crate) fn has_alias(start: usize, end: usize) -> bool {
@@ -1702,6 +1710,150 @@ mod tests {
             assert!(text.contains("census,   view memory, one run of a section (one placed buffer): 1 of"), "{text}");
             views_gone(view as usize, 3 * K64);
             mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
+        }
+    }
+
+    /// Memory as the runtime shows the title's 32-bit reservation with
+    /// `VICTORY_LOW_PRIVATE_WATCH=1` (xmem `lowprivate`): a placeholder piece
+    /// replaced by committed, write-watched private memory. A part of it
+    /// opens as a heap (`OpenExistingHeapFromAddress1`); the GPU reads the
+    /// CPU's bytes and its write is at the title's address; the write watch
+    /// still names every 4 KiB page the CPU writes (randomized), the heap
+    /// standing; once the heap is gone the memory goes back to a placeholder.
+    /// Lines, and `Err` with what failed.
+    fn low_private_part(device: &ID3D12Device) -> Result<Vec<String>, String> {
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        const SIZE: usize = 64 * K64;
+        let mut lines = Vec::new();
+        // SAFETY (the whole function): memory of the test's own, `2 * SIZE`
+        // bytes of placeholder, the first half replaced by private memory.
+        unsafe {
+            let base = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                2 * SIZE,
+                mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                mem::PAGE_NOACCESS,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            if base == 0 {
+                return Err("no placeholder".into());
+            }
+            if mem::VirtualFree(base as *mut c_void, SIZE, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER) == 0 {
+                return Err("placeholder not split".into());
+            }
+            let at = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                base as *const c_void,
+                SIZE,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | mem::MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            if at != base {
+                return Err(format!("write-watched private memory not made in the placeholder: {}", std::io::Error::last_os_error()));
+            }
+            let (start, len) = (base + K64 + 0x40, 16 * K64);
+            let placed = place_part(device, start as u64, len as u64).map_err(|e| format!("not opened in place: {e:?}"))?;
+            let mut rig = Rig::new(device).map_err(|e| format!("rig: {e:?}"))?;
+            fill(start as *mut u8, len, 3);
+            let got = rig.fetch(&placed.buffer, placed.bias, len).map_err(|e| format!("fetch: {e:?}"))?;
+            if !same(start as *const u8, &got) {
+                return Err("the GPU does not read the CPU's bytes".into());
+            }
+            lines.push("the GPU reads the CPU's bytes in place: true".into());
+            // Randomized CPU writes, the heap standing: every page named.
+            let mut seed = 0x2545_f491_4f6c_dd1du64;
+            let mut next = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let (mut missed, mut extra, mut rounds_writes) = (0usize, 0usize, 0usize);
+            for _ in 0..200 {
+                mem::ResetWriteWatch(base as *const c_void, SIZE);
+                let mut want: Vec<usize> = Vec::new();
+                for _ in 0..(1 + next() % 32) {
+                    let byte = base + next() as usize % SIZE;
+                    (byte as *mut u8).write_volatile(next() as u8);
+                    want.push(byte & !4095);
+                }
+                want.sort_unstable();
+                want.dedup();
+                rounds_writes += want.len();
+                let mut found = vec![std::ptr::null_mut::<c_void>(); SIZE / 4096];
+                let (mut count, mut granularity) = (found.len(), 0u32);
+                if mem::GetWriteWatch(0, base as *const c_void, SIZE, found.as_mut_ptr(), &mut count, &mut granularity) != 0 {
+                    return Err("the write watch refused, the heap standing".into());
+                }
+                let got: Vec<usize> = found[..count].iter().map(|&a| a as usize).collect();
+                missed += want.iter().filter(|w| !got.contains(w)).count();
+                extra += got.iter().filter(|g| !want.contains(g)).count();
+            }
+            lines.push(format!("the write watch, the heap standing: {rounds_writes} pages written in 200 rounds, {missed} missed, {extra} named unwritten"));
+            if missed != 0 || extra != 0 {
+                return Err(lines.join("; "));
+            }
+            mem::ResetWriteWatch(base as *const c_void, SIZE);
+            rig.store(&placed.buffer, placed.bias + 4096, &[0x3c; 256]).map_err(|e| format!("store: {e:?}"))?;
+            if !same((start + 4096) as *const u8, &[0x3c; 256]) {
+                return Err("the GPU's write is not at the title's address".into());
+            }
+            let mut found = vec![std::ptr::null_mut::<c_void>(); SIZE / 4096];
+            let (mut count, mut granularity) = (found.len(), 0u32);
+            let watched = mem::GetWriteWatch(0, base as *const c_void, SIZE, found.as_mut_ptr(), &mut count, &mut granularity) == 0;
+            lines.push(format!(
+                "the GPU's write is at the title's address: true; the write watch names {} pages for it (the software adapter writes with the CPU; a card's own writes are the question)",
+                if watched { count.to_string() } else { "no answer".into() }
+            ));
+            drop(placed);
+            drop(rig);
+            // The heap lets go of the pages a moment after its last reference.
+            let back = (0..500).any(|_| {
+                let done = mem::VirtualFree(base as *mut c_void, SIZE, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER) != 0;
+                if !done {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                done
+            });
+            lines.push(format!("back to a placeholder once the heap is gone: {back}"));
+            mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
+            mem::VirtualFree((base + SIZE) as *mut c_void, 0, mem::MEM_RELEASE);
+            if !back {
+                return Err(lines.join("; "));
+            }
+        }
+        Ok(lines)
+    }
+
+    /// [`low_private_part`] on the software adapter.
+    #[test]
+    fn warp_low_private_memory_opens_in_place_and_stays_watched() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp() else { return };
+        if device.cast::<ID3D12Device13>().is_err() {
+            return;
+        }
+        for line in low_private_part(&device).unwrap_or_else(|e| panic!("{e}")) {
+            eprintln!("low private, software adapter: {line}");
+        }
+    }
+
+    /// [`low_private_part`] on the PC's first adapter (the card): run with
+    /// `--ignored --exact --nocapture`.
+    #[test]
+    #[ignore = "opens the card"]
+    fn card_low_private_memory_opens_in_place_and_stays_watched() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        let mut device: Option<ID3D12Device> = None;
+        // SAFETY: device creation on the default adapter.
+        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).unwrap() };
+        let device = device.unwrap();
+        for line in low_private_part(&device).unwrap_or_else(|e| panic!("{e}")) {
+            eprintln!("low private, card: {line}");
         }
     }
 

@@ -16367,6 +16367,9 @@ impl Meter {
             tracing::info!("{line}");
         }
         tracing::info!("{}", crate::watch::guard_lock_line(frames));
+        if let Some(line) = crate::watch::low_private_line(frames) {
+            tracing::info!("{line}");
+        }
         if let Some(line) = crate::watch::epochs_line(frames) {
             tracing::info!("{line}");
         }

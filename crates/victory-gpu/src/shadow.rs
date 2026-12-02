@@ -1034,14 +1034,30 @@ victory_core::launch_var!("VICTORY_LOW_L0_DMA", "", "Send a card copy's large di
 /// The heap and placed buffer over a card copy's title memory, with the
 /// buffer's first byte at the copy's first.
 pub(crate) struct L0Dma {
-    #[allow(dead_code, reason = "held for the buffer placed in it")]
-    pub(crate) heap: windows::Win32::Graphics::Direct3D12::ID3D12Heap,
-    pub(crate) buffer: ID3D12Resource,
+    /// The heap and the buffer placed in it, taken when the title memory
+    /// goes back to views ([`l0_dma_let_go`]): `None` once let go. Behind a
+    /// mutex so the fallback can drop them after the flights that read them
+    /// (`VICTORY_LOW_PRIVATE_WATCH`'s run going back to views; a heap open on
+    /// the pages makes the runtime's protect/release fail, error 87).
+    slot: Mutex<Option<L0Slot>>,
+    /// Set when the title memory goes back to views ([`l0_dma_let_go`]): no
+    /// new run goes straight from the heap. The heap stays until the flights
+    /// that named it finish, so a submission already laid out still records
+    /// its runs ([`Shadow::card_l0_dma`]).
+    gone: AtomicBool,
     /// Bytes from the buffer's first byte to the title memory's first.
     pub(crate) bias: u64,
     /// The resource is shader-writable: never opened today (the gate above
     /// refuses it); kept so that the per-run gate says why.
     pub(crate) allow_uav: bool,
+}
+
+/// The heap opened on the title memory and the buffer placed in it
+/// ([`L0Dma`]); the heap is held for the buffer.
+struct L0Slot {
+    #[allow(dead_code, reason = "held for the buffer placed in it")]
+    heap: windows::Win32::Graphics::Direct3D12::ID3D12Heap,
+    buffer: ID3D12Resource,
 }
 
 /// Bytes and runs sent straight since the last frame line, and buffers
@@ -1071,7 +1087,7 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
                 bias = placed.bias,
                 "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on the title memory of a card copy; its dirty runs go straight to the card"
             );
-            Some(L0Dma { heap: placed.heap, buffer: placed.buffer, bias: placed.bias, allow_uav })
+            Some(L0Dma { slot: Mutex::new(Some(L0Slot { heap: placed.heap, buffer: placed.buffer })), gone: AtomicBool::new(false), bias: placed.bias, allow_uav })
         }
         Err(why) => {
             tracing::debug!(
@@ -1106,6 +1122,82 @@ fn l0_run_allowed(
         && !written
         && from < to
         && (to as u64) <= len
+}
+
+/// `VICTORY_LOW_PRIVATE_WATCH` + `VICTORY_LOW_L0_DMA`: the title memory
+/// `[at, at + len)` is going back to views (or is let go). Any heap the card
+/// opened on it ([`L0Dma`]) must go before the runtime protects or releases
+/// the pages: while it stands, `VirtualProtect`/`VirtualFree` fail (error 87).
+/// Take those heaps out (no new run goes straight from them), wait until every
+/// submission that could name them is finished and past the bury lag
+/// ([`crate::host::landed_ticket`]: the margin for a list recorded but not yet
+/// sent), then drop them. Returns how many were let go.
+///
+/// Called with only the runtime's mapping lock held (`xmem::lowprivate::back`,
+/// before its change-of-mapping lock): no lock a landing takes is held while
+/// we wait, so the card finishes. If it does not within five seconds the heaps
+/// are retired ([`crate::host::retire`], dropped after the flights) rather than
+/// dropped here, and the runtime's release fails and keeps the run private
+/// (counted) -- never a free under a flight that still reads it.
+pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
+    if !low_l0_dma() || len == 0 {
+        return 0;
+    }
+    let end = at.saturating_add(len);
+    // Mark gone first: no new run goes straight from these heaps. The heaps
+    // stay (a submission already laid out still records its runs) until the
+    // flights that named them finish.
+    let mut marked: Vec<Arc<Shadow>> = Vec::new();
+    {
+        let map = buffers_read();
+        for (_, entry) in map.range(..(end, 0)).rev().take(256) {
+            if entry.end <= at {
+                continue;
+            }
+            let Some(shadow) = entry.shadow.as_ref() else { continue };
+            let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else { continue };
+            // The heap covers the copy's whole length; any overlap with the
+            // changing range touches pages that go back to views.
+            if shadow.start < end && at < shadow.start.saturating_add(shadow.len) && !l0.gone.load(Ordering::Relaxed) {
+                l0.gone.store(true, Ordering::Relaxed);
+                marked.push(shadow.clone());
+            }
+        }
+    }
+    if marked.is_empty() {
+        return 0;
+    }
+    let n = marked.len() as u64;
+    let (started, _) = crate::host::submissions();
+    let target = started.saturating_add(crate::queue::queued());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut timed_out = false;
+    while crate::host::landed_ticket() < target {
+        if std::time::Instant::now() >= until {
+            timed_out = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // The flights that named them are done (or we time out): take the heaps.
+    let mut taken: Vec<L0Slot> = Vec::new();
+    for shadow in &marked {
+        if let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref())
+            && let Some(slot) = l0.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            taken.push(slot);
+        }
+    }
+    if timed_out {
+        tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish before a private run went back to views; the heaps wait with the retired objects (the release keeps the run private)");
+        for slot in taken {
+            crate::host::retire(slot);
+        }
+    } else {
+        drop(taken);
+        tracing::info!(at = format_args!("{at:#x}"), len, n, "L0 DMA: heaps let go before the title memory went back to views (VICTORY_LOW_PRIVATE_WATCH)");
+    }
+    n
 }
 
 // ---------------------------------------------------------------------------
@@ -4648,6 +4740,54 @@ mod landing_tests {
         drop(room);
     }
 
+    /// `VICTORY_LOW_PRIVATE_WATCH`'s memory is write-watched: a landing there
+    /// is named by the kernel like the title's writes (both are kept: one
+    /// asking cannot tell them apart in a page), and the refresh then sends
+    /// only the title's: the page a landing alone wrote is the same in title
+    /// memory and the CPU side; the page the title wrote beside a landing,
+    /// or apart, goes up. (The card's own DMA writes are NOT named by the
+    /// kernel's watch -- MAX-LOWPRIVATE-1 s4b -- so a landing is declared
+    /// here, `note_landing`, as the land path does; this is that rule.)
+    #[test]
+    fn in_write_watched_memory_a_landing_is_named_but_only_the_title_s_bytes_go_up() {
+        use windows_sys::Win32::System::Memory as mem;
+        const PAGES: usize = 6;
+        // SAFETY (the block): memory of the test's own, `PAGES` kernel pages.
+        unsafe {
+            let title = mem::VirtualAlloc(std::ptr::null(), PAGES * KERNEL_PAGE, mem::MEM_RESERVE | mem::MEM_COMMIT | 0x20_0000, mem::PAGE_READWRITE) as usize;
+            assert_ne!(title, 0);
+            std::ptr::write_bytes(title as *mut u8, 7, PAGES * KERNEL_PAGE);
+            let mut side = vec![7u8; PAGES * KERNEL_PAGE];
+            let copy = Shadow::unbacked(title as u64, side.as_mut_ptr(), side.len() as u64, true);
+            mem::ResetWriteWatch(title as *const _, PAGES * KERNEL_PAGE);
+            // The landing of pages 1-3: the same bytes into title memory and
+            // the CPU side (as the land path puts them).
+            copy.note_landing(KERNEL_PAGE, 4 * KERNEL_PAGE);
+            for page in 1..4 {
+                ((title + page * KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
+                side[page * KERNEL_PAGE + 5] = 9;
+            }
+            // The title: beside the landing in page 2, and in page 5.
+            ((title + 2 * KERNEL_PAGE + 9) as *mut u8).write_volatile(8);
+            ((title + 5 * KERNEL_PAGE) as *mut u8).write_volatile(8);
+            let mut found = [std::ptr::null_mut::<std::ffi::c_void>(); PAGES];
+            let (mut count, mut granularity) = (PAGES, 0u32);
+            assert_eq!(mem::GetWriteWatch(1, title as *const _, PAGES * KERNEL_PAGE, found.as_mut_ptr(), &mut count, &mut granularity), 0);
+            let named: Vec<usize> = found[..count].iter().map(|&a| (a as usize - title) / KERNEL_PAGE).collect();
+            assert_eq!(named, [1, 2, 3, 5], "the landing's pages and the title's are named alike");
+            for &page in &named {
+                copy.take_landed_in(title + page * KERNEL_PAGE, title + (page + 1) * KERNEL_PAGE, false);
+            }
+            let mut dirty = copy.take_dirty();
+            dirty.sort_unstable();
+            let part = |a: usize, b: usize| (a * KERNEL_PAGE, b * KERNEL_PAGE);
+            assert_eq!(super::joined(dirty), [part(2, 3), part(5, 6)], "only the pages with title bytes go up");
+            assert_eq!((side[2 * KERNEL_PAGE + 9], side[5 * KERNEL_PAGE]), (8, 8));
+            drop(copy);
+            mem::VirtualFree(title as *mut _, 0, mem::MEM_RELEASE);
+        }
+    }
+
     /// A small random source (xorshift), seeded.
     struct Dice(u64);
 
@@ -7296,8 +7436,10 @@ impl Shadow {
     /// dirty run is copied from, and the offset of the copy's first byte in
     /// it. `None`: the run goes through the submission's memory as before.
     #[inline]
-    pub(crate) fn card_l0_dma(&self) -> Option<(&ID3D12Resource, u64)> {
-        self.card.as_ref()?.l0_dma.as_ref().map(|l0| (&l0.buffer, l0.bias))
+    pub(crate) fn card_l0_dma(&self) -> Option<(ID3D12Resource, u64)> {
+        let l0 = self.card.as_ref()?.l0_dma.as_ref()?;
+        let slot = l0.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref().map(|s| (s.buffer.clone(), l0.bias))
     }
 
     /// Whether a dirty run `[from, to)` (offsets in the copy) may go straight
@@ -7318,8 +7460,12 @@ impl Shadow {
         let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else {
             return false;
         };
+        // Let go ([`l0_dma_let_go`]) when the title memory goes back to views:
+        // no new direct send (the CPU's side goes up as before). The heap stays
+        // for a submission already laid out until its flights finish.
+        let has_heap = !l0.gone.load(Ordering::Relaxed);
         l0_run_allowed(
-            true,
+            has_heap,
             l0.allow_uav,
             self.changes_only.load(Ordering::Relaxed),
             send_changed(),

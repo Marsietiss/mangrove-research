@@ -520,8 +520,9 @@ impl Own {
             if let Some((l0, bias)) = shadow.card_l0_dma() {
                 for &(a, n) in &copy.l0_runs {
                     // SAFETY: live heap-placed buffer over the title buffer's
-                    // memory; the run lies inside the buffer.
-                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, l0, bias + a as u64, n as u64) };
+                    // memory; the run lies inside the buffer. The heap stays
+                    // until this submission's flights finish (`l0_dma_let_go`).
+                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &l0, bias + a as u64, n as u64) };
                 }
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
