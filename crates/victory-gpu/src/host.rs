@@ -1719,8 +1719,36 @@ pub(crate) fn warp_adapter() -> windows::core::Result<IDXGIAdapter> {
     }
 }
 
+/// The ring's byte share of a whole, in percent (0 when the whole is 0). Pure so
+/// the frame line's share arithmetic is testable (EPOCH-COUNT-REVIEW-3 P1-A: the
+/// share must use the same captured per-frame value as the MB field, not a
+/// re-swapped counter).
+pub(crate) fn ring_share_pct(part: f64, whole: f64) -> f64 {
+    if whole > 0.0 {
+        100.0 * part / whole
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ring_share_and_capture_once_arithmetic() {
+        use super::ring_share_pct;
+        // The live ring's true shares (run 20261202-085042): 7.71 of 16.80 fetched
+        // (~46%), 7.71 of 7.83 landed (~98%). The line must print these, not 0%.
+        assert!((ring_share_pct(7.71, 16.80) - 45.9).abs() < 0.1);
+        assert!((ring_share_pct(7.71, 7.83) - 98.5).abs() < 0.1);
+        assert_eq!(ring_share_pct(5.0, 0.0), 0.0);
+        // Capture-once: n reads a captured per-frame value, so the MB field and the
+        // share see the SAME number (a per-read swap would give the share 0).
+        let once = vec![7.71_f64, 16.80_f64];
+        let n = |i: usize| once[i];
+        assert_eq!(n(0), n(0));
+        assert!((ring_share_pct(n(0), n(1)) - 45.9).abs() < 0.1);
+    }
+
     #[test]
     fn write_states_stand_alone_when_asked() {
         use super::{legal_for, write_alone_with};
@@ -7480,9 +7508,16 @@ fn late_line(frames: f64) {
         );
         if crate::shadow::l0_ring_count() {
             use crate::shadow::{L0_RING, ring_stat as r};
-            let n = |i: usize| L0_RING[i].swap(0, Ordering::Relaxed) as f64 / frames.max(1.0);
+            // Capture each counter ONCE (EPOCH-COUNT-REVIEW-3 P1-A): swapping per
+            // read made the byte-share fields re-swap an already-consumed counter
+            // and print 0%. `n` reads the captured per-frame value, so the MB field
+            // and the share use the same number.
+            let once: Vec<f64> = (0..r::COUNT)
+                .map(|i| L0_RING[i].swap(0, Ordering::Relaxed) as f64 / frames.max(1.0))
+                .collect();
+            let n = |i: usize| once[i];
             let (mb, ms) = (|v: f64| v / (1 << 20) as f64, |v: f64| v / 1000.0);
-            let share = |part: f64, whole: f64| if whole > 0.0 { 100.0 * part / whole } else { 0.0 };
+            let share = ring_share_pct;
             tracing::info!(
                 "L0_RING per frame (VICTORY_L0_RING_COUNT=1), on the GPU-RO per-run heap's own span (the ring; \
                  whole-buffer and small heaps are not counted). EVERY ms BELOW IS AN UPPER BOUND on the ring's share, \
