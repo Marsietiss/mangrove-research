@@ -515,14 +515,17 @@ impl Own {
                 unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &self.memory.buffer, from, n as u64) };
             }
             // `VICTORY_LOW_L0_DMA`: straight from the title's memory. The run
-            // is still inside the copy, and the heap was opened for the
-            // buffer's whole length.
-            if let Some((l0, bias)) = shadow.card_l0_dma() {
+            // lies inside the opened span (`card_l0_dma_allows`), so its
+            // source offset is `bias + a - off` (not `bias + a`: a per-run
+            // heap does not start at the buffer's first byte).
+            if let Some((l0, bias, off)) = shadow.card_l0_dma() {
                 for &(a, n) in &copy.l0_runs {
-                    // SAFETY: live heap-placed buffer over the title buffer's
-                    // memory; the run lies inside the buffer. The heap stays
-                    // until this submission's flights finish (`l0_dma_let_go`).
-                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &l0, bias + a as u64, n as u64) };
+                    // SAFETY: live heap-placed buffer over the title memory's
+                    // span; the run lies inside that span, whose first byte is
+                    // at `bias` in the resource. The heap stays until this
+                    // submission's flights finish (`l0_dma_let_go`).
+                    let src = crate::shadow::l0_source_offset(bias, off, a);
+                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &l0, src, n as u64) };
                 }
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();

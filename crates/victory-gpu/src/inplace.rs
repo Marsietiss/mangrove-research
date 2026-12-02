@@ -750,7 +750,7 @@ fn hr<T>(result: &windows::core::Result<T>) -> String {
 
 /// A queue, a list and a fence of the probe's own on `device`: nothing of
 /// the host's submissions is touched.
-struct Rig {
+pub(crate) struct Rig {
     device: ID3D12Device,
     queue: ID3D12CommandQueue,
     allocator: ID3D12CommandAllocator,
@@ -770,7 +770,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    fn new(device: &ID3D12Device) -> windows::core::Result<Rig> {
+    pub(crate) fn new(device: &ID3D12Device) -> windows::core::Result<Rig> {
         // SAFETY: plain creation of objects of our own.
         unsafe {
             let queue: ID3D12CommandQueue =
@@ -803,7 +803,7 @@ impl Rig {
         }
     }
 
-    fn committed(&self, kind: D3D12_HEAP_TYPE, size: u64, state: D3D12_RESOURCE_STATES) -> windows::core::Result<ID3D12Resource> {
+    pub(crate) fn committed(&self, kind: D3D12_HEAP_TYPE, size: u64, state: D3D12_RESOURCE_STATES) -> windows::core::Result<ID3D12Resource> {
         let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
         let mut buffer: Option<ID3D12Resource> = None;
         // SAFETY: plain creation.
@@ -815,7 +815,7 @@ impl Rig {
     }
 
     /// What the GPU reads of `size` bytes of `resource` from `offset`.
-    fn fetch(&mut self, resource: &ID3D12Resource, offset: u64, size: usize) -> windows::core::Result<Vec<u8>> {
+    pub(crate) fn fetch(&mut self, resource: &ID3D12Resource, offset: u64, size: usize) -> windows::core::Result<Vec<u8>> {
         let back = self.committed(D3D12_HEAP_TYPE_READBACK, size as u64, D3D12_RESOURCE_STATE_COPY_DEST)?;
         // SAFETY: two live buffers, the range inside both.
         self.run(|list| unsafe { list.CopyBufferRegion(&back, 0, resource, offset, size as u64) })?;
@@ -1414,7 +1414,7 @@ pub(crate) fn tick() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Views as the runtime tells them: a range inside one view, or over
@@ -1541,8 +1541,14 @@ mod tests {
             }
             assert!(private_whole(base, 2 * K64), "the first run alone is whole");
             assert!(private_whole(base + 2 * K64, 2 * K64), "the second run alone is whole");
-            let spans = private_whole(base, 4 * K64);
-            eprintln!("DIAGNOSTIC private_whole spans two adjacent private write-watched runs of one reservation: {spans}");
+            // Asserts the premise, not a print: one VirtualQuery does not
+            // span two allocations. A host change that made it span them
+            // would flip the L0 per-run fallback's need for no gain, and
+            // this line must then be revisited, not pass silently.
+            assert!(
+                !private_whole(base, 4 * K64),
+                "a span over two adjacent private runs is not one region (private_whole refuses it)"
+            );
             mem::VirtualFree(base as *mut _, 0, mem::MEM_RELEASE);
         }
     }
@@ -1589,19 +1595,20 @@ mod tests {
                 assert_eq!(at, base + a * K64);
             }
             fill(base as *mut u8, 4 * K64, 9);
-            // Open directly (bypassing `private_whole`) over the whole span.
+            // Open directly (bypassing `private_whole`) over the whole span:
+            // MUST be refused, so the L0 fallback's premise is asserted, not
+            // printed (a host change would otherwise flip it silently).
             match open(&device, From::Part(base, 4 * K64)) {
                 Ok(heap) => {
-                    let buffer = place(&device, &heap, 0, 4 * K64 as u64).expect("a buffer over the heap");
-                    let mut rig = Rig::new(&device).unwrap();
-                    let got = rig.fetch(&buffer, 0, 4 * K64).unwrap();
-                    assert!(same(base as *const u8, &got), "the GPU reads both runs' bytes");
-                    eprintln!("DIAGNOSTIC OpenExistingHeapFromAddress1 ACCEPTS two adjacent private runs (GPU reads both)");
-                    drop(buffer);
                     drop(heap);
+                    panic!("OpenExistingHeapFromAddress1 accepted a span over two adjacent private runs; the L0 per-run fallback's premise changed");
                 }
                 Err(e) => {
-                    eprintln!("DIAGNOSTIC OpenExistingHeapFromAddress1 REFUSES two adjacent private runs: {e}");
+                    assert_eq!(
+                        e.code().0 as u32,
+                        0x8007_0057,
+                        "MUST FAIL if the host stops refusing a span over two private runs with the invalid-parameter code: {e}"
+                    );
                 }
             }
             mem::VirtualFree(base as *mut _, 0, mem::MEM_RELEASE);
@@ -1972,5 +1979,145 @@ mod tests {
         assert_eq!(cover(base, K64), Cover::Run(section, 0));
         views_gone(base, K64);
         assert_eq!(cover(base, K64), Cover::None);
+    }
+/// T6 (a pin, REFUTE B P1-4): while a heap opened on a private
+    /// write-watched run stands, the runtime's release (as `back` calls it)
+    /// fails with the invalid-parameter code; the restore keeps the run
+    /// private with its bytes; once the heap is gone the release goes. Pins
+    /// the restore path of the open/let-go race (the title's remap is
+    /// skipped and retried, no bytes lost).
+    #[test]
+    fn a_heap_open_on_a_private_run_refuses_the_free_and_the_restore_keeps_it() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp() else { return };
+        if device.cast::<ID3D12Device13>().is_err() {
+            return;
+        }
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: a placeholder of ours with one private write-watched part.
+        unsafe {
+            let base = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                std::ptr::null(),
+                2 * K64,
+                mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                mem::PAGE_NOACCESS,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            assert_ne!(base, 0);
+            assert_ne!(mem::VirtualFree(base as *mut c_void, K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER), 0);
+            let at = mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                base as *const c_void,
+                K64,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | mem::MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+                std::ptr::null_mut(),
+                0,
+            ) as usize;
+            assert_eq!(at, base);
+            fill(base as *mut u8, K64, 5);
+            let placed = place_part(&device, base as u64, K64 as u64).expect("a heap on the private part");
+            // back()'s release under the standing heap (it lets the heap go
+            // first, `l0_dma_let_go`; here it stands): refused with 87.
+            assert_eq!(
+                mem::VirtualFree(base as *mut c_void, K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER),
+                0,
+                "MUST FAIL: a release under a standing heap is refused"
+            );
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(87), "error 87, as back() sees it");
+            // The heap goes (as let_go takes it), then back()'s restore:
+            // read-write again, the run private with its bytes.
+            drop(placed);
+            let mut old = 0;
+            let restored = (0..500).any(|_| {
+                let done = mem::VirtualProtect(base as *const c_void, K64, mem::PAGE_READWRITE, &mut old) != 0;
+                if !done {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                done
+            });
+            assert!(restored, "the restore goes once the heap is gone");
+            let want: Vec<u8> = (0..K64).map(|i| (i as u8).wrapping_mul(31).wrapping_add(5)).collect();
+            assert!(same(base as *const u8, &want), "the restore keeps the run private with its bytes");
+            let gone = (0..500).any(|_| {
+                let done =
+                    mem::VirtualFree(base as *mut c_void, K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER) != 0;
+                if !done {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                done
+            });
+            assert!(gone, "the release goes once the heap is gone");
+            mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
+        }
+    }
+
+    /// T10 (REFUTE A P1-3): the write watch still names CPU-written pages
+    /// after a heap opens on a SUB-SPAN of the same allocation (off > 0): a
+    /// page outside the heap and a page inside the opened run are both named.
+    /// MUST FAIL if the watch goes silent after the open (the dangerous
+    /// stale-geometry case). The GPU half is the card's: a GPU
+    /// `CopyBufferRegion` into the run names nothing there (MEASURED, card
+    /// row 3), why landings are declared (PB-19); WARP implements copies on
+    /// the CPU, so its count is reported, not asserted.
+    #[test]
+    fn warp_write_watch_still_names_pages_after_a_heap_open() {
+        use windows_sys::Win32::System::Memory::{GetWriteWatch, ResetWriteWatch};
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp() else { return };
+        if device.cast::<ID3D12Device13>().is_err() {
+            return;
+        }
+        // SAFETY: a private write-watched allocation of ours, 128 KiB.
+        unsafe {
+            let base = mem::VirtualAlloc(
+                std::ptr::null(),
+                2 * K64,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+            ) as usize;
+            assert_ne!(base, 0);
+            // A heap on the SECOND half only (a sub-span, as the per-run open).
+            let placed = place_part(&device, (base + K64) as u64, K64 as u64).expect("a heap on the second half");
+            let mut found = vec![std::ptr::null_mut::<c_void>(); 2 * K64 / 4096];
+            let (mut count, mut granularity) = (found.len(), 0u32);
+            assert_eq!(ResetWriteWatch(base as *const c_void, 2 * K64), 0);
+            (base as *mut u8).write_volatile(0x11); // outside the heap
+            ((base + K64) as *mut u8).write_volatile(0x22); // inside the opened run
+            assert_eq!(
+                GetWriteWatch(0, base as *const c_void, 2 * K64, found.as_mut_ptr(), &mut count, &mut granularity),
+                0,
+                "the watch answers, the heap standing"
+            );
+            let named: Vec<usize> = found[..count].iter().map(|&a| a as usize).collect();
+            assert!(named.contains(&base), "MUST FAIL if the watch goes silent after the open: a CPU page outside the heap");
+            assert!(
+                named.contains(&(base + K64)),
+                "MUST FAIL if the watch goes silent after the open: a CPU page inside the opened run"
+            );
+            // A GPU (WARP: CPU-implemented) copy into the opened run.
+            let mut rig = Rig::new(&device).unwrap();
+            assert_eq!(ResetWriteWatch(base as *const c_void, 2 * K64), 0);
+            rig.store(&placed.buffer, placed.bias + 4096, &[0x3c; 256]).unwrap();
+            let (mut count, mut granularity) = (found.len(), 0u32);
+            let answered =
+                GetWriteWatch(0, base as *const c_void, 2 * K64, found.as_mut_ptr(), &mut count, &mut granularity) == 0;
+            eprintln!(
+                "write watch after a GPU copy on the software adapter: {} pages (a card's own DMA names none)",
+                if answered { count.to_string() } else { "no answer".into() }
+            );
+            drop(placed);
+            drop(rig);
+            let gone = (0..500).any(|_| {
+                let done = mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) != 0;
+                if !done {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                done
+            });
+            assert!(gone, "the heap lets go");
+        }
     }
 }

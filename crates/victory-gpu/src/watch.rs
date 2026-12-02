@@ -757,7 +757,7 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
 mod lowprivate;
 pub use lowprivate::{title_memory_low_private, title_memory_low_private_gone, title_memory_low_private_let_go, title_memory_low_private_run};
 pub(crate) use lowprivate::line as low_private_line;
-pub(crate) use lowprivate::{run_covering, runs_in};
+pub(crate) use lowprivate::runs_in;
 
 /// `VICTORY_LOW_L0_DMA`: right before a heap is opened on title memory
 /// `[start, start + len)` ([`crate::inplace::place_part`]), restore

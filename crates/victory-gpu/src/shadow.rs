@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
+use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
 
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
@@ -1026,8 +1026,20 @@ pub(crate) const L0_RUN_MIN: usize = 512;
 /// Whether `VICTORY_LOW_L0_DMA=1` was given (read once: it changes how
 /// copies are sent, so not while the title runs).
 pub(crate) fn low_l0_dma() -> bool {
+    #[cfg(test)]
+    if let Some(on) = L0_IN_TEST.get() {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_LOW_L0_DMA").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`low_l0_dma`] for this thread, whatever the variable says
+    /// (the `ASK_FLUSH_IN_TEST` pattern: the switch is a process-wide
+    /// `OnceLock`, so a test cannot set it any other way).
+    pub(crate) static L0_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 victory_core::launch_var!("VICTORY_LOW_L0_DMA", "", "Send a card copy's large dirty runs straight from the title's own memory to the card (needs private, unguarded title memory; default off)");
@@ -1048,6 +1060,14 @@ pub(crate) struct L0Dma {
     gone: AtomicBool,
     /// Bytes from the buffer's first byte to the title memory's first.
     pub(crate) bias: u64,
+    /// Bytes from the buffer's first byte to the opened span's first: 0 when
+    /// the heap covers the buffer whole, the chosen run's offset for a
+    /// per-run fallback heap ([`try_open_low_l0_dma_on`]).
+    pub(crate) off: u64,
+    /// Bytes of the buffer the heap covers: the whole buffer, or one run.
+    /// Only runs inside `[off, off + span_len)` may go straight
+    /// ([`l0_run_allowed`]).
+    pub(crate) span_len: u64,
     /// The resource is shader-writable: the heap is opened only if some part
     /// is GPU read-only, and only those subranges go straight (the per-run
     /// gate [`l0_run_allowed`]); kept so the gate can tell.
@@ -1070,6 +1090,37 @@ pub(crate) static L0_DMA_STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4
 /// or the host said no): the answer to "how much could ever take this".
 pub(crate) static L0_OPENED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
+/// The whole-buffer open refused, so the per-run fallback was tried.
+pub(crate) const L0_TRIED: usize = 0;
+/// No noted private run inside the buffer has a GPU-read-only piece of
+/// [`L0_DMA_MIN`] bytes: nothing to open.
+pub(crate) const L0_NO_CANDIDATE: usize = 1;
+/// A candidate was picked but its run was gone by the open (the placeholder
+/// vs a run going back to views): fail-closed, the copy path.
+pub(crate) const L0_WRONG_RUN: usize = 2;
+/// A candidate was picked and the host refused the heap.
+pub(crate) const L0_HOST_REFUSED: usize = 3;
+/// A per-run heap opened.
+pub(crate) const L0_RUN_OPENED: usize = 4;
+/// A run was laid out to go straight but the heap was gone when the
+/// submission was recorded: it went the CPU way on the next refresh (never a
+/// silent skip).
+pub(crate) const L0_NO_SLOT: usize = 5;
+/// [`L0_TRIED`] and the rest, since the start: the fallback's answer to "why
+/// is L0_DMA zero" (switch off, no run, no GPU-RO piece, a wrong run, the
+/// host).
+pub(crate) static L0_FALLBACK: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// Let-gos of a heap, and the ones that timed out waiting for the card, since
+/// the start.
+pub(crate) static L0_LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Submissions whose direct runs are laid out but not yet recorded
+/// ([`crate::host::send`]): `l0_dma_let_go` marks the heap gone and waits for
+/// this to reach 0 before it samples the flights to wait for, so a run laid
+/// out against the heap is counted in them. Decremented when the submission
+/// is recorded, or when a prepared submission is dropped without one.
+pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
+
 /// Opens a heap on title memory `[start, start + len)` for
 /// [`low_l0_dma`], if the switch is on, the range is in the 32-bit graphics
 /// reservation (`start < 4 GiB`: never the 64-bit copy-back heaps, which are
@@ -1080,10 +1131,14 @@ pub(crate) static L0_OPENED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// hardened gate routes only its GPU-read-only subranges straight
 /// ([`l0_run_allowed`], [`range_is_gpu_readonly`]). It is opened only if some
 /// part is GPU-RO ([`buffer_has_gpu_ro`]), so a heap is never locked into the
-/// PC's memory for a buffer no run of which could take the path. Before the
-/// open, [`crate::watch::prepare_for_l0_dma`] restores read-write on any stale
-/// write-guard read-only page inside the range, so one `VirtualQuery` sees it
-/// whole (a read-only page splits the region and `private_whole` refuses).
+/// PC's memory for a buffer no run of which could take the path. When the
+/// whole buffer cannot be opened (the substrate's one allocation per mapping
+/// call), [`try_open_low_l0_dma_on`] opens one heap on the largest eligible
+/// private run instead. Before the open, [`crate::watch::prepare_for_l0_dma`]
+/// restores read-write on any stale write-guard read-only page inside the
+/// range, so one `VirtualQuery` sees it whole (a read-only page splits the
+/// region and `private_whole` refuses); a page inside a noted private run is
+/// left read-only (a run going back to views keeps its guard).
 fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
     if !low_l0_dma() || len < L0_DMA_MIN || start >= (1 << 32) {
         return None;
@@ -1091,9 +1146,28 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
     if allow_uav && !buffer_has_gpu_ro(start, len) {
         return None;
     }
-    crate::watch::prepare_for_l0_dma(start, len);
     let host = host()?;
-    match crate::inplace::place_part(&host.device, start, len) {
+    try_open_low_l0_dma_on(&host.device, start, len, allow_uav)
+}
+
+/// [`try_open_low_l0_dma`] on `device` (the host's in production, the
+/// software adapter in the tests): the whole buffer first, then one heap on
+/// the largest eligible private run.
+///
+/// The whole-buffer open is byte-identical to the old path (off 0, span the
+/// buffer). It refuses when `xmem::lowprivate::make` showed the buffer
+/// through several private allocations, one per mapping call: the host
+/// refuses a span over two allocations even when they are adjacent
+/// (`warp_opens_a_heap_over_two_adjacent_private_runs`). Then the per-run
+/// fallback: the candidates are the noted private runs
+/// ([`crate::watch::runs_in`]) intersected with the buffer's GPU-read-only
+/// pieces (the whole buffer for a non-shader-writable one), each at least
+/// [`L0_DMA_MIN`]; the largest wins, the lowest address on a tie. One heap
+/// per buffer, fail-closed (`None`) when there is no candidate or the chosen
+/// run changed.
+fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
+    crate::watch::prepare_for_l0_dma(start, len);
+    match crate::inplace::place_part(device, start, len) {
         Ok(placed) => {
             crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} L0 DMA source"));
             L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
@@ -1102,20 +1176,134 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
                 start = format_args!("{start:#x}"),
                 len,
                 bias = placed.bias,
+                off = 0u64,
+                span_len = len,
+                whole = true,
                 "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on the title memory of a card copy; its dirty runs go straight to the card"
             );
-            Some(L0Dma { slot: Mutex::new(Some(L0Slot { heap: placed.heap, buffer: placed.buffer })), gone: AtomicBool::new(false), bias: placed.bias, allow_uav })
+            Some(L0Dma {
+                slot: Mutex::new(Some(L0Slot { heap: placed.heap, buffer: placed.buffer })),
+                gone: AtomicBool::new(false),
+                bias: placed.bias,
+                off: 0,
+                span_len: len,
+                allow_uav,
+            })
         }
-        Err(why) => {
-            tracing::debug!(
-                start = format_args!("{start:#x}"),
-                len,
-                refused_by_host = why.is_some(),
-                "L0 DMA not opened: the title memory is not private memory committed whole (guarded, a view, or the host refused); its CPU side goes up as before"
-            );
-            None
+        Err(whole) => {
+            L0_FALLBACK[L0_TRIED].fetch_add(1, Ordering::Relaxed);
+            let Some((cand_start, cand_len)) = l0_candidates(start, len, allow_uav) else {
+                L0_FALLBACK[L0_NO_CANDIDATE].fetch_add(1, Ordering::Relaxed);
+                tracing::debug!(
+                    start = format_args!("{start:#x}"),
+                    len,
+                    refused_by_host = whole.is_some(),
+                    "L0 DMA not opened: the buffer is not private memory committed whole and has no GPU-read-only private run of 16 MiB; its CPU side goes up as before"
+                );
+                return None;
+            };
+            // The candidate's own run: a candidate that went back to views
+            // between the pick and the open refuses here (fail-closed).
+            crate::watch::prepare_for_l0_dma(cand_start, cand_len);
+            match crate::inplace::place_part(device, cand_start, cand_len) {
+                Ok(placed) => {
+                    crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} run {cand_start:#x} L0 DMA source"));
+                    L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
+                    L0_OPENED[1].fetch_add(cand_len, Ordering::Relaxed);
+                    L0_FALLBACK[L0_RUN_OPENED].fetch_add(1, Ordering::Relaxed);
+                    tracing::info!(
+                        start = format_args!("{start:#x}"),
+                        len,
+                        bias = placed.bias,
+                        off = cand_start - start,
+                        span_len = cand_len,
+                        run_base = format_args!("{cand_start:#x}"),
+                        whole = false,
+                        "L0 DMA (VICTORY_LOW_L0_DMA=1): a heap on one GPU-read-only private run of a card copy (the buffer is not one allocation); its dirty runs inside that span go straight to the card"
+                    );
+                    Some(L0Dma {
+                        slot: Mutex::new(Some(L0Slot { heap: placed.heap, buffer: placed.buffer })),
+                        gone: AtomicBool::new(false),
+                        bias: placed.bias,
+                        off: cand_start - start,
+                        span_len: cand_len,
+                        allow_uav,
+                    })
+                }
+                Err(None) => {
+                    L0_FALLBACK[L0_WRONG_RUN].fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(
+                        start = format_args!("{start:#x}"),
+                        len,
+                        run_base = format_args!("{cand_start:#x}"),
+                        span_len = cand_len,
+                        "L0 DMA not opened: the chosen private run is no longer private memory committed whole (it went back to views); its CPU side goes up as before"
+                    );
+                    None
+                }
+                Err(Some(why)) => {
+                    L0_FALLBACK[L0_HOST_REFUSED].fetch_add(1, Ordering::Relaxed);
+                    tracing::debug!(
+                        start = format_args!("{start:#x}"),
+                        len,
+                        run_base = format_args!("{cand_start:#x}"),
+                        span_len = cand_len,
+                        error = %why,
+                        "L0 DMA not opened: the host refused the heap on the private run; its CPU side goes up as before"
+                    );
+                    None
+                }
+            }
         }
     }
+}
+
+/// [`try_open_low_l0_dma_on`]'s per-run candidate: the largest intersection
+/// of a noted private run ([`crate::watch::runs_in`]) with a GPU-read-only
+/// piece of the buffer ([`crate::memclass::pieces`]; the whole buffer when it
+/// is not shader-writable), at least [`L0_DMA_MIN`] bytes; the lowest address
+/// on a tie (first-max, for determinism). `None`: nothing eligible.
+fn l0_candidates(start: u64, len: u64, allow_uav: bool) -> Option<(u64, u64)> {
+    let runs = crate::watch::runs_in(start, len);
+    if runs.is_empty() {
+        return None;
+    }
+    let spans: Vec<(u64, u64)> = if allow_uav {
+        crate::memclass::pieces(start, len)
+            .into_iter()
+            .filter(|&(_, _, class)| class == crate::memclass::GPU_RO)
+            .map(|(a, b, _)| (a, b - a))
+            .collect()
+    } else {
+        vec![(start, len)]
+    };
+    let mut best: Option<(u64, u64)> = None;
+    for (r0, rlen) in runs {
+        let r1 = r0.saturating_add(rlen);
+        for &(s0, slen) in &spans {
+            let a = r0.max(s0);
+            let b = r1.min(s0.saturating_add(slen));
+            let n = b.saturating_sub(a);
+            if b <= a || n < L0_DMA_MIN {
+                continue;
+            }
+            // First-max: a later candidate wins only when strictly larger.
+            if best.is_none_or(|(_, bn)| n > bn) {
+                best = Some((a, n));
+            }
+        }
+    }
+    best
+}
+
+/// Where a copy run at buffer offset `a` reads in the placed resource: the
+/// resource's byte 0 is the title memory at `aligned(span_start)`, so the
+/// run's source offset is `bias + a - off`, NOT `bias + off + a` (that is
+/// `2 * off` too high; with a per-run heap `off` is not 0). `a >= off` is the
+/// containment gate's guarantee ([`l0_run_allowed`]), so no underflow. One
+/// pure function, used by the production record path and by its test.
+pub(crate) fn l0_source_offset(bias: u64, off: u64, a: usize) -> u64 {
+    bias + a as u64 - off
 }
 
 /// [`Shadow::card_l0_dma_allows`]'s rule, pure for its test: a run may go
@@ -1134,6 +1322,10 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
 /// rule (no UAV resource, no declared write). `changes_only` / `send_changed`
 /// refuse either way: the page-level write watch cannot tell an `X -> Y -> X`
 /// store, so a copy sending only changed dwords would keep a stale value.
+///
+/// The run must also lie inside the heap's span `[off, off + span_len)`:
+/// GPU-RO is necessary, not sufficient (PB-12). A GPU-RO run outside the
+/// span goes as pairs; refusing it is not a violation.
 #[allow(clippy::too_many_arguments)]
 fn l0_run_allowed(
     has_heap: bool,
@@ -1145,6 +1337,8 @@ fn l0_run_allowed(
     from: usize,
     to: usize,
     len: u64,
+    off: u64,
+    span_len: u64,
 ) -> bool {
     has_heap
         && !changes_only
@@ -1152,6 +1346,8 @@ fn l0_run_allowed(
         && (gpu_ro || (!allow_uav && !written))
         && from < to
         && (to as u64) <= len
+        && (from as u64) >= off
+        && (to as u64) <= off.saturating_add(span_len)
 }
 
 /// Whether the title's protection for `[start + from, start + to)` says the
@@ -1223,6 +1419,7 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     if marked.is_empty() {
         return 0;
     }
+    L0_LET_GO[0].fetch_add(1, Ordering::Relaxed);
     let n = marked.len() as u64;
     let (started, _) = crate::host::submissions();
     let target = started.saturating_add(crate::queue::queued());
@@ -7488,14 +7685,23 @@ impl Shadow {
         self.changed(from, to);
     }
 
-    /// `VICTORY_LOW_L0_DMA`: the heap over this copy's title memory, where a
-    /// dirty run is copied from, and the offset of the copy's first byte in
-    /// it. `None`: the run goes through the submission's memory as before.
+    /// `VICTORY_LOW_L0_DMA`: the heap buffer over this copy's title memory,
+    /// where a dirty run is copied from, the offset of the heap span's first
+    /// byte in it ([`L0Dma::bias`]), and the offset of that span in the copy
+    /// ([`L0Dma::off`]). `None`: the run goes through the submission's memory
+    /// as before.
     #[inline]
-    pub(crate) fn card_l0_dma(&self) -> Option<(ID3D12Resource, u64)> {
+    pub(crate) fn card_l0_dma(&self) -> Option<(ID3D12Resource, u64, u64)> {
         let l0 = self.card.as_ref()?.l0_dma.as_ref()?;
         let slot = l0.slot.lock().unwrap_or_else(|e| e.into_inner());
-        slot.as_ref().map(|s| (s.buffer.clone(), l0.bias))
+        slot.as_ref().map(|s| (s.buffer.clone(), l0.bias, l0.off))
+    }
+
+    /// Whether this copy has an L0 heap (`VICTORY_LOW_L0_DMA`): the gate
+    /// [`crate::host::send`] uses to count a submission that may lay runs out
+    /// against it ([`L0_IN_LAYOUT`]).
+    pub(crate) fn has_l0_dma(&self) -> bool {
+        self.card.as_ref().is_some_and(|c| c.l0_dma.is_some())
     }
 
     /// Whether a dirty run `[from, to)` (offsets in the copy) may go straight
@@ -7515,7 +7721,10 @@ impl Shadow {
     /// - for a run that is not GPU-RO, no shader write may ever have been
     ///   declared in the copy (belt and braces). A GPU-RO run is exempt: by
     ///   the console's contract shaders cannot write it, whatever was declared
-    ///   elsewhere in the buffer.
+    ///   elsewhere in the buffer;
+    /// - the run must lie inside the opened heap span `[off, off + span_len)`
+    ///   (the whole buffer, or one run of the per-run fallback). A GPU-RO run
+    ///   outside the span goes as pairs; refusing it is not a violation.
     #[inline]
     pub(crate) fn card_l0_dma_allows(&self, from: usize, to: usize) -> bool {
         let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else {
@@ -7539,6 +7748,8 @@ impl Shadow {
             from,
             to,
             self.len,
+            l0.off,
+            l0.span_len,
         )
     }
 
@@ -11893,16 +12104,16 @@ mod fox_zerocopy_tests {
     #[test]
     fn l0_dma_refuses_anything_a_shader_writes() {
         let ok = |allow_uav, changes_only, send_changed, written, gpu_ro| {
-            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, gpu_ro, 0, 4096, 1 << 20)
+            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, gpu_ro, 0, 4096, 1 << 20, 0, 1 << 20)
         };
         assert!(ok(false, false, false, false, false));
         assert!(!ok(true, false, false, false, false), "a shader-written buffer's non-GPU-RO run must not use the direct send (MUST FAIL)");
         assert!(!ok(false, true, false, false, false), "a copy keeping stores must not (an X->Y->X store is invisible)");
         assert!(!ok(false, false, true, false, false), "a copy sending changed dwords must not");
         assert!(!ok(false, false, false, true, false), "a copy with a declared shader write must not (non-GPU-RO run)");
-        assert!(!l0_run_allowed(false, false, false, false, false, false, 0, 4096, 1 << 20), "no heap, no direct send");
-        assert!(!l0_run_allowed(true, false, false, false, false, false, 4096, 4096, 1 << 20), "an empty run");
-        assert!(!l0_run_allowed(true, false, false, false, false, false, 0, (1 << 20) + 1, 1 << 20), "past the copy");
+        assert!(!l0_run_allowed(false, false, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20), "no heap, no direct send");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, 4096, 4096, 1 << 20, 0, 1 << 20), "an empty run");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, 0, (1 << 20) + 1, 1 << 20, 0, 1 << 20), "past the copy");
     }
 
     /// MUST FAIL on a build that keeps the blanket `allow_uav` refusal at the
@@ -11915,19 +12126,25 @@ mod fox_zerocopy_tests {
     #[test]
     fn l0_dma_routes_the_gpu_ro_subrange_of_a_shader_writable_buffer() {
         assert!(
-            l0_run_allowed(true, true, false, false, false, true, 0, 4096, 1 << 20),
+            l0_run_allowed(true, true, false, false, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
             "a GPU-RO run of a shader-writable buffer must go straight (MUST FAIL with the blanket allow_uav refusal)"
         );
         assert!(
-            l0_run_allowed(true, true, false, false, true, true, 0, 4096, 1 << 20),
+            l0_run_allowed(true, true, false, false, true, true, 0, 4096, 1 << 20, 0, 1 << 20),
             "a GPU-RO run cannot receive shader writes: a declared write elsewhere in the copy does not block it"
         );
         assert!(
-            !l0_run_allowed(true, true, false, false, false, false, 0, 4096, 1 << 20),
+            !l0_run_allowed(true, true, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "a non-GPU-RO run of a shader-writable buffer must not go straight (MUST FAIL if the GPU-RO gate is dropped)"
         );
-        assert!(!l0_run_allowed(true, true, true, false, false, true, 0, 4096, 1 << 20), "changes_only refuses even a GPU-RO run");
-        assert!(!l0_run_allowed(true, true, false, true, false, true, 0, 4096, 1 << 20), "send_changed refuses even a GPU-RO run");
+        assert!(
+            !l0_run_allowed(true, true, true, false, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "changes_only refuses even a GPU-RO run"
+        );
+        assert!(
+            !l0_run_allowed(true, true, false, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "send_changed refuses even a GPU-RO run"
+        );
     }
 
     /// `range_is_gpu_readonly` reads the title's own protection (memclass):
@@ -11948,5 +12165,465 @@ mod fox_zerocopy_tests {
         assert!(buffer_has_gpu_ro(base, 4 * mib), "the buffer has a GPU-RO part");
         assert!(!buffer_has_gpu_ro(base + 2 * mib, 2 * mib), "the WC-only buffer has none");
         crate::memclass::title_memory_protection_freed(base as usize, (4 * mib) as usize, true);
+    }
+}
+/// `VICTORY_LOW_L0_DMA`'s per-run heap on the substrate's one allocation per
+/// mapping call (ZEROCOPY-L0-PERRUN-1, T1-T7): the whole-buffer open first
+/// (byte-identical), then one heap on the largest eligible GPU-read-only
+/// private run, with the containment gate, the source offset, the let-go
+/// wait, and the fallback's counters. WARP (software adapter) and pure gates;
+/// no card, no game.
+#[cfg(test)]
+mod l0_dma_tests {
+    use super::*;
+    use std::ffi::c_void;
+    use std::time::{Duration, Instant};
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, ID3D12Device, ID3D12Device13,
+    };
+    use windows_sys::Win32::System::Memory as mem;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    const K64: usize = 64 << 10;
+    const MIB: usize = 1 << 20;
+    const MEM_WRITE_WATCH: u32 = 0x20_0000;
+
+    /// This thread's [`low_l0_dma`] on; put back when dropped.
+    struct On;
+
+    impl On {
+        fn set() -> On {
+            L0_IN_TEST.set(Some(true));
+            On
+        }
+    }
+
+    impl Drop for On {
+        fn drop(&mut self) {
+            L0_IN_TEST.set(None);
+        }
+    }
+
+    /// A WARP device with `ID3D12Device13` (the heap-open interface), or
+    /// `None`: the tests return quietly.
+    fn warp13() -> Option<ID3D12Device> {
+        let device = crate::inplace::tests::warp()?;
+        device.cast::<ID3D12Device13>().ok()?;
+        Some(device)
+    }
+
+    /// Bases below 4 GiB, which the L0 gate takes (the title's 32-bit
+    /// reservation), tried in order.
+    const LOW: [usize; 8] = [
+        0x3000_0000, 0x3800_0000, 0x4000_0000, 0x4800_0000, 0x5000_0000, 0x5800_0000, 0x6000_0000, 0x6800_0000,
+    ];
+
+    /// A placeholder reservation of `bytes` at a low base (0: the host would
+    /// not place one there).
+    fn reserve_low(bytes: usize) -> usize {
+        for base in LOW {
+            // SAFETY: a reservation of the test's own at a hint address.
+            let at = unsafe {
+                mem::VirtualAlloc2(
+                    GetCurrentProcess(),
+                    base as *const c_void,
+                    bytes,
+                    mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                    mem::PAGE_NOACCESS,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            } as usize;
+            if at == base {
+                return at;
+            }
+            if at != 0 {
+                // SAFETY: our reservation at another address.
+                unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+            }
+        }
+        0
+    }
+
+    /// `[at, at + bytes)` replaced by a private write-watched run (one
+    /// allocation), as `xmem::lowprivate::make` does per mapping call.
+    fn private_run(at: usize, bytes: usize) -> bool {
+        // SAFETY: inside our placeholder.
+        let made = unsafe {
+            mem::VirtualAlloc2(
+                GetCurrentProcess(),
+                at as *const c_void,
+                bytes,
+                mem::MEM_RESERVE | mem::MEM_COMMIT | mem::MEM_REPLACE_PLACEHOLDER | MEM_WRITE_WATCH,
+                mem::PAGE_READWRITE,
+                std::ptr::null_mut(),
+                0,
+            )
+        } as usize;
+        made == at
+    }
+
+    /// `count` adjacent private runs of `run` bytes in one low placeholder
+    /// reservation, each its own allocation and each noted as a substrate run
+    /// (0: the host said no). The buffer is `[base, base + count * run)`.
+    fn adjacent_runs(run: usize, count: usize) -> usize {
+        let base = reserve_low(run * count);
+        if base == 0 {
+            return 0;
+        }
+        for k in 0..count {
+            // Split the front piece off the remaining placeholder.
+            if k + 1 < count
+                // SAFETY: our placeholder, a part of it at the front.
+                && unsafe {
+                    mem::VirtualFree(
+                        (base + k * run) as *mut c_void,
+                        run,
+                        mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER,
+                    )
+                } == 0
+            {
+                // SAFETY: our reservation.
+                unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) };
+                return 0;
+            }
+            if !private_run(base + k * run, run) {
+                // SAFETY: our reservation.
+                unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) };
+                return 0;
+            }
+            crate::title_memory_low_private_run(base + k * run, run, true);
+        }
+        base
+    }
+
+    /// Forgets the runs of [`adjacent_runs`] and frees them once their heaps
+    /// are gone.
+    fn release(base: usize, run: usize, count: usize) {
+        for k in 0..count {
+            crate::title_memory_low_private_run(base + k * run, run, false);
+        }
+        // The heap lets go of the pages a moment after its last reference.
+        for _ in 0..500 {
+            // SAFETY: our reservation.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the runs did not go after their heaps were dropped");
+    }
+
+    /// A plain low private write-watched allocation of `bytes` (one
+    /// allocation), noted as a run; 0 if the host would not place it low.
+    fn one_run(bytes: usize) -> usize {
+        for base in LOW {
+            // SAFETY: an allocation of the test's own at a hint address.
+            let at = unsafe {
+                mem::VirtualAlloc(
+                    base as *const c_void,
+                    bytes,
+                    mem::MEM_RESERVE | mem::MEM_COMMIT | MEM_WRITE_WATCH,
+                    mem::PAGE_READWRITE,
+                )
+            } as usize;
+            if at == base && at < 1 << 32 {
+                crate::title_memory_low_private_run(at, bytes, true);
+                return at;
+            }
+            if at != 0 {
+                // SAFETY: ours.
+                unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+            }
+        }
+        0
+    }
+
+    /// T1 (REFUTE B P1-2): a 32 MiB buffer of two adjacent 16 MiB private
+    /// write-watched runs (one allocation each) refuses the whole-buffer heap
+    /// (`warp_opens_a_heap_over_two_adjacent_private_runs`); the per-run
+    /// fallback opens one heap on one run, and `L0_OPENED` counts its span.
+    /// MUST FAIL without the fallback (no heap at all).
+    #[test]
+    fn warp_opens_a_heap_over_one_private_run_when_the_whole_buffer_refuses() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let base = adjacent_runs(16 * MIB, 2);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        let opened = L0_FALLBACK[L0_RUN_OPENED].load(Ordering::Relaxed);
+        let bytes = L0_OPENED[1].load(Ordering::Relaxed);
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, (32 * MIB) as u64, false).unwrap_or_else(|| {
+            panic!("MUST FAIL without the per-run fallback: the whole 32 MiB buffer is two allocations the host refuses")
+        });
+        assert_eq!(
+            (l0.off, l0.span_len, l0.bias),
+            (0, (16 * MIB) as u64, 0),
+            "one run opens: the lowest of two equal candidates (first-max), its own page alignment"
+        );
+        assert!(L0_FALLBACK[L0_RUN_OPENED].load(Ordering::Relaxed) > opened, "a per-run heap is counted");
+        assert!(
+            L0_OPENED[1].load(Ordering::Relaxed) >= bytes + (16 * MIB) as u64,
+            "L0_OPENED counts the span opened, not the buffer"
+        );
+        drop(l0);
+        release(base, 16 * MIB, 2);
+    }
+
+    /// T1's refusal half and PB-11: a buffer whose runs are all under
+    /// `L0_DMA_MIN` (12 MiB each) opens nothing: fail-closed, the copy path.
+    /// MUST FAIL if a too-small run is taken.
+    #[test]
+    fn a_buffer_whose_runs_are_under_16mib_opens_nothing() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let base = adjacent_runs(12 * MIB, 2);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        let no_candidate = L0_FALLBACK[L0_NO_CANDIDATE].load(Ordering::Relaxed);
+        assert!(
+            try_open_low_l0_dma_on(&device, base as u64, (24 * MIB) as u64, false).is_none(),
+            "MUST FAIL if a 12 MiB run is opened (16 MiB is the floor: opening locks the range into RAM)"
+        );
+        assert!(L0_FALLBACK[L0_NO_CANDIDATE].load(Ordering::Relaxed) > no_candidate, "counted as no candidate");
+        release(base, 12 * MIB, 2);
+    }
+
+    /// T2 (PB-12): only a run inside the opened span goes straight. With a
+    /// 48 MiB buffer, a heap span of `[16 MiB, 32 MiB)`, a run before or past
+    /// the span is refused (the "past" run is a real containment case, not one
+    /// already refused by `to <= len`), and one inside passes. Positive
+    /// control: a whole-buffer span (off 0, span_len = len) admits them all.
+    #[test]
+    fn l0_run_allowed_refuses_a_run_outside_the_opened_span() {
+        let len = 48u64 << 20;
+        let (off, span) = (16u64 << 20, 16u64 << 20);
+        let allows = |from: usize, to: usize| {
+            l0_run_allowed(true, true, false, false, false, true, from, to, len, off, span)
+        };
+        assert!(!allows(0, 4096), "MUST FAIL if containment is dropped: a run before the span");
+        assert!(
+            !allows((32 << 20) as usize, (32 << 20) as usize + 4096),
+            "MUST FAIL if containment is dropped: a run past the span"
+        );
+        assert!(allows((off + 4096) as usize, (off + 8192) as usize), "a GPU-RO run inside the span goes straight");
+        // Positive control: the whole-buffer rule (off 0, span_len = len).
+        assert!(l0_run_allowed(true, true, false, false, false, true, 4096, 8192, len, 0, len));
+        assert!(l0_run_allowed(
+            true,
+            true,
+            false,
+            false,
+            false,
+            true,
+            (32 << 20) as usize,
+            (32 << 20) as usize + 4096,
+            len,
+            0,
+            len
+        ));
+    }
+
+    /// T4 (REFUTE B P2-2): with a whole-buffer heap (off 0, span_len = len)
+    /// the new gate is EXACTLY the old rule, over every boolean combination
+    /// and a grid of (from, to, len). MUST FAIL if the span terms change the
+    /// whole-buffer answer.
+    #[test]
+    fn the_span_rule_is_exactly_the_old_rule_for_a_whole_buffer_heap() {
+        fn old(
+            has_heap: bool,
+            allow_uav: bool,
+            changes_only: bool,
+            send_changed: bool,
+            written: bool,
+            gpu_ro: bool,
+            from: usize,
+            to: usize,
+            len: u64,
+        ) -> bool {
+            has_heap
+                && !changes_only
+                && !send_changed
+                && (gpu_ro || (!allow_uav && !written))
+                && from < to
+                && (to as u64) <= len
+        }
+        let lens = [4096u64, 1 << 20, 2 << 20];
+        let edges = [0usize, 1, 4096, 1 << 20, 2 << 20];
+        for bits in 0..64u32 {
+            let b = |k: u32| bits >> k & 1 == 1;
+            for &len in &lens {
+                for &from in &edges {
+                    for &to in &edges {
+                        assert_eq!(
+                            l0_run_allowed(b(0), b(1), b(2), b(3), b(4), b(5), from, to, len, 0, len),
+                            old(b(0), b(1), b(2), b(3), b(4), b(5), from, to, len),
+                            "bits {bits:06b}, from {from}, to {to}, len {len}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// T4's runtime positive control: a buffer of ONE private write-watched
+    /// allocation opens whole (off 0, span_len = len), as before.
+    #[test]
+    fn warp_opens_a_whole_private_buffer_with_off_zero() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = 20 * MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, false).expect("a whole private buffer opens");
+        assert_eq!((l0.off, l0.span_len), (0, bytes as u64), "the whole-buffer open is off 0, span the buffer");
+        assert_eq!(l0.bias, 0);
+        drop(l0);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                crate::title_memory_low_private_run(base, bytes, false);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go after its heap was dropped");
+    }
+
+    /// T3 (REFUTE B P1-1, the P0-1 must-fail): a 32 MiB buffer whose GPU-RO
+    /// span is the SECOND 16 MiB run (off = 16 MiB, not 0). EVERY byte of the
+    /// whole buffer holds a distinct per-word pattern; a multi-page run
+    /// inside the span is copied at the PRODUCTION offset
+    /// ([`l0_source_offset`]) and every byte compared with the title's. MUST
+    /// FAIL on any wrong off/bias (the old `bias + off + a` reads 2*off past
+    /// the run, out of the placed span). A dirty-page count is not byte
+    /// equality.
+    #[test]
+    fn warp_direct_copy_from_a_sub_span_heap_is_byte_exact() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let base = adjacent_runs(16 * MIB, 2);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        // Only the second run is GPU read only: the pick must be it (off 16 MiB).
+        crate::memclass::title_memory_protection(base + 16 * MIB, 16 * MIB, 0x1000, 0, false, false);
+        // Every 8-byte word of the WHOLE buffer gets a pattern of its offset.
+        for w in 0..(32 * MIB / 8) {
+            // SAFETY: committed memory of the runs.
+            unsafe { ((base as *mut u64).add(w)).write_volatile((w as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) };
+        }
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, (32 * MIB) as u64, true)
+            .expect("MUST FAIL without the per-run fallback: the GPU-RO run is a candidate");
+        assert_eq!(
+            (l0.off, l0.span_len, l0.bias),
+            ((16 * MIB) as u64, (16 * MIB) as u64, 0),
+            "the SECOND run (the GPU-RO one), off 16 MiB"
+        );
+        let a = 16 * MIB + 0x8000;
+        let n = 0x6000;
+        let src = l0_source_offset(l0.bias, l0.off, a);
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let slot = l0.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let buffer = &slot.as_ref().expect("the heap stands").buffer;
+        let got = rig.fetch(buffer, src, n).expect("a copy from the placed run at the production offset");
+        // SAFETY: committed title memory, the run inside it.
+        let want = unsafe { std::slice::from_raw_parts((base + a) as *const u8, n) };
+        assert!(got == want, "MUST FAIL on a wrong off/bias: every byte of a multi-page run");
+        assert_eq!(src, 0x8000, "bias + a - off, NOT bias + off + a");
+        assert_ne!(src, l0.bias + l0.off + a as u64, "the old formula is 2*off too high");
+        // SAFETY: committed title memory, one page further on.
+        let shifted = unsafe { std::slice::from_raw_parts((base + a + 4096) as *const u8, n) };
+        assert!(got != shifted, "a page-shifted read is distinguishable: every byte of the pattern is the offset's");
+        drop(slot);
+        drop(l0);
+        drop(rig);
+        crate::memclass::title_memory_protection_freed(base + 16 * MIB, 16 * MIB, true);
+        release(base, 16 * MIB, 2);
+    }
+
+    /// T5 (a pin, REFUTE B P2-3): the run holding a sub-span heap goes back
+    /// to views; the heap is marked gone and taken before the runtime's
+    /// protect/free, with no wait (no submitter) and no timeout. Pins the
+    /// conservative superset rule (buffer overlap is enough).
+    #[test]
+    fn let_go_drops_a_sub_span_heap_before_views() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        let placed = crate::inplace::place_part(&device, base as u64, bytes as u64).expect("a heap on the run");
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(L0Dma {
+                slot: Mutex::new(Some(L0Slot { heap: placed.heap, buffer: placed.buffer })),
+                gone: AtomicBool::new(false),
+                bias: placed.bias,
+                off: 0,
+                span_len: bytes as u64,
+                allow_uav: false,
+            }),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: std::sync::atomic::AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        let shadow = Arc::new(shadow);
+        {
+            let mut map = buffers();
+            map.insert(
+                (base as u64, 0),
+                Entry { end: base as u64 + bytes as u64, shadow: Some(shadow.clone()), building: None, allow_uav: false },
+            );
+        }
+        let before = L0_LET_GO[0].load(Ordering::Relaxed);
+        let timeouts = L0_LET_GO[1].load(Ordering::Relaxed);
+        let began = Instant::now();
+        assert!(low_l0_dma(), "the switch for this thread");
+        assert!(buffers_read().iter().any(|((s, _), e)| *s == base as u64 && e.shadow.is_some()), "published");
+        assert_eq!(l0_dma_let_go(base as u64, bytes as u64), 1, "the heap over the run is let go");
+        assert!(began.elapsed() < Duration::from_secs(1), "no 5 s timeout when nothing is in the air");
+        assert!(shadow.card.as_ref().unwrap().l0_dma.as_ref().unwrap().gone.load(Ordering::Relaxed), "marked gone");
+        assert!(shadow.card_l0_dma().is_none(), "the slot is taken before the views come");
+        assert_eq!(L0_LET_GO[0].load(Ordering::Relaxed), before + 1);
+        assert_eq!(L0_LET_GO[1].load(Ordering::Relaxed), timeouts, "no timeout counted");
+        buffers().remove(&(base as u64, 0));
+        drop(shadow);
+        drop(rig);
+        for _ in 0..500 {
+            // SAFETY: ours.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                crate::title_memory_low_private_run(base, bytes, false);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the run did not go after its heap was let go");
     }
 }
