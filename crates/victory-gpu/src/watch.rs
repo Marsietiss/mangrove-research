@@ -865,6 +865,104 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     }
 }
 
+/// Whether a submission's standing asking is in force now ([`ask_once`]):
+/// `writes` answers every range it holds from the journal, without a kernel
+/// call.
+pub(crate) fn is_kept() -> bool {
+    journal().kept
+}
+
+victory_core::launch_var!("VICTORY_ASK_FLUSH", "0", "A flush's copies ask the kernel once, together, while the submission's asking stands (1)");
+
+/// Whether a flush of copies asks the kernel once for the ranges the
+/// submission's standing asking does not hold (`VICTORY_ASK_FLUSH=1`,
+/// opt-in, from foxhound #413 patch 10 / XSEmu PR #162).
+///
+/// Without it a flush's copies that the standing asking does not cover ask
+/// one by one on the threads that refresh them (run CC1: 492-504 askings a
+/// frame, 73-76 of them made by `ask_ahead`, the rest per copy). With it,
+/// [`ask_more`] asks them together on the submitting thread, before the
+/// threads start, and the copies answer from the journal.
+pub(crate) fn ask_flush() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_ASK_FLUSH") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_FLUSH").is_some_and(|v| v == "1"))
+}
+
+/// One asking for a flush's `ranges` while a submission's asking stands
+/// ([`is_kept`], `VICTORY_ASK_FLUSH=1`): asked together, as [`ask_ahead`]
+/// asks them, and `ahead` keeps what it held and takes them too, so the
+/// flush's threads answer from the journal instead of asking per copy.
+/// `false`: nothing was asked (not kept, or nothing to ask).
+///
+/// What it asks: the ranges not view memory known by its bits ([`published`])
+/// nor memory whose owner tells its writes ([`owned`]), as [`ask_ahead`]
+/// filters them, grouped up to [`AHEAD_GAP`] apart and [`AHEAD_MAX`] at a
+/// time. Every page the kernel names written is noted under a new asking
+/// ([`Journal::note_any`]) before anything reads: no write the title made
+/// before this flush is lost (CP-A25, WT-A19), and the kernel's bits are
+/// only reset by an asking whose answer the journal keeps (WT-A7). `ahead`
+/// is extended, never replaced: the standing asking's coverage stays.
+pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
+    if ranges.len() < 2 || !journal().kept {
+        return false;
+    }
+    let mut pieces: Vec<(usize, usize)> = ranges
+        .iter()
+        .filter(|r| r.0 < r.1 && !published(r.0, r.1))
+        .map(|&(start, end)| (start / PAGE, end.div_ceil(PAGE)))
+        .filter(|&(first, last)| !owned(first, last))
+        .collect();
+    if pieces.len() < 2 {
+        return false;
+    }
+    pieces.sort_unstable();
+    let gap = if ask_tight() { 0 } else { AHEAD_GAP };
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < pieces.len() {
+        let first = pieces[i].0;
+        let mut last = pieces[i].1;
+        let mut k = i + 1;
+        while k < pieces.len()
+            && pieces[k].0 <= last + gap
+            && last.max(pieces[k].1) - first <= AHEAD_MAX
+        {
+            last = last.max(pieces[k].1);
+            k += 1;
+        }
+        spans.push((i, k, first, last));
+        i = k;
+    }
+    let _all = Asking::hold_spans(&spans.iter().map(|g| (g.2, g.3)).collect::<Vec<_>>());
+    let (mut asked, mut written) = (Vec::new(), Vec::new());
+    for (i, k, _, _) in spans {
+        ask_run(&pieces[i..k], &mut asked, &mut written);
+    }
+    if asked.is_empty() {
+        // Nothing asked (a piece alone, or the kernel refused it): what is
+        // left is asked by the copies, as before. Nothing is numbered, so no
+        // copy takes an asking that covered none of its bytes.
+        return false;
+    }
+    note_hot(&written);
+    epochs_start();
+    let mut j = journal_mut();
+    let _noting = epochs_noting(&j, written.iter().map(|w| w.0));
+    let now = next_asking();
+    j.ahead_asked = now;
+    let mut all = std::mem::take(&mut j.ahead);
+    all.extend(asked);
+    j.ahead = disjoint(all);
+    for (page, parts) in written {
+        j.note_any(page, parts, now);
+    }
+    true
+}
+
 /// Whether [`ask_ahead`] looks for a standing asking before anything else
 /// (`VICTORY_AHEAD_KEPT_FIRST=0`: last, as before).
 fn kept_first() -> bool {
@@ -7098,6 +7196,61 @@ mod tests {
             )
             .is_none()
         );
+        // SAFETY: our allocation.
+        unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
+    }
+
+    /// `VICTORY_ASK_FLUSH`: one asking for a flush's ranges while the
+    /// submission's asking stands, and not one per copy — and a write the
+    /// title made between two flushes is asked about, and noted, by the next
+    /// flush's asking (CP-A25, WT-A19). The must-fail control is the second
+    /// assertion on `noted`: an `ask_more` that skipped the asking because
+    /// the range was already `ahead` would leave the page unnoted, and the
+    /// copy would take the old asking's number and lose the write.
+    #[test]
+    fn ask_flush_asks_a_flush_once_and_a_later_write_is_still_found() {
+        // SAFETY: a fresh write-watched allocation, freed at the end.
+        let p = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                8 * PAGE,
+                MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+                PAGE_READWRITE,
+            )
+        } as usize;
+        assert_ne!(p, 0);
+        let (a, b) = (p + PAGE, p + 4 * PAGE);
+        let (c, d) = (p + 5 * PAGE, p + 6 * PAGE);
+        let (e, f) = (p + 7 * PAGE, p + 8 * PAGE);
+        // The submission's one asking covers neither flush's ranges here
+        // (it is asked about other memory), and it stands.
+        crate::watch::ask_once(&[(p + 6 * PAGE, p + 7 * PAGE)]);
+        assert!(is_kept(), "the submission's asking stands");
+        // The first flush: its ranges are asked once, together.
+        assert!(ask_more(&[(a, b), (c, d)]), "the flush's ranges are asked");
+        let first = {
+            let j = journal();
+            assert!(covers(&j.ahead, a / PAGE, b.div_ceil(PAGE)), "the asking covers the first range");
+            assert!(covers(&j.ahead, c / PAGE, d.div_ceil(PAGE)), "the asking covers the second");
+            j.ahead_asked
+        };
+        // A title write between the two flushes (page c): the next flush's
+        // asking must see it. Broken `ask_more` (skips because covered):
+        // false here, and `noted` stays as it was.
+        // SAFETY: a committed page of ours.
+        unsafe { (c as *mut u8).write(7) };
+        assert!(ask_more(&[(c, d), (e, f)]), "the second flush asks again");
+        let noted = noted_at(c / PAGE).expect("the write the second asking found");
+        assert!(noted > first, "noted {noted} is newer than the first asking {first}");
+        // A copy that takes the journal's answer sees the write as newer
+        // than the first asking (so it copies the page).
+        let (now, written) = writes(c, d, false).expect("watched");
+        assert!(now > first);
+        assert!(
+            written.iter().any(|&(page, w)| page == c / PAGE && w > first),
+            "a copy after the asking must see the write: {written:?}"
+        );
+        crate::watch::ask_once_end();
         // SAFETY: our allocation.
         unsafe { VirtualFree(p as *mut _, 0, MEM_RELEASE) };
     }

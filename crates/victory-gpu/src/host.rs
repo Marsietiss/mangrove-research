@@ -13709,7 +13709,7 @@ impl HostList {
                     if let Some(card_steps::FillTo::Slot(slot)) = to {
                         slot.on_cpu();
                     }
-                    if wide_fills() {
+                    if gather_fills(wide_fills(), soft_fast()) {
                         batch.push_fill(dst, src, len);
                         bytes += len as u64;
                         continue;
@@ -14188,6 +14188,18 @@ struct Batch {
     /// Copies (by address) brought up to date ahead of the steps, and the
     /// range (from, to) ([`Batch::refresh_ahead`]).
     ahead: ByCopy<(usize, usize)>,
+    /// `VICTORY_STEPS_FAST`: the envelope `[ahead_min, ahead_max)` of
+    /// `ahead`, the longest span in it (`ahead_max_len`), and `ahead` as
+    /// (from, to, key) in address order (`ahead_sorted`, made again when
+    /// `ahead_index_dirty`), so a title write finds the spans it forgets by
+    /// binary search instead of a walk over all of them. `ahead` is never
+    /// larger than the envelope and no span longer than `ahead_max_len`, so
+    /// both are safe when out of date (they only let more be looked at).
+    ahead_min: usize,
+    ahead_max: usize,
+    ahead_max_len: usize,
+    ahead_sorted: Vec<(usize, usize, usize)>,
+    ahead_index_dirty: bool,
     /// `ahead` holds everything the submission refreshes
     /// ([`Batch::refresh_front`]).
     front: bool,
@@ -14498,6 +14510,58 @@ fn wide_fills() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_FILLS").is_none_or(|v| v != "0") && wide_refresh())
 }
 
+victory_core::launch_var!("VICTORY_SOFT_FAST", "0", "Fills are gathered even with wide fills off: one timer per flush, drained in order (1)");
+
+/// Whether a submission's fills are gathered even where wide fills are off
+/// (`VICTORY_SOFT_FAST=1`, opt-in, from foxhound #413 patch 08): ~7,000 to
+/// 12,000 a frame, each was a timer reading and a copy of its own in the
+/// lists (some 20,000 QPC readings a frame with both off); gathered, they
+/// are one QPC reading and one drain per flush, done one after the other
+/// (the order the lists name them) when [`wide_fills`] is off.
+fn soft_fast() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_SOFT_FAST") {
+        return on;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SOFT_FAST").is_some_and(|v| v == "1"))
+}
+
+/// Whether a `Step::Fill` is gathered into the batch (`wide_fills`, or
+/// `soft_fast` where those are off).
+fn gather_fills(wide: bool, soft: bool) -> bool {
+    wide || soft
+}
+
+victory_core::launch_var!("VICTORY_STEPS_FAST", "0", "Title writes forget the ranges kept ahead by a binary search, not a walk (1)");
+
+/// Fast `lists' steps` invalidation of the ranges kept ahead
+/// (`VICTORY_STEPS_FAST=1`, opt-in, from foxhound #413 patch 02): a title
+/// write forgets the `ahead` spans it overlaps by an envelope test and a
+/// binary search ([`Batch::ahead_forget_over`]) instead of a walk over all
+/// of them (thousands of spans at the world's submission).
+fn steps_fast() -> bool {
+    #[cfg(test)]
+    match STEPS_FAST_IN_TEST.get() {
+        1 => return false,
+        2 => return true,
+        _ => {}
+    }
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_STEPS_FAST") {
+        return on;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_STEPS_FAST").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`steps_fast`] for this thread: as the environment says (0), off (1),
+    /// on (2).
+    static STEPS_FAST_IN_TEST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
 victory_core::launch_var!("VICTORY_CHECKS_BEFORE_HOST", "0", "Textures due a check are checked before each host callback of the submission's steps (1)");
 
 /// Whether the textures due a check ([`wide_textures`]) are checked before
@@ -14670,11 +14734,65 @@ impl Batch {
 
     /// `ahead[key] = range`.
     fn ahead_insert(&mut self, key: usize, range: (usize, usize)) {
+        // Kept whether or not `VICTORY_STEPS_FAST` is on now: the switch may
+        // be turned mid-run (an A/B window), and an envelope made only in
+        // the on-windows would be narrower than `ahead`.
+        if self.ahead.is_empty() {
+            (self.ahead_min, self.ahead_max, self.ahead_max_len) = (range.0, range.1, range.1.saturating_sub(range.0));
+        } else {
+            self.ahead_min = self.ahead_min.min(range.0);
+            self.ahead_max = self.ahead_max.max(range.1);
+            self.ahead_max_len = self.ahead_max_len.max(range.1.saturating_sub(range.0));
+        }
+        self.ahead_index_dirty = true;
         if self.ahead.insert(key, range) != Some(range)
             && let Some(keyed) = self.keyed.as_deref_mut()
         {
             keyed.ahead.note(key, range.0, range.1);
         }
+    }
+
+    /// Forgets every kept range over `[dst, dst + len)` (not empty), as
+    /// `ahead.retain` does, and with `VICTORY_STEPS_FAST` finds them by the
+    /// envelope and the sorted index instead of looking at each: a range
+    /// that starts before `dst` lies within `ahead_max_len` of `dst` (it is
+    /// at most that long), so the search starts there; each found is
+    /// checked against the write as the walk checks it.
+    fn ahead_forget_over(&mut self, dst: usize, end: usize) {
+        if !steps_fast() {
+            self.ahead.retain(|_, &mut (from, to)| from >= end || dst >= to);
+            return;
+        }
+        if self.ahead.is_empty() || !(dst < self.ahead_max && self.ahead_min < end) {
+            return;
+        }
+        if self.ahead_index_dirty {
+            self.ahead_sorted.clear();
+            self.ahead_sorted.extend(self.ahead.iter().map(|(&key, &(from, to))| (from, to, key)));
+            self.ahead_sorted.sort_unstable_by_key(|x| x.0);
+            self.ahead_index_dirty = false;
+        }
+        let mut idx = self.ahead_sorted.partition_point(|x| x.0 < dst.saturating_sub(self.ahead_max_len));
+        while idx < self.ahead_sorted.len() && self.ahead_sorted[idx].0 < end {
+            let (from, to, key) = self.ahead_sorted[idx];
+            if dst < to && from < end {
+                self.ahead.remove(&key);
+            }
+            idx += 1;
+        }
+        if self.ahead.is_empty() {
+            self.ahead_clear();
+        }
+    }
+
+    /// `ahead` emptied, the envelope and index with it.
+    fn ahead_clear(&mut self) {
+        self.ahead.clear();
+        self.ahead_min = usize::MAX;
+        self.ahead_max = 0;
+        self.ahead_max_len = 0;
+        self.ahead_sorted.clear();
+        self.ahead_index_dirty = false;
     }
 
     /// Before shaders are given a range of `shadow`'s copy: its pending
@@ -14751,7 +14869,7 @@ impl Batch {
     /// first, and textures are checked again after it.
     fn title_written(&mut self) {
         self.flush();
-        self.ahead.clear();
+        self.ahead_clear();
         self.textures.clear();
         if let Some(keyed) = self.keyed.as_deref_mut() {
             keyed.ahead.clear();
@@ -14774,7 +14892,11 @@ impl Batch {
         let end = dst.saturating_add(len);
         #[cfg(feature = "diagnostics")]
         let examined = self.ahead.len();
-        self.ahead.retain(|_, &mut (from, to)| len == 0 || to <= dst || end <= from);
+        if len == 0 {
+            self.ahead_clear();
+        } else {
+            self.ahead_forget_over(dst, end);
+        }
         #[cfg(feature = "diagnostics")]
         {
             KEPT_AHEAD[0].fetch_add(examined as u64, Ordering::Relaxed);
@@ -14825,7 +14947,7 @@ impl Batch {
         } else {
             WRITTEN_AT[2].fetch_add(1, Ordering::Relaxed);
         }
-        self.ahead.retain(|_, &mut (from, to)| !over(from, to));
+        self.ahead_forget_over(dst, end);
         self.textures.retain(|_, &mut (from, to)| !over(from, to));
     }
 
@@ -14958,7 +15080,9 @@ impl Batch {
         let ahead = spans.len() > 1;
         if ahead {
             let ranges: Vec<(usize, usize)> = spans.iter().filter(|r| r.0.asked_ahead()).map(|r| (r.1, r.2)).collect();
-            crate::watch::ask_ahead(&ranges);
+            if !(crate::watch::ask_flush() && crate::watch::is_kept() && crate::watch::ask_more(&ranges)) {
+                crate::watch::ask_ahead(&ranges);
+            }
         }
         #[cfg(feature = "diagnostics")]
         FLUSHES[3].fetch_add(spans.len() as u64, Ordering::Relaxed);
@@ -15091,7 +15215,7 @@ impl Batch {
             keyed.fills.clear();
         }
         let started = std::time::Instant::now();
-        if self.fills.len() < FEW {
+        if !wide_fills() || self.fills.len() < FEW {
             for (dst, src, len) in self.fills.drain(..) {
                 copy_mapped(dst as *mut u8, src as *const u8, len, false);
             }
@@ -15136,6 +15260,13 @@ impl Batch {
     }
 
     fn flush(&mut self) {
+        // The textures due ask the kernel once for all of them while the
+        // submission's asking stands (`VICTORY_ASK_FLUSH=1`), not once each
+        // on the threads that refresh them.
+        if self.due.len() > 1 && crate::watch::ask_flush() && crate::watch::is_kept() {
+            let ranges: Vec<(usize, usize)> = self.due.iter().map(|staging| staging.memory()).collect();
+            crate::watch::ask_more(&ranges);
+        }
         self.refresh_textures();
         self.index.clear();
         // (`flush_all` leaves none.)
@@ -15188,7 +15319,9 @@ impl Batch {
                 .filter(|r| r.0.asked_ahead())
                 .map(|r| (r.1, r.2))
                 .collect();
-            crate::watch::ask_ahead(&ranges);
+            if !(crate::watch::ask_flush() && crate::watch::is_kept() && crate::watch::ask_more(&ranges)) {
+                crate::watch::ask_ahead(&ranges);
+            }
             PREPARING[0].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
         if wide_refresh() && self.refreshes.len() >= 4 {
@@ -18096,6 +18229,130 @@ mod refresh_tests {
         }
         assert!(super::KEYED[0].load(Ordering::Relaxed) > keyed_before);
         assert!(forgot >= 100, "only {forgot} narrow writes forgot anything");
+    }
+
+    /// `VICTORY_STEPS_FAST`: a title write forgets the same kept ranges with
+    /// the envelope and the binary search as with the walk, over random
+    /// ranges spread over 256 MiB (many spans), writes narrow and wide, and
+    /// re-inserts of a forgotten key (the index must be made again).
+    #[test]
+    fn steps_fast_forgets_the_same_ranges_as_the_walk() {
+        const MIB: usize = 1 << 20;
+        let base = 0x6_0000_0000usize;
+        let mut random = Random(0x1234_5678_9ABC_DEF0);
+        let sorted = |m: &super::ByCopy<(usize, usize)>| {
+            let mut v: Vec<(usize, (usize, usize))> = m.iter().map(|(&k, &r)| (k, r)).collect();
+            v.sort_unstable();
+            v
+        };
+        let mut forgot = 0;
+        for round in 0..30 {
+            let mut plain = Batch::default();
+            let mut fast = Batch::default();
+            // The same spans in both, the plain one with the walk.
+            let mut spans: Vec<(usize, (usize, usize))> = Vec::new();
+            for _ in 0..300 {
+                let key = 1 + random.below(500);
+                let from = base + random.below(256 * MIB);
+                let most = if random.below(8) == 0 { 96 * MIB } else { 64 << 10 };
+                let to = from + random.below(most);
+                spans.push((key, (from, to)));
+            }
+            super::STEPS_FAST_IN_TEST.with(|s| s.set(1));
+            for &(key, range) in &spans {
+                plain.ahead_insert(key, range);
+            }
+            super::STEPS_FAST_IN_TEST.with(|s| s.set(2));
+            for &(key, range) in &spans {
+                fast.ahead_insert(key, range);
+            }
+            for step in 0..300 {
+                match random.below(10) {
+                    0..=5 => {
+                        let dst = base + random.below(256 * MIB);
+                        let most = if random.below(10) == 0 { 128 * MIB } else { 8192 };
+                        let len = 1 + random.below(most);
+                        super::STEPS_FAST_IN_TEST.with(|s| s.set(1));
+                        let held = plain.ahead.len();
+                        plain.title_written_at(dst, len);
+                        super::STEPS_FAST_IN_TEST.with(|s| s.set(2));
+                        fast.title_written_at(dst, len);
+                        if len <= 8192 && fast.ahead.len() < held {
+                            forgot += 1;
+                        }
+                    }
+                    _ => {
+                        // Make one gone by the write before it live again:
+                        // the index is made again from the map.
+                        let key = 1 + random.below(500);
+                        let from = base + random.below(256 * MIB);
+                        let to = from + 1 + random.below(64 << 10);
+                        super::STEPS_FAST_IN_TEST.with(|s| s.set(1));
+                        plain.ahead_insert(key, (from, to));
+                        super::STEPS_FAST_IN_TEST.with(|s| s.set(2));
+                        fast.ahead_insert(key, (from, to));
+                    }
+                }
+                assert_eq!(
+                    sorted(&plain.ahead),
+                    sorted(&fast.ahead),
+                    "round {round} step {step}: kept ranges"
+                );
+            }
+        }
+        super::STEPS_FAST_IN_TEST.with(|s| s.set(0));
+        assert!(forgot >= 100, "only {forgot} writes forgot a kept range: the test proves too little");
+    }
+
+    /// `VICTORY_STEPS_FAST`, the boundary the binary search must get right:
+    /// a write that only touches a kept span (its end at the write's start,
+    /// or the other way round) forgets nothing; the first byte of one, and
+    /// its last, forget it. A search that used `<=` where the walk uses `<`
+    /// (or a `min_from` one span too late) fails one of these.
+    #[test]
+    fn steps_fast_keeps_the_spans_a_write_only_touches() {
+        super::STEPS_FAST_IN_TEST.with(|s| s.set(2));
+        let base = 0x1000_0000usize;
+        let mut b = Batch::default();
+        b.ahead_insert(1, (base + 0x1000, base + 0x2000));
+        b.ahead_insert(2, (base + 0x9000, base + 0xA000));
+        // [0x2000, 0x3000) begins where the first ends: neither is forgotten.
+        b.title_written_at(base + 0x2000, 0x1000);
+        assert!(b.ahead.contains_key(&1) && b.ahead.contains_key(&2), "touching is not overlapping");
+        // The first byte of the second: it is forgotten, the first stays.
+        b.title_written_at(base + 0x9000, 1);
+        assert!(b.ahead.contains_key(&1) && !b.ahead.contains_key(&2), "the first byte forgets the span");
+        // The last byte of the first: it is forgotten.
+        b.title_written_at(base + 0x1FFF, 1);
+        assert!(!b.ahead.contains_key(&1), "the last byte forgets the span");
+        super::STEPS_FAST_IN_TEST.with(|s| s.set(0));
+    }
+
+    /// `VICTORY_SOFT_FAST`: every fill gathered is done by `fill`, and a
+    /// title write that overlaps what a gathered fill reads does it first
+    /// (the fill must not read the title's new bytes). A drain that skipped
+    /// one, or a `title_written_at` that looked only at fill destinations,
+    /// fails these.
+    #[test]
+    fn soft_fast_gathered_fills_all_land_and_before_a_write_they_read() {
+        let mut dst = vec![0u8; 3 * 16];
+        let mut src = [1u8; 16];
+        let mut b = Batch::default();
+        let (d, s) = (dst.as_mut_ptr() as usize, src.as_ptr() as usize);
+        assert!(!super::gather_fills(false, false) && super::gather_fills(false, true) && super::gather_fills(true, false));
+        b.push_fill(d, s, 16);
+        b.push_fill(d + 16, s, 16);
+        b.fill();
+        assert_eq!(&dst[..32], &[1u8; 32], "every gathered fill is done");
+        // A fill reading the title bytes a step writes: `title_written_at`
+        // is called before the step's bytes land, and must do the fill
+        // first (it reads what the title held before), or it would copy the
+        // new bytes.
+        b.push_fill(d + 32, s, 16);
+        b.title_written_at(s, 1);
+        src[0] = 2; // the step's write, after `title_written_at`
+        b.fill();
+        assert_eq!(dst[32], 1, "the fill reading the written byte ran before the write");
     }
 
     struct Random(u64);
