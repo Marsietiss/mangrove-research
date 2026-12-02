@@ -61,11 +61,13 @@ Every rule has a must-fail test (named in the canary/test suite).
   CODE gap: try_open_low_l0_dma checks only start < 4GiB (shadow.rs:1371). Must-fail: L0
   opens at start >= 4GiB, on a span that starts below 4GiB and ends above it, or <16MiB.
 - PB-15 a run goes direct only if !send_changed && !changes_only && (!allow_uav ||
-  GPU-RO(run)) AND inside the opened span. GPU-RO necessary not sufficient. Keeps LD-A1,
+  GPU-RO(run)) AND inside the opened span AND its source is PB-18-legal (a, b or an admitted
+  c) at the submit call. GPU-RO necessary not sufficient. Keeps LD-A1,
   CP-A25; KIT GPU-read-only = GPU cannot write (graphics-memory-overview). Must-fail: a
-  UAV-writable run direct, a run outside the span direct, or a run that meets EVERY
-  condition above (GPU-RO, inside the span, !send_changed, !changes_only) refused. A GPU-RO
-  run refused because another condition is false is correct, not a failure.
+  UAV-writable run direct, a run outside the span direct, a run whose source is not
+  PB-18-legal direct, or a run that meets EVERY condition above (GPU-RO, inside the span,
+  !send_changed, !changes_only, PB-18-legal) refused. A GPU-RO run refused because another
+  condition is false is correct, not a failure.
 - PB-16 restore read-write before opening so a stale guard does not split the region; do not
   break write tracking. MEASURED. Must-fail: a guard-RO page makes the whole-region query
   refuse.
@@ -90,9 +92,17 @@ Every rule has a must-fail test (named in the canary/test suite).
       snapshot (ring-pool refute A P0-1: mode S = the measured FAIL config).
   (b) IMMUTABLE: memory provably unchanged until the consuming fence (GPU-RO alone is not
       proof: the title rewrites GPU-RO ring slots).
-  (c) EPOCH (ring book; U_Lim, NOT MEASURED): a ring chunk may be read live only if the book
-      proves it is not given back and taken again before the reading submission finished.
-      The book is an OBSERVER, not an authority, until its COVERAGE is established: zero
+  (c) EPOCH (ring book; U_Lim, NOT MEASURED, NOT ADMITTED): a ring chunk may be read live
+      only if, BEFORE the submit call, a MECHANISM guarantees for every byte the run reads,
+      from the record to the reading submission's fence: (1) the chunk is not given back
+      and taken again (e.g. its give-back is held until that fence), AND (2) the title
+      does not write those bytes while it still holds the chunk (ownership is not
+      immutability: a chunk not reacquired can still be rewritten by its holder; this
+      needs its own proof, e.g. write protection or a proven write-once use of the chunk).
+      Admission is PROSPECTIVE: an observation that a chunk was not reused after the
+      submission finished is evidence for design, never a licence to submit; detecting
+      corruption is not preventing it. The book is an OBSERVER, not an authority, until its
+      COVERAGE is established: zero
       observed premature reuses is not zero premature reuses. Coverage = every path that
       takes, writes, gives back, releases or reads a ring chunk is enumerated and hooked
       (today: two give-backs hooked, a third release site not; chunks read through the watch
@@ -110,8 +120,9 @@ Every rule has a must-fail test (named in the canary/test suite).
   title is at most 1 present ahead at the origin, no early tokens, so no PresentX hold
   could have closed it there; road not measured. Must-fail: record, pause, reuse ring,
   resume -> earlier destination holds later bytes; a queued live GPU copy offered as (a);
-  (c) with a re-take before the reader's fence; (c) accepted while any coverage path lacks
-  its positive control.
+  (c) with a re-take before the reader's fence; (c) with a title write to a read byte
+  while the chunk is held; (c) admitted on a retrospective count without a preventing
+  mechanism; (c) accepted while any coverage path lacks its positive control.
 - PB-19 (overlap identity) descriptor/table and buffer views sharing backing use one backing
   identity + generation, exact inner offsets. Keeps AL-1/3, MEM-A16, PB-1/2/5. Must-fail:
   overlapping views resolve different bytes or wrongly invalidate each other.
