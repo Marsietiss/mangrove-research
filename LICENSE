@@ -1,54 +1,112 @@
-Mangrove Research License (MRL-1.0)
-DRAFT - not legal advice; have counsel review
+Mangrove Research License, version 1.0 (MRL-1.0)
+Effective 2026-12-03
+
+This license is a copyright license and an agreement. Anyone who accesses, copies or uses the Research Material
+accepts it. If you do not accept it, you have no permission to access, copy or use the Research Material.
 
 1. Definitions
-   "Owner" means the owner of this repository, acting through the account that controls it.
-   "Research Material" means the material in this repository that the Owner holds rights in, excluding Third-Party
-   Material.
-   "Third-Party Material" means anything whose rights are held by others or which is already licensed by someone else,
-   including everything derived from the VIctory project, contributions by other people, quotations from public
-   discussions, and descriptions derived from platform vendor documentation. PROVENANCE.md records what is known.
-   "Authorized Party" means a person the Owner has granted access in writing, recorded in ACCESS-REGISTER.md.
+   "Owner" means the person who controls the GitHub account Marsietiss, which owns this repository.
+   "Repository" means this repository, its branches, history, issues and attachments, and any copy of them.
+   "Research Material" means everything in the Repository that is not Third-Party Material, in particular the
+   research text, analyses, designs, models, formal proofs written by the Owner or on the Owner's behalf, measurement
+   results, benchmark data and notes.
+   "Third-Party Material" means anything whose rights are held by others or which is licensed under other terms,
+   including: all source code and patches derived from the VIctory project; contributions by other people;
+   quotations from public discussions; and anything recorded as theirs in PROVENANCE.md.
+   "Covered Code" means Third-Party Material licensed under the GNU General Public License (see section 6).
+   "Confidential Information" means the Research Material and any non-public information about it, including
+   unpublished results, designs, methods and measurements, in any form, including oral or summarized.
+   "Authorized Party" means a natural person or entity whom the Owner has granted access in writing (an e-mail or a
+   repository invitation from the Owner is sufficient), recorded in ACCESS-REGISTER.md.
+   "Commercial Use" means use intended for, or directed toward, commercial advantage or monetary compensation,
+   including use in a paid product or service and use to obtain investment.
 
 2. Grant
-   Subject to this license, the Owner gives each Authorized Party a personal, non-exclusive, non-transferable,
-   revocable permission to read, use, modify and experiment with the Research Material for NON-COMMERCIAL research,
-   and to collaborate on it with the Owner and with other Authorized Parties.
+   Subject to this license, the Owner grants each Authorized Party a personal, worldwide, royalty-free,
+   non-exclusive, non-transferable, non-sublicensable and revocable license to access, read, use, modify and
+   experiment with the Research Material for non-commercial research, and to collaborate on it with the Owner and
+   with other Authorized Parties.
 
-3. Not permitted without the Owner's prior written permission
-   a. redistribution of the Research Material or of works made from it;
-   b. public disclosure, including posts, issues, pull requests, comments, chats, talks, shared documents, links,
-      releases and published benchmark results;
-   c. sublicensing, or giving access to anyone who is not an Authorized Party;
-   d. commercial use of any kind.
+3. Restrictions
+   Without the Owner's prior written permission, an Authorized Party must not:
+   a. distribute, publish or otherwise make available the Research Material or any work derived from it;
+   b. disclose Confidential Information to anyone who is not an Authorized Party, including in posts, issues, pull
+      requests, comments, chat messages, talks, papers, shared documents, links, releases and published benchmark
+      results;
+   c. sublicense, or give access to the Repository to anyone who is not an Authorized Party;
+   d. make any Commercial Use of the Research Material;
+   e. submit Confidential Information to an external service that may retain, train on or disclose it (including
+      third-party AI services), except services the Owner has approved in writing.
 
-4. No other rights
-   No patent license, commercial right, trademark right or ownership interest is granted, expressly or by implication.
+4. Confidentiality
+   a. Authorized Parties keep Confidential Information confidential using at least reasonable care, and use it only
+      for the purpose in section 2.
+   b. The obligations in this section do not apply to information that the receiving party can show (i) was public
+      when received, or became public without a breach of this license; (ii) was lawfully known to it before receipt
+      without a duty of confidence; (iii) was received lawfully from someone else without a duty of confidence; or
+      (iv) was developed independently without use of Confidential Information.
+   c. A disclosure required by law or by a court is allowed to the extent required, after giving the Owner notice
+      where lawful.
+   d. These obligations apply whether or not the Confidential Information is protected by copyright, and continue
+      for five years after the end of the license, and for trade secrets for as long as they remain trade secrets.
 
-5. Third-Party Material
-   Third-Party Material keeps its own license and its holders keep their rights. VIctory-derived code and patches,
-   including everything under gpl/, are under the GNU General Public License as stated by the VIctory project
-   (GPL-3.0-or-later; text in gpl/COPYING). Nothing in this license restricts, adds conditions to, or claims
-   proprietary rights over GPL-covered or contributor-owned material. Where this license and a third-party license
-   conflict for such material, the third-party license controls. Code excerpts inside notes that derive from VIctory
-   are GPL-covered wherever they appear.
+5. No other rights
+   No patent license, trademark right, commercial right or ownership interest is granted, expressly, by implication
+   or by estoppel. All rights not expressly granted are reserved by the Owner.
 
-6. Material already public
-   Versions that were already published under another license (for example documents and proofs committed to a public
-   GPL-licensed repository) stay available to their recipients under that license. This license does not withdraw it.
+6. GPL-covered code and other Third-Party Material
+   a. Third-Party Material keeps its own license, and its holders keep their rights. Code and patches derived from
+      the VIctory project, including everything under gpl/ and every code excerpt that derives from VIctory wherever
+      it appears, are licensed under the GNU General Public License as stated by the VIctory project
+      (GPL-3.0-or-later; text in gpl/COPYING).
+   b. Nothing in this license restricts, adds conditions to, or claims proprietary rights over Covered Code. Where
+      this license and the license of Third-Party Material conflict for that material, the other license controls.
+   c. Where the Owner provides Covered Code to an Authorized Party for the sole purpose of having that party make
+      modifications exclusively for the Owner, or provide the Owner with facilities for running it, the Authorized
+      Party works under the Owner's direction and control and must not make copies of the Owner's copyrighted
+      material outside that relationship, as permitted by section 2 of the GNU General Public License, version 3.
+      Covered Code that the Owner conveys in any other way carries the full rights of the GNU General Public License.
+   d. The Owner grants no rights in information that a third party has provided under confidentiality terms of its
+      own (for example vendor documentation). An Authorized Party must not use such information except as those terms
+      allow.
 
-7. Contributions
-   Terms for contributions by an Authorized Party must be agreed in writing before they are accepted. Until then the
-   contributor keeps their rights.
+7. Material already public
+   Versions of material that were published under another license (for example documents and proofs committed to a
+   public GPL-licensed repository) remain available to their recipients under that license. This license does not
+   withdraw it.
 
-8. Term
-   The Owner may revoke a permission at any time. On revocation or breach the party stops using the Research Material
-   and deletes its copies. Sections 3, 4, 5 and 6 survive.
+8. Contributions
+   Contributions by an Authorized Party are accepted only on terms agreed in writing before they are accepted. Until
+   then the contributor keeps all rights in its contribution, and contributions of code to Covered Code are licensed
+   under the GNU General Public License.
 
-9. No warranty, no liability
-   The material is provided as it is, without warranty of any kind. To the extent the law allows, the Owner is not
-   liable for any damage arising from it.
+9. Term and termination
+   a. This license continues until terminated. The Owner may revoke a grant to any Authorized Party at any time by
+      written notice. The license ends automatically for an Authorized Party that breaches it.
+   b. On termination the party stops using the Research Material and Confidential Information and deletes or returns
+      its copies, except copies it must keep by law, which stay subject to section 4. Section 6(c) obligations end as
+      that section and the GNU General Public License provide.
+   c. Sections 3, 4, 5, 6, 7, 10, 11 and 12 survive termination.
 
-Open points for counsel: governing law; the Owner's legal identity; copyright in text produced with AI assistance;
-rights in descriptions derived from vendor documentation; interaction of sections 3 and 5 for notes that mix original
-research with GPL-covered excerpts; contributor terms.
+10. No warranty
+    The Research Material is provided "as is", without warranty of any kind, express or implied, including fitness
+    for a particular purpose, accuracy and non-infringement.
+
+11. Limitation of liability
+    To the maximum extent permitted by law, the Owner is not liable for any damages arising from this license or the
+    Research Material, except liability that cannot be excluded by law (such as for intent or gross negligence where
+    the applicable law does not allow its exclusion).
+
+12. General
+    a. Governing law: this license is governed by the law of the country in which the Owner has habitual residence
+       when a dispute arises, excluding its conflict-of-law rules and the UN Convention on Contracts for the
+       International Sale of Goods. The courts of that country have jurisdiction, without prejudice to the Owner's
+       right to seek injunctive relief in any competent court.
+    b. Remedies: a breach of sections 3 or 4 may cause harm for which damages are not an adequate remedy; the Owner
+       may seek injunctive relief in addition to other remedies.
+    c. Severability: if a provision is held unenforceable, it is limited to the minimum extent necessary and the rest
+       remains in force.
+    d. Entire terms: this license and any written grant or contribution terms from the Owner are the entire terms for
+       the Research Material. Changes require the Owner's written statement; a new version of this license applies to
+       an Authorized Party once the Owner notifies it.
+    e. No waiver: failure to enforce a provision is not a waiver of it.

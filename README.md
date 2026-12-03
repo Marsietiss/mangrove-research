@@ -1,6 +1,6 @@
 # mangrove-research
 
-Rules: [CONFIDENTIALITY.md](CONFIDENTIALITY.md). Terms: [LICENSE](LICENSE) (draft). Origins: [PROVENANCE.md](PROVENANCE.md).
+Rules: [CONFIDENTIALITY.md](CONFIDENTIALITY.md). Terms: [LICENSE](LICENSE) (MRL-1.0; notes in [LICENSE-NOTES.md](LICENSE-NOTES.md)). Origins: [PROVENANCE.md](PROVENANCE.md).
 
 Private archive of research on a runtime that translates a console title's memory and GPU model onto a PC
 (Rust, Direct3D 12, built on the GPL-3.0 project VIctory). The thread running through it: the title's memory and the
