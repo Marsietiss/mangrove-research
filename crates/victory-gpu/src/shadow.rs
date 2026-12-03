@@ -1430,16 +1430,60 @@ pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
 /// region and `private_whole` refuses); a page inside a noted private run is
 /// left read-only (a run going back to views keeps its guard).
 fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
-    if !low_l0_dma() || len < L0_DMA_MIN || start >= (1 << 32) {
-        return None;
-    }
-    // ARCH-1: a GPU-writable buffer with no GPU-RO part is a whole-send
-    // candidate; the experiment opens on it too (the strict gate refuses it).
-    if allow_uav && !buffer_has_gpu_ro(start, len) && !arch1_direct() {
+    if !low_l0_dma() || !l0_open_eligible(start, len, allow_uav) {
         return None;
     }
     let host = host()?;
     try_open_low_l0_dma_on(&host.device, start, len, allow_uav)
+}
+
+/// [`try_open_low_l0_dma`]'s outer decision (the address reservation, the size
+/// floor and the ARCH-1 whole-send relaxation), pure so a test drives the SAME
+/// rule production does; no parallel copy (REFUTE B P1-3).
+///
+/// OFF (`arch1_direct()` false): byte-identical to the old gate -- `start < 4
+/// GiB`, `len >= L0_DMA_MIN` (16 MiB), and a shader-writable buffer with no
+/// GPU-RO part is refused (opening would lock RAM for a buffer no run of which
+/// could go straight under the strict gate).
+///
+/// ARCH-1 (the reachability fix; run 20261203-192016 was INERT): the whole-send
+/// population is the title's COMMITTED PRIVATE write-combined buffers
+/// (`XMemVirtualAlloc` with `MEM_COMMIT`, protect 0x2404, ~4.6 GB; xmem.rs),
+/// which the host places at 64-bit addresses (`start >= 4 GiB`) and which are
+/// each BELOW 16 MiB (the run log: 3617 of 3618 card copies are >= 4 GiB and
+/// < 16 MiB; 223.9 whole-send runs, ~28.8 MB/frame). The old gate's `start < 4
+/// GiB` floor (the 32-bit graphics reservation, which is page-pool VIEWS, not
+/// private) and its `len >= 16 MiB` floor refused that whole population before
+/// the experiment's GPU-RO relaxation or its eligibility counters were ever
+/// reached, so no whole-send copy opened a heap and
+/// [`Shadow::card_l0_dma_allows`] found none (`l0_dma` None -> false): ARCH1
+/// 0.00 MB in 0 runs, 0 candidates, 0 refused. The one < 4 GiB copy (the 174
+/// MiB world heap) is the reservation's aliased views: `private_whole` refuses
+/// it (the log's single "whole-buffer refused ... no eligible GPU-read-only
+/// run"). A pure GPU-writable whole-send candidate (`allow_uav`, no GPU-RO
+/// part) is therefore admitted at ANY address and down to [`L0_RUN_MIN`] (the
+/// smallest run that can go straight) when the experiment is on. The
+/// private-committed-whole requirement is unchanged and fail-closed
+/// ([`crate::inplace::private_whole`] in [`try_open_low_l0_dma_on`]): the
+/// reservation's views and our aliased copy-back heaps are `MEM_MAPPED`, so
+/// they are refused, never opened. A mixed buffer (some GPU-RO part) keeps the
+/// old gates: its whole-send runs are not the pure candidate population, and
+/// the GPU-RO ring control is left exactly as it was.
+fn l0_open_eligible(start: u64, len: u64, allow_uav: bool) -> bool {
+    // ARCH-1: a pure whole-send candidate opens at the sizes AND 64-bit
+    // addresses the population actually lives at. `arch1_direct()` first so
+    // OFF never calls `buffer_has_gpu_ro` here (the old gate looked at the
+    // address/size floors first; byte-identical OFF work). `private_whole`
+    // downstream fails closed on anything not private committed whole RW.
+    if arch1_direct() && allow_uav && len >= L0_RUN_MIN as u64 && !buffer_has_gpu_ro(start, len) {
+        return true;
+    }
+    if start >= (1 << 32) || len < L0_DMA_MIN {
+        return false;
+    }
+    // A shader-writable buffer with no GPU-RO part never routes a run straight
+    // under the strict gate; the experiment relaxes this above, OFF refuses.
+    !(allow_uav && !buffer_has_gpu_ro(start, len) && !arch1_direct())
 }
 
 /// [`try_open_low_l0_dma`] on `device` (the host's in production, the
@@ -13513,6 +13557,138 @@ mod l0_dma_tests {
         assert!(
             !shadow.card_l0_dma_allows(0, 4096),
             "MUST FAIL: with the experiment off the strict gate refuses the whole-send run (byte-identical old path)"
+        );
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap dropped with the card copy.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the run went after its heap was dropped");
+    }
+
+    /// ARCH-1 reachability (run 20261203-192016 was INERT): the whole-send
+    /// population is the title's committed private WC buffers, which live at
+    /// 64-bit addresses (`start >= 4 GiB`) and BELOW the 16 MiB open floor
+    /// ([`L0_DMA_MIN`]) -- 3617 of 3618 card copies in that run. The old outer
+    /// gate [`try_open_low_l0_dma`] returned None at `start >= 4 GiB` /
+    /// `len < L0_DMA_MIN` before the experiment's relaxation or its eligibility
+    /// counters were reached, so no whole-send copy opened a heap and
+    /// [`Shadow::card_l0_dma_allows`] found none. This drives the REAL outer
+    /// decision ([`l0_open_eligible`], the predicate production calls) for both
+    /// floors, the REAL open ([`try_open_low_l0_dma_on`]) and the REAL send gate
+    /// ([`Shadow::card_l0_dma_allows`]) on a 1 MiB pure GPU-writable whole-send
+    /// copy. MUST FAIL on 6ca32e5f4: there the small / 64-bit candidate is
+    /// ineligible (no ARCH-1 size or address relaxation), so no heap opens and
+    /// ARCH1 counts nothing. MUST FAIL controls: OFF the candidate is ineligible
+    /// at both floors and the send gate refuses the run (byte-identical old
+    /// path); a pure-WC buffer is still refused OFF (the GPU-RO refusal stands).
+    #[test]
+    fn arch1_opens_the_whole_send_copy_the_size_and_address_gates_hid() {
+        // Pure: the real outer gate at the sizes AND 64-bit addresses the
+        // population lives at. `high` is unregistered (no GPU-RO record), so a
+        // pure GPU-writable whole-send candidate; no device needed for the rule.
+        let small = MIB as u64; // 1 MiB < the 16 MiB L0_DMA_MIN floor.
+        let high = 0x9_0000_0000u64; // >= 4 GiB: the title's committed WC buffers.
+        let low = 0x3000_0000u64; // < 4 GiB.
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !l0_open_eligible(low, small, true),
+            "MUST FAIL: OFF the 16 MiB floor refuses a 1 MiB whole-send candidate (byte-identical old gate)"
+        );
+        assert!(
+            !l0_open_eligible(high, small, true),
+            "MUST FAIL: OFF the <4 GiB gate refuses a 64-bit whole-send candidate (byte-identical old gate)"
+        );
+        assert!(
+            !l0_open_eligible(low, 20 * MIB as u64, true),
+            "MUST FAIL: OFF a pure-WC buffer is refused even when big (no GPU-RO run could go straight)"
+        );
+        ARCH1_IN_TEST.set(Some(true));
+        assert!(
+            l0_open_eligible(low, small, true),
+            "MUST FAIL on 6ca32e5f4: ARCH-1 must admit a whole-send copy below the 16 MiB floor"
+        );
+        assert!(
+            l0_open_eligible(high, small, true),
+            "MUST FAIL on 6ca32e5f4: ARCH-1 must admit a whole-send copy at a 64-bit address"
+        );
+        ARCH1_IN_TEST.set(None);
+
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = MIB; // 1 MiB: below the 16 MiB L0_DMA_MIN floor.
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        // ON: the experiment admits the small pure GPU-writable candidate (the
+        // real outer rule), then the real open counts it (OPENED positive
+        // control). WARP can only place a run below 4 GiB; the address floor is
+        // pinned by the pure assertions above.
+        ARCH1_IN_TEST.set(Some(true));
+        assert!(
+            l0_open_eligible(base as u64, bytes as u64, true),
+            "the real outer gate admits the small whole-send copy"
+        );
+        // The REAL open: a single private whole run opens and the whole-send
+        // eligibility is counted (OPENED positive control).
+        let opened_before = ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed);
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, true)
+            .expect("a small private whole-send run opens once the outer floor admits it");
+        assert!(
+            ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed) > opened_before,
+            "the small whole-send open is counted"
+        );
+        // A card copy over it: shader-writable, writes left (ub_left), whole
+        // refresh. The REAL send gate admits the run and counts the eliminated
+        // upload bytes.
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        shadow.ub_left.store(true, Ordering::Relaxed);
+        shadow.written.store(true, Ordering::Relaxed);
+        let shadow = Arc::new(shadow);
+        let bytes_before = ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed);
+        assert!(
+            shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL: the real send gate must admit the small whole-send run"
+        );
+        assert_eq!(
+            ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed) - bytes_before,
+            4096,
+            "the eliminated upload bytes are counted for the small copy"
+        );
+        // OFF: the strict send gate refuses the same non-GPU-RO run.
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL: OFF the strict gate refuses the whole-send run (byte-identical old path)"
         );
         ARCH1_IN_TEST.set(None);
         drop(shadow);
