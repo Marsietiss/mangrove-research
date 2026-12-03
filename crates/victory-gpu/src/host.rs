@@ -7574,6 +7574,19 @@ fn late_line(frames: f64) {
                 np(a::REFUSED_NP_REGION),
                 np(a::REFUSED_NP_QUERY),
             );
+            // ARCH1-FIX-5 (user condition 3): the title's own free/decommit
+            // outcomes per frame. A success means any overlapping heap was let
+            // go first (fence VALUE confirmed) and the free went through; a
+            // BLOCKED failure is a standing heap the bounded wait kept (a real
+            // violation, warned). A failure with no standing heap is the title's
+            // own free semantics, not a heap (run 214922: zero heaps open).
+            let free_ok = ARCH1_STATS[a::FREE_OK].swap(0, Ordering::Relaxed);
+            let free_fail = ARCH1_STATS[a::FREE_FAIL].swap(0, Ordering::Relaxed);
+            let free_blocked = ARCH1_STATS[a::FREE_BLOCKED].swap(0, Ordering::Relaxed);
+            tracing::info!(
+                "ARCH1 title free/decommit per frame (ARCH1-FIX-5): {free_ok} succeeded (overlapping L0 heap let go first, fence value confirmed), \
+                 {free_fail} failed, {free_blocked} BLOCKED by a standing heap (the let-go's bounded wait timed out and kept it; warned, never a silent free under a flight)"
+            );
         }
         if crate::shadow::l0_ring_count() {
             use crate::shadow::{L0_RING, ring_stat as r};

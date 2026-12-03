@@ -1324,7 +1324,31 @@ pub(crate) mod arch1_stat {
     /// floor was sent, not "never checked".
     pub(crate) const SKIP_NEVER_TRIED: usize = 23;
     pub(crate) const SKIP_NEVER_TRIED_BYTES: usize = 24;
-    pub(crate) const COUNT: usize = 25;
+    /// ARCH1-FIX-5 (user condition 3): the title's own free/decommit outcomes
+    /// while the experiment is on, per frame line. OK: the free succeeded (the
+    /// let-go released any overlapping heap first). FAIL: it did not. BLOCKED:
+    /// it failed because a STANDING L0 heap locks the pages (the let-go's
+    /// bounded wait timed out and KEPT the heap, condition 2): a real violation,
+    /// counted and warned, never a silent free under a flight.
+    pub(crate) const FREE_OK: usize = 25;
+    pub(crate) const FREE_FAIL: usize = 26;
+    pub(crate) const FREE_BLOCKED: usize = 27;
+    pub(crate) const COUNT: usize = 28;
+}
+
+/// ARCH1-FIX-5: record one title free/decommit outcome for the ARCH1 line
+/// (condition 3). `blocked`: a standing L0 heap locked the pages (the let-go
+/// timed out and kept it). Called from the HLE free path; no-op counting when
+/// the experiment is off is the caller's gate.
+pub(crate) fn arch1_free_record(ok: bool, blocked: bool) {
+    if ok {
+        ARCH1_STATS[arch1_stat::FREE_OK].fetch_add(1, Ordering::Relaxed);
+    } else {
+        ARCH1_STATS[arch1_stat::FREE_FAIL].fetch_add(1, Ordering::Relaxed);
+        if blocked {
+            ARCH1_STATS[arch1_stat::FREE_BLOCKED].fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// [`arch1_stat`] counters. BYTES/RUNS and the SKIP_* reasons are per frame line;
@@ -1486,6 +1510,67 @@ pub(crate) fn ring_fetched(ring_pieces: u64, ring_bytes: u64, plan_bytes: u64, u
 /// out against the heap is counted in them. Decremented when the submission
 /// is recorded, or when a prepared submission is dropped without one.
 pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
+
+/// ARCH1-FIX-5: every open L0 heap, by the 64 KiB-rounded span of title pages
+/// it locks, with a weak hold on its copy. [`l0_dma_let_go`] finds heaps HERE,
+/// not through `BUFFERS`: a released title buffer is `unregister`ed while a
+/// flight may still hold its copy and its heap, and the old `BUFFERS` scan
+/// (`take(256)`, overlap on the unrounded buffer range) could miss a standing
+/// heap, so the title's `VirtualFree` reached the host with the heap still
+/// locking the pages and failed (error 87). Registered when the copy is made
+/// ([`l0_heap_register`]); a dead weak (the copy dropped, its heap gone with
+/// it) is pruned on the next let-go. Only heap-bearing copies are here, so the
+/// scan is small.
+static L0_HEAPS: Mutex<Vec<L0HeapReg>> = Mutex::new(Vec::new());
+
+struct L0HeapReg {
+    /// Rounded-down first title page the heap locks.
+    start: u64,
+    /// Rounded-up end of the locked pages.
+    end: u64,
+    shadow: std::sync::Weak<Shadow>,
+}
+
+/// ARCH1-FIX-5: note a copy's open L0 heap by its rounded locked span, so a
+/// later free of any overlapping range lets it go even after the buffer was
+/// unregistered. No-op for a copy with no heap.
+pub(crate) fn l0_heap_register(shadow: &Arc<Shadow>) {
+    const K64: u64 = 64 << 10;
+    let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else { return };
+    let hs = shadow.start.saturating_add(l0.off);
+    let he = hs.saturating_add(l0.span_len);
+    let start = hs & !(K64 - 1);
+    let end = he.next_multiple_of(K64);
+    let mut reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+    // Bound growth: a copy that dropped took its heap with it; prune the dead
+    // weaks when the registry has grown (the let-go prunes too).
+    if reg.len() > 4096 {
+        reg.retain(|h| h.shadow.strong_count() > 0);
+    }
+    reg.push(L0HeapReg { start, end, shadow: Arc::downgrade(shadow) });
+}
+
+/// ARCH1-FIX-5: whether a STANDING L0 heap (its slot still held) locks any page
+/// of `[at, at + len)` (rounded to 64 KiB; `len` 0: the page at `at`). The
+/// failed-free warning attributes the error to a heap only when this is true,
+/// so a free that fails for another reason (the title's own `MEM_RELEASE`
+/// semantics, a view) is not blamed on a heap that is not there.
+pub(crate) fn l0_heap_standing_over(at: usize, len: usize) -> bool {
+    const K64: u64 = 64 << 10;
+    if !low_l0_dma() {
+        return false;
+    }
+    let at = at as u64;
+    let end = if len != 0 { at.saturating_add(len as u64) } else { at.saturating_add(K64) };
+    let rat = at & !(K64 - 1);
+    let rend = end.next_multiple_of(K64);
+    let reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+    reg.iter().any(|h| {
+        h.start < rend && rat < h.end && h.shadow.upgrade().is_some_and(|s| {
+            s.card.as_ref().and_then(|c| c.l0_dma.as_ref()).is_some_and(|l0| l0.slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+        })
+    })
+}
 
 /// Opens a heap on title memory `[start, start + len)` for
 /// [`low_l0_dma`], if the switch is on, the range is in the 32-bit graphics
@@ -2159,22 +2244,35 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     if !low_l0_dma() || len == 0 {
         return 0;
     }
-    let end = at.saturating_add(len);
+    // ARCH1-FIX-5: find every standing heap whose ROUNDED locked span overlaps
+    // the ROUNDED freed range, through the heap registry (not BUFFERS: a
+    // released buffer is unregistered while a flight may still hold its heap;
+    // no 256 cap; the pages the heap locks are 64 KiB-rounded, so a sub-range
+    // free that shares a rounded page with the heap must let it go too).
+    const K64: u64 = 64 << 10;
+    let rat = at & !(K64 - 1);
+    let rend = at.saturating_add(len).next_multiple_of(K64);
     // Mark gone first: no new run goes straight from these heaps. The heaps
     // stay (a submission already laid out still records its runs) until the
     // flights that named them finish.
     let mut marked: Vec<Arc<Shadow>> = Vec::new();
     {
-        let map = buffers_read();
-        for (_, entry) in map.range(..(end, 0)).rev().take(256) {
-            if entry.end <= at {
-                continue;
-            }
-            let Some(shadow) = entry.shadow.as_ref() else { continue };
-            let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else { continue };
-            // The heap covers the copy's whole length; any overlap with the
-            // changing range touches pages that go back to views.
-            if shadow.start < end && at < shadow.start.saturating_add(shadow.len) && !l0.gone.load(Ordering::Relaxed) {
+        let mut reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+        // A copy that dropped took its heap with it: prune the dead weaks.
+        reg.retain(|h| h.shadow.strong_count() > 0);
+        for h in reg.iter() {
+            if h.start < rend && rat < h.end
+                && let Some(shadow) = h.shadow.upgrade()
+                && let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref())
+                && l0.slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            {
+                // Condition 1: mark gone FIRST, under this lock, before any
+                // wait. The layout gate reads `gone` (has_heap = !gone), so no
+                // NEW run is laid out against the heap after this mark; a layout
+                // already in flight took L0_IN_LAYOUT before its gate look and is
+                // waited below. A heap KEPT standing by an earlier timeout is
+                // re-collected here (slot still Some) so a retry takes it once the
+                // card finishes.
                 l0.gone.store(true, Ordering::Relaxed);
                 marked.push(shadow.clone());
             }
@@ -2218,22 +2316,27 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
-    // The flights that named them are done (or we time out): take the heaps.
-    let mut taken: Vec<L0Slot> = Vec::new();
-    for shadow in &marked {
-        if let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref())
-            && let Some(slot) = l0.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
-        {
-            taken.push(slot);
-        }
-    }
     if timed_out {
+        // ARCH1-FIX-5 (user condition 2): the bounded wait did NOT confirm the
+        // fence VALUE covering every flight that used the heap. Do NOT close the
+        // heap (keep the slot: the pages stay locked) and do NOT let the free
+        // through silently. The caller's VirtualFree fails and is counted/warned
+        // ('free blocked by heap', FREE_BLOCKED). A later let-go re-collects the
+        // standing heap and takes it once the card finishes. Never a wake-only
+        // confirmation, never a close under a flight that still reads it.
         L0_LET_GO[1].fetch_add(1, Ordering::Relaxed);
-        tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish before a private run went back to views; the heaps wait with the retired objects (the release keeps the run private, so the title's mapping call fails and is retried)");
-        for slot in taken {
-            crate::host::retire(slot);
-        }
+        tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish (fence value not reached) before the free; the heaps are KEPT standing and the title's free is BLOCKED (counted), not closed under a flight");
     } else {
+        // The flights that named them are done (confirmed by VALUE): take the
+        // heaps, then the caller's free succeeds.
+        let mut taken: Vec<L0Slot> = Vec::new();
+        for shadow in &marked {
+            if let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref())
+                && let Some(slot) = l0.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
+            {
+                taken.push(slot);
+            }
+        }
         drop(taken);
         tracing::info!(at = format_args!("{at:#x}"), len, n, "L0 DMA: heaps let go before the title memory went back to views (VICTORY_LOW_PRIVATE_WATCH)");
     }
@@ -11089,6 +11192,9 @@ fn copied_buffer(start: u64, len: u64, size: u64, buffer: ID3D12Resource, data: 
     let shadow = Arc::new(shadow);
     if shadow.card.is_some() {
         note_carded(&shadow);
+        // ARCH1-FIX-5: note the open L0 heap by its rounded locked span so a
+        // later free lets it go even after this buffer is unregistered.
+        l0_heap_register(&shadow);
         if stale {
             shadow.card_send_whole();
         }
@@ -14529,7 +14635,9 @@ mod l0_dma_tests {
         });
         shadow.ub_left.store(true, Ordering::Relaxed);
         let shadow = Arc::new(shadow);
-        // Register it so the real let-go finds it (the buffers table).
+        // Register it so the real let-go finds it: the heap registry (ARCH1-FIX-5,
+        // the source let-go now scans) and the buffers table.
+        l0_heap_register(&shadow);
         let key = (base as u64, 0usize);
         buffers().insert(key, Entry { end: base as u64 + reserve as u64, shadow: Some(shadow.clone()), building: None, allow_uav: false });
         // A submission laid direct runs out against the heap and has not
@@ -14584,6 +14692,202 @@ mod l0_dma_tests {
             false
         });
         assert!(freed, "the reservation went after its heap was let go");
+    }
+
+    /// ARCH1-FIX-5 (MUST FAIL on 6bf276c59): a released title buffer is
+    /// `unregister`ed (its BUFFERS entry removed) while a flight may still hold
+    /// its copy and its open L0 heap. The old let-go scanned BUFFERS, so it
+    /// found nothing and the heap stood: the title's free of an overlapping
+    /// sub-range reached the host with the pages still locked and failed 87.
+    /// The heap registry (keyed by the rounded locked span, a weak hold on the
+    /// copy) finds it regardless of BUFFERS. This drives the REAL let-go and a
+    /// REAL decommit: the heap must go and the free must succeed. MUST FAIL if
+    /// the let-go scans BUFFERS (the entry is gone): it returns 0, the slot
+    /// stands, and the decommit under the heap fails.
+    #[test]
+    fn arch1_let_go_finds_a_heap_after_its_buffer_was_unregistered() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        ARCH1_IN_TEST.set(Some(true));
+        let Some(l0) = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, false) else {
+            ARCH1_IN_TEST.set(None);
+            crate::title_memory_low_private_run(base, bytes, false);
+            // SAFETY: ours.
+            unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) };
+            return;
+        };
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        let shadow = Arc::new(shadow);
+        // The real registration (as copied_buffer does), then the buffer is
+        // released: its BUFFERS entry goes, but a flight still holds the copy
+        // (we hold the Arc), so the heap stands.
+        l0_heap_register(&shadow);
+        let key = (base as u64, 0usize);
+        buffers().insert(key, Entry { end: base as u64 + bytes as u64, shadow: Some(shadow.clone()), building: None, allow_uav: false });
+        unregister(0usize, base as u64);
+        assert!(buffers_read().get(&key).is_none(), "the buffer was unregistered (its entry is gone)");
+        // A standing heap still locks the pages: the warning would attribute a
+        // failed free to it.
+        assert!(l0_heap_standing_over(base, 4096), "the heap stands over the sub-range after unregister");
+        // The let-go of an overlapping SUB-range must find it via the registry.
+        let n = l0_dma_let_go(base as u64, 4096);
+        assert_eq!(n, 1, "MUST FAIL on 6bf276c59: the let-go scans BUFFERS (entry removed) and misses the standing heap; the registry must find it");
+        assert!(shadow.card_l0_dma().is_none(), "the heap's slot is taken (the pages are unlocked)");
+        assert!(!l0_heap_standing_over(base, 4096), "no heap stands over the range now");
+        // The title's decommit of the sub-range now succeeds (it failed 87 with
+        // the heap standing).
+        // SAFETY: our own committed run; the heap was let go.
+        let decommitted = unsafe { mem::VirtualFree(base as *mut c_void, 4096, mem::MEM_DECOMMIT) };
+        assert_ne!(decommitted, 0, "MUST FAIL on 6bf276c59: the decommit under the standing heap fails 87; after the let-go it succeeds");
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap was let go.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the run went after its heap was let go");
+    }
+
+    /// ARCH1-FIX-5 (user condition 2, MUST FAIL): when the let-go's bounded wait
+    /// does NOT confirm the fence value (a layout hold never released), it must
+    /// KEEP the heap standing (not close it under a flight) and the title's free
+    /// must FAIL (blocked), counted and warned, never silent. A later let-go,
+    /// once nothing is in the air, re-collects the kept heap and takes it, and
+    /// the free then succeeds (condition 3). The outcome counters are exercised.
+    /// MUST FAIL if the timeout closes/retires the heap (the free would go
+    /// through under a flight, or the standing-heap query would read false).
+    #[test]
+    fn arch1_let_go_timeout_keeps_the_heap_and_blocks_the_free() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        ARCH1_IN_TEST.set(Some(true));
+        let Some(l0) = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, false) else {
+            ARCH1_IN_TEST.set(None);
+            crate::title_memory_low_private_run(base, bytes, false);
+            // SAFETY: ours.
+            unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) };
+            return;
+        };
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        let shadow = Arc::new(shadow);
+        l0_heap_register(&shadow);
+        // A layout hold that is NOT released while the let-go waits: the bounded
+        // wait times out. The guard releases it even on panic (no global leak).
+        struct Hold;
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                L0_IN_LAYOUT.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        L0_IN_LAYOUT.fetch_add(1, Ordering::AcqRel);
+        let hold = Hold;
+        let timeouts_before = L0_LET_GO[1].load(Ordering::Relaxed);
+        let at = base as u64;
+        let len = bytes as u64;
+        let handle = std::thread::spawn(move || {
+            L0_IN_TEST.set(Some(true));
+            l0_dma_let_go(at, len)
+        });
+        let n = handle.join().expect("the let-go thread finished (after its bounded wait)");
+        assert_eq!(n, 1, "the overlapping heap was marked");
+        assert!(L0_LET_GO[1].load(Ordering::Relaxed) > timeouts_before, "the timeout is counted");
+        // Condition 2: the heap is KEPT standing, not closed under a flight.
+        assert!(
+            shadow.card_l0_dma().is_some(),
+            "MUST FAIL: the let-go closed the heap on timeout; it must keep it standing until the fence value confirms"
+        );
+        assert!(l0_heap_standing_over(base, 4096), "the kept heap still locks the pages");
+        // Condition 1: gone was marked first, so no NEW run goes straight.
+        assert!(!shadow.card_l0_dma_allows(4096, 8192), "gone: no new direct reference after the mark");
+        // The free is BLOCKED (fails), not silent.
+        // SAFETY: our own run; the heap is kept standing.
+        let blocked = unsafe { mem::VirtualFree(base as *mut c_void, 4096, mem::MEM_DECOMMIT) };
+        assert_eq!(blocked, 0, "MUST FAIL: the decommit under the kept heap must fail (blocked), not go through");
+        // Outcome counters (condition 3): a blocked failure and a success.
+        let fb = ARCH1_STATS[arch1_stat::FREE_BLOCKED].load(Ordering::Relaxed);
+        let fo = ARCH1_STATS[arch1_stat::FREE_OK].load(Ordering::Relaxed);
+        arch1_free_record(false, true);
+        arch1_free_record(true, false);
+        assert!(ARCH1_STATS[arch1_stat::FREE_BLOCKED].load(Ordering::Relaxed) > fb, "FREE_BLOCKED counts");
+        assert!(ARCH1_STATS[arch1_stat::FREE_OK].load(Ordering::Relaxed) > fo, "FREE_OK counts");
+        // Nothing in the air now: a retry re-collects the kept heap and takes it.
+        drop(hold);
+        assert_eq!(l0_dma_let_go(at, len), 1, "a retry re-collects the heap kept by the timeout");
+        assert!(shadow.card_l0_dma().is_none(), "the retry takes the heap once the fence value confirms");
+        // SAFETY: our own run; the heap was let go.
+        let ok = unsafe { mem::VirtualFree(base as *mut c_void, 4096, mem::MEM_DECOMMIT) };
+        assert_ne!(ok, 0, "condition 3: after the let-go the title's decommit SUCCEEDS");
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap was let go.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the run went after its heap was let go");
     }
 
     /// P1-2 (S2-REVIEW-1): the post-open watch probe fails an open whose
@@ -14754,6 +15058,7 @@ mod l0_dma_tests {
             size: bytes as u64,
         });
         let shadow = Arc::new(shadow);
+        l0_heap_register(&shadow);
         {
             let mut map = buffers();
             map.insert(

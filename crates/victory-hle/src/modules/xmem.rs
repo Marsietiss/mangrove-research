@@ -617,6 +617,13 @@ pub extern "system" fn XMemFreeDefault(address: *mut c_void, attributes: u64) {
     unsafe {
         if attributes & ALLOC_32BIT != 0 {
             untrack_virtual(address as usize);
+            // ARCH1-FIX-5: a 32-bit XMem allocation may carry an L0 heap; let it
+            // go (and wait for the flights that read it) before the release. The
+            // old path had no let-go here, so a heap on it made the release fail
+            // 87. Gated: OFF is byte-identical (no extra call).
+            if victory_gpu::arch1_direct() {
+                victory_gpu::title_memory_freed(address as usize, 0);
+            }
             VirtualFree(address, 0, MEM_RELEASE);
             return;
         }
@@ -2709,27 +2716,41 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     }
     // SAFETY: the title's own arguments.
     let freed = unsafe { VirtualFree(address, size, kind) };
-    if freed == 0 {
-        // ARCH1-FIX-4 (review P1): a title VirtualFree on pages under an open
-        // L0 heap fails (error 87, ERROR_INVALID_PARAMETER: the heap locks them
-        // into the PC's memory). Before this the call returned 0 SILENTLY, so
-        // "0 heaps let go" could not tell no-free-attempted from a failed free
-        // (a stale-byte / commit-leak risk now that thousands of heaps open).
-        // Counted and warned, throttled; the let-go path (l0_dma_let_go) is
-        // still the fix, this makes a missed one visible.
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static FREE_FAILED: AtomicU64 = AtomicU64::new(0);
-        let n = FREE_FAILED.fetch_add(1, Ordering::Relaxed);
-        let error = std::io::Error::last_os_error();
-        if n < 8 || n % 1024 == 0 {
-            tracing::warn!(
-                address = format_args!("{address:p}"),
-                size,
-                kind = format_args!("{kind:#x}"),
-                %error,
-                failed = n + 1,
-                "the title's VirtualFree failed (an open L0 heap locks the pages, error 87); the memory is NOT freed"
-            );
+    // ARCH1-FIX-5 (review P1-3 / Q1, user conditions 2-3): gated on the
+    // experiment, so OFF is byte-identical (the pre-FIX-4 silent free). ON:
+    // count the outcome per frame (FREE_OK / FREE_FAIL / FREE_BLOCKED) and, on a
+    // failure, attribute it to a heap ONLY when one actually stands over the
+    // range. Run 214922 failed a free with ZERO heaps open (the title's own
+    // MEM_RELEASE semantics); FIX-4's unconditional warning blamed a heap that
+    // was not there and stopped a healthy run. A real standing heap means the
+    // let-go's bounded wait timed out and KEPT it (condition 2): the free is
+    // BLOCKED, counted and warned loudly, never silent.
+    if victory_gpu::arch1_direct() {
+        let blocked = freed == 0 && victory_gpu::l0_heap_standing_over(address as usize, size);
+        victory_gpu::arch1_free_record(freed != 0, blocked);
+        if freed == 0 {
+            let error = std::io::Error::last_os_error();
+            let raw = error.raw_os_error().unwrap_or(0);
+            if blocked {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static FREE_FAILED: AtomicU64 = AtomicU64::new(0);
+                let n = FREE_FAILED.fetch_add(1, Ordering::Relaxed);
+                if n < 8 || n % 1024 == 0 {
+                    tracing::warn!(
+                        address = format_args!("{address:p}"),
+                        size,
+                        kind = format_args!("{kind:#x}"),
+                        %error,
+                        failed = n + 1,
+                        "the title's VirtualFree failed (an open L0 heap locks the pages, error 87); the memory is NOT freed"
+                    );
+                }
+            }
+            // Restore the last-error the title reads next: the overlap query and
+            // logging may have changed it (review Q1). The free's own result is
+            // what the title must see.
+            // SAFETY: restoring the error code VirtualFree set.
+            unsafe { windows_sys::Win32::Foundation::SetLastError(raw as u32) };
         }
     }
     if freed != 0 && kind & MEM_RELEASE != 0 && kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {

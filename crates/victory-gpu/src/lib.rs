@@ -234,6 +234,28 @@ pub use title_raise::{
     RAISED_TO, TitleRaise, title_priority_forget, title_priority_given, title_priority_set, title_raise, title_raise_here,
 };
 
+/// ARCH1-FIX-5: whether the ARCH-1 direct experiment is on (`VICTORY_ARCH1_DIRECT`
+/// with `VICTORY_LOW_L0_DMA`). The HLE free paths gate their L0 let-go on it.
+#[cfg(windows)]
+pub fn arch1_direct() -> bool {
+    shadow::arch1_direct()
+}
+
+/// ARCH1-FIX-5: whether a standing L0 heap locks a page of `[at, at + len)`. The
+/// failed-free warning blames a heap only when this is true (a free can fail for
+/// other reasons; run 214922 had no heap open at all).
+#[cfg(windows)]
+pub fn l0_heap_standing_over(at: usize, len: usize) -> bool {
+    shadow::l0_heap_standing_over(at, len)
+}
+
+/// ARCH1-FIX-5: record one title free/decommit outcome (ok, blocked-by-heap) for
+/// the ARCH1 per-frame line. The HLE free path calls it when the experiment is on.
+#[cfg(windows)]
+pub fn arch1_free_record(ok: bool, blocked: bool) {
+    shadow::arch1_free_record(ok, blocked);
+}
+
 /// Stream fix 2 (live switch `stream_first`, default off: nothing done):
 /// a DirectStorage request's bytes are in title memory `[at, at + len)`, an
 /// address where the title sees them. The placed textures there go first at
