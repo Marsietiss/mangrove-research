@@ -7506,6 +7506,25 @@ fn late_line(frames: f64) {
             bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
             runs as f64 / frames.max(1.0),
         );
+        if crate::shadow::arch1_direct() {
+            use crate::shadow::{ARCH1_STATS, arch1_stat as a};
+            let bytes = ARCH1_STATS[a::BYTES].swap(0, Ordering::Relaxed);
+            let runs = ARCH1_STATS[a::RUNS].swap(0, Ordering::Relaxed);
+            let opened = ARCH1_STATS[a::OPENED].load(Ordering::Relaxed);
+            let opened_bytes = ARCH1_STATS[a::OPENED_BYTES].load(Ordering::Relaxed);
+            let not_private = ARCH1_STATS[a::REFUSED_NOT_PRIVATE].load(Ordering::Relaxed);
+            let host_refused = ARCH1_STATS[a::REFUSED_HOST].load(Ordering::Relaxed);
+            tracing::info!(
+                "ARCH1 whole-send direct per frame (VICTORY_ARCH1_DIRECT=1): {:.2} MB in {:.0} runs of the whole-send \
+                 population (ub_left card copies, keep_stores 0) sent straight from title memory, replacing the CPU \
+                 upload half (mirror->upload copy + upload DMA); since the start a heap opened on {opened} whole-send \
+                 candidates ({opened_bytes} MB), refused {not_private} not private committed whole (a view or a reserved \
+                 pool) and {host_refused} by the host. The title->mirror refresh is kept (the landing's before baseline). \
+                 Divergence witness: VICTORY_L0_PROMPT_CANARY's CANARY_MISMATCH (the GPU-RO ring is the byte-exact control)",
+                bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
+                runs as f64 / frames.max(1.0),
+            );
+        }
         if crate::shadow::l0_ring_count() {
             use crate::shadow::{L0_RING, ring_stat as r};
             // Capture each counter ONCE (EPOCH-COUNT-REVIEW-3 P1-A): swapping per

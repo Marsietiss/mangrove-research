@@ -1058,6 +1058,42 @@ thread_local! {
 
 victory_core::launch_var!("VICTORY_LOW_L0_DMA", "", "Send a card copy's large dirty runs straight from the title's own memory to the card (needs private, unguarded title memory; default off)");
 
+/// `VICTORY_ARCH1_DIRECT=1` (`VICTORY_LOW_L0_DMA` on, default off): the
+/// ARCH-1 experiment (one canonical backing). The whole-send population --
+/// a card copy whose shader writes `unified_back` leaves on the card
+/// (`ub_left`), refreshed whole because `unified_keep_stores` is 0 -- is
+/// GPU-writable, so the strict L0 gate ([`l0_run_allowed`]) refuses it and
+/// its bytes go up the CPU way (title -> CPU mirror -> upload -> card).
+/// This switch admits that population to the SAME proven direct path: a
+/// heap opened on the copy's title memory ([`try_open_low_l0_dma`]) and a
+/// `CopyBufferRegion` straight from it to the card's side, so the upload
+/// half of the whole send (the CPU mirror -> upload copy and the upload
+/// DMA) is replaced by one GPU read of title memory. The title -> CPU
+/// mirror refresh is KEPT (it is the landing's "before" baseline; removing
+/// it is the next step, ARCH-1.md blocker B3). OFF: byte-identical old path.
+///
+/// Experiment, not production: it inherits the L0 epoch trade (the card
+/// reads title memory at execution, not at prepare; CP-A25 weaker, PB-23)
+/// and the put-back hazard on the alias-guarded subset that still lands
+/// (RING-PUTBACK-1). The prompt canary (`VICTORY_L0_PROMPT_CANARY`) is the
+/// divergence witness; [`ARCH1_STATS`] counts the bytes eliminated.
+pub(crate) fn arch1_direct() -> bool {
+    #[cfg(test)]
+    if let Some(on) = ARCH1_IN_TEST.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| low_l0_dma() && std::env::var_os("VICTORY_ARCH1_DIRECT").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`arch1_direct`] for this thread (the `L0_IN_TEST` pattern).
+    pub(crate) static ARCH1_IN_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+victory_core::launch_var!("VICTORY_ARCH1_DIRECT", "", "ARCH-1 experiment: route the whole-send (ub_left, keep_stores 0) runs of a GPU-writable card copy straight from title memory via the L0 heap, replacing the CPU upload half (needs VICTORY_LOW_L0_DMA; inherits the L0 epoch/put-back trades; default off)");
+
 /// `VICTORY_L0_PROMPT=1` (`VICTORY_LOW_L0_DMA` on, default off): a
 /// submission's direct runs are recorded into a list of their own and sent
 /// at once, ahead of the submission's lists, with a fence of their own; the
@@ -1201,6 +1237,32 @@ pub(crate) static L0_FALLBACK: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7]
 /// Let-gos of a heap, and the ones that timed out waiting for the card, since
 /// the start.
 pub(crate) static L0_LET_GO: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// ARCH-1 experiment counters ([`arch1_direct`]). The whole-send bytes and
+/// runs admitted to the direct path BECAUSE of the experiment (a GPU-writable
+/// `ub_left` copy's run that the strict GPU-RO gate would have refused), since
+/// the last frame line: this is the CPU upload half eliminated. The heap
+/// opens/refuses on whole-send candidates (a GPU-writable buffer with no
+/// GPU-RO part), since the start: the eligibility answer ("how much of the
+/// whole-send population can ever take the direct path").
+pub(crate) mod arch1_stat {
+    /// Whole-send bytes routed straight from title memory (the upload half
+    /// eliminated), and the runs, since the last frame line.
+    pub(crate) const BYTES: usize = 0;
+    pub(crate) const RUNS: usize = 1;
+    /// Heaps opened on a whole-send candidate (GPU-writable, no GPU-RO part),
+    /// and their bytes, since the start.
+    pub(crate) const OPENED: usize = 2;
+    pub(crate) const OPENED_BYTES: usize = 3;
+    /// Whole-send candidates refused: not private committed whole (a view or
+    /// a reserved pool), or the host refused the heap. Since the start.
+    pub(crate) const REFUSED_NOT_PRIVATE: usize = 4;
+    pub(crate) const REFUSED_HOST: usize = 5;
+    pub(crate) const COUNT: usize = 6;
+}
+
+/// [`arch1_stat`] counters. BYTES/RUNS are per frame line; the rest since start.
+pub(crate) static ARCH1_STATS: [AtomicU64; arch1_stat::COUNT] = [const { AtomicU64::new(0) }; arch1_stat::COUNT];
 
 /// `VICTORY_L0_RING_COUNT` (`VICTORY_LOW_L0_DMA` on, default off): the
 /// compare, fetch, copy-back and landing work that lies in an opened L0
@@ -1371,7 +1433,9 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
     if !low_l0_dma() || len < L0_DMA_MIN || start >= (1 << 32) {
         return None;
     }
-    if allow_uav && !buffer_has_gpu_ro(start, len) {
+    // ARCH-1: a GPU-writable buffer with no GPU-RO part is a whole-send
+    // candidate; the experiment opens on it too (the strict gate refuses it).
+    if allow_uav && !buffer_has_gpu_ro(start, len) && !arch1_direct() {
         return None;
     }
     let host = host()?;
@@ -1394,6 +1458,9 @@ fn try_open_low_l0_dma(start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
 /// per buffer, fail-closed (`None`) when there is no candidate or the chosen
 /// run changed.
 fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
+    // ARCH-1: a whole-send candidate (GPU-writable, no GPU-RO part) opened
+    // only because the experiment is on; count its eligibility separately.
+    let arch1_ws = arch1_direct() && allow_uav && !buffer_has_gpu_ro(start, len);
     crate::watch::prepare_for_l0_dma(start, len);
     match crate::inplace::place_part(device, start, len) {
         Ok(placed) => {
@@ -1409,6 +1476,10 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
             crate::host::name(&placed.buffer, || format!("title buffer {start:#x}+{len:#x} L0 DMA source"));
             L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
             L0_OPENED[1].fetch_add(len, Ordering::Relaxed);
+            if arch1_ws {
+                ARCH1_STATS[arch1_stat::OPENED].fetch_add(1, Ordering::Relaxed);
+                ARCH1_STATS[arch1_stat::OPENED_BYTES].fetch_add(len, Ordering::Relaxed);
+            }
             tracing::info!(
                 start = format_args!("{start:#x}"),
                 len,
@@ -1431,6 +1502,12 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
         }
         Err(whole) => {
             L0_FALLBACK[L0_TRIED].fetch_add(1, Ordering::Relaxed);
+            if arch1_ws {
+                // A pure whole-send candidate has no GPU-RO run for the
+                // fallback to pick, so this refusal is its eligibility answer.
+                let slot = if whole.is_some() { arch1_stat::REFUSED_HOST } else { arch1_stat::REFUSED_NOT_PRIVATE };
+                ARCH1_STATS[slot].fetch_add(1, Ordering::Relaxed);
+            }
             let Some((cand_start, cand_len)) = l0_candidates(start, len, allow_uav) else {
                 L0_FALLBACK[L0_NO_CANDIDATE].fetch_add(1, Ordering::Relaxed);
                 tracing::debug!(
@@ -1629,6 +1706,13 @@ fn wait_prompt(mut completed: impl FnMut() -> u64, target: u64, until: std::time
 /// The run must also lie inside the heap's span `[off, off + span_len)`:
 /// GPU-RO is necessary, not sufficient (PB-12). A GPU-RO run outside the
 /// span goes as pairs; refusing it is not a violation.
+/// `arch1_whole` (ARCH-1 experiment, [`arch1_direct`]): the run belongs to a
+/// GPU-writable card copy whose shader writes `unified_back` leaves on the
+/// card (`ub_left`), refreshed whole (`keep_stores` 0). The experiment admits
+/// it to the direct path even though it is not GPU-RO, replacing the CPU
+/// upload half with one GPU read of title memory. It inherits the L0 epoch
+/// trade (the card reads at execution) and the put-back hazard on the landed
+/// subset; the prompt canary witnesses the divergence. Off: ignored.
 #[allow(clippy::too_many_arguments)]
 fn l0_run_allowed(
     has_heap: bool,
@@ -1637,6 +1721,7 @@ fn l0_run_allowed(
     send_changed: bool,
     written: bool,
     gpu_ro: bool,
+    arch1_whole: bool,
     from: usize,
     to: usize,
     len: u64,
@@ -1646,7 +1731,7 @@ fn l0_run_allowed(
     has_heap
         && !changes_only
         && !send_changed
-        && (gpu_ro || (!allow_uav && !written))
+        && (gpu_ro || (!allow_uav && !written) || arch1_whole)
         && from < to
         && (to as u64) <= len
         && (from as u64) >= off
@@ -8409,13 +8494,18 @@ impl Shadow {
         // ordinary read-only buffer takes the `!allow_uav && !written` branch,
         // so the memclass record is not consulted for it (the common case).
         let gpu_ro = l0.allow_uav && range_is_gpu_readonly(self.start, from, to);
+        // ARCH-1: the whole-send population (a GPU-writable copy whose writes
+        // `unified_back` leaves on the card, refreshed whole) is admitted by
+        // the experiment even though it is not GPU-RO. `ub_left` is the flag
+        // `unified_pieces` sets for exactly that population.
+        let arch1_whole = arch1_direct() && self.ub_left.load(Ordering::Relaxed);
         // `VICTORY_L0_EPOCH_CLASS`: PB-23. A source the title may rewrite
         // between the layout and the flight's fence does not carry its
         // submission epoch, so it fails closed to the snapshot path; only an
         // explicit declaration ([`Shadow::declare_l0_stable`]) admits it.
         // Off: today's route, byte-identical.
         let epoch_ok = !l0_epoch_class() || l0_epoch_permits(l0.stable.load(Ordering::Relaxed));
-        epoch_ok
+        let allowed = epoch_ok
             && l0_run_allowed(
                 has_heap,
                 l0.allow_uav,
@@ -8423,12 +8513,20 @@ impl Shadow {
                 send_changed(),
                 self.written.load(Ordering::Relaxed),
                 gpu_ro,
+                arch1_whole,
                 from,
                 to,
                 self.len,
                 l0.off,
                 l0.span_len,
-            )
+            );
+        if allowed && arch1_whole && !gpu_ro {
+            // The upload half eliminated: this whole-send run would have gone
+            // the CPU way (mirror -> upload -> card) under the strict gate.
+            ARCH1_STATS[arch1_stat::BYTES].fetch_add((to - from) as u64, Ordering::Relaxed);
+            ARCH1_STATS[arch1_stat::RUNS].fetch_add(1, Ordering::Relaxed);
+        }
+        allowed
     }
 
     /// Of a copy in the card's memory: where its CPU side is.
@@ -12875,16 +12973,16 @@ mod fox_zerocopy_tests {
     #[test]
     fn l0_dma_refuses_anything_a_shader_writes() {
         let ok = |allow_uav, changes_only, send_changed, written, gpu_ro| {
-            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, gpu_ro, 0, 4096, 1 << 20, 0, 1 << 20)
+            l0_run_allowed(true, allow_uav, changes_only, send_changed, written, gpu_ro, false, 0, 4096, 1 << 20, 0, 1 << 20)
         };
         assert!(ok(false, false, false, false, false));
         assert!(!ok(true, false, false, false, false), "a shader-written buffer's non-GPU-RO run must not use the direct send (MUST FAIL)");
         assert!(!ok(false, true, false, false, false), "a copy keeping stores must not (an X->Y->X store is invisible)");
         assert!(!ok(false, false, true, false, false), "a copy sending changed dwords must not");
         assert!(!ok(false, false, false, true, false), "a copy with a declared shader write must not (non-GPU-RO run)");
-        assert!(!l0_run_allowed(false, false, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20), "no heap, no direct send");
-        assert!(!l0_run_allowed(true, false, false, false, false, false, 4096, 4096, 1 << 20, 0, 1 << 20), "an empty run");
-        assert!(!l0_run_allowed(true, false, false, false, false, false, 0, (1 << 20) + 1, 1 << 20, 0, 1 << 20), "past the copy");
+        assert!(!l0_run_allowed(false, false, false, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20), "no heap, no direct send");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, false, 4096, 4096, 1 << 20, 0, 1 << 20), "an empty run");
+        assert!(!l0_run_allowed(true, false, false, false, false, false, false, 0, (1 << 20) + 1, 1 << 20, 0, 1 << 20), "past the copy");
     }
 
     /// MUST FAIL on a build that keeps the blanket `allow_uav` refusal at the
@@ -12897,24 +12995,68 @@ mod fox_zerocopy_tests {
     #[test]
     fn l0_dma_routes_the_gpu_ro_subrange_of_a_shader_writable_buffer() {
         assert!(
-            l0_run_allowed(true, true, false, false, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            l0_run_allowed(true, true, false, false, false, true, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "a GPU-RO run of a shader-writable buffer must go straight (MUST FAIL with the blanket allow_uav refusal)"
         );
         assert!(
-            l0_run_allowed(true, true, false, false, true, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            l0_run_allowed(true, true, false, false, true, true, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "a GPU-RO run cannot receive shader writes: a declared write elsewhere in the copy does not block it"
         );
         assert!(
-            !l0_run_allowed(true, true, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20),
+            !l0_run_allowed(true, true, false, false, false, false, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "a non-GPU-RO run of a shader-writable buffer must not go straight (MUST FAIL if the GPU-RO gate is dropped)"
         );
         assert!(
-            !l0_run_allowed(true, true, true, false, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            !l0_run_allowed(true, true, true, false, false, true, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "changes_only refuses even a GPU-RO run"
         );
         assert!(
-            !l0_run_allowed(true, true, false, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            !l0_run_allowed(true, true, false, true, false, true, false, 0, 4096, 1 << 20, 0, 1 << 20),
             "send_changed refuses even a GPU-RO run"
+        );
+    }
+
+    /// ARCH-1: the experiment admits the whole-send population (a GPU-writable
+    /// copy, `ub_left`, refreshed whole) that the strict GPU-RO gate refuses.
+    /// MUST FAIL on a build where `arch1_whole` does not admit a non-GPU-RO run
+    /// of a shader-writable buffer; and the off control MUST keep refusing it
+    /// (byte-identical old path). `changes_only` / `send_changed` still refuse
+    /// even with the experiment on (an X->Y->X store is invisible to the watch).
+    #[test]
+    fn arch1_admits_the_whole_send_run_the_strict_gate_refuses() {
+        // A shader-writable buffer (allow_uav), a declared write (written),
+        // not GPU-RO: the strict gate refuses this run.
+        let strict = l0_run_allowed(true, true, false, false, true, false, false, 0, 4096, 1 << 20, 0, 1 << 20);
+        assert!(!strict, "MUST FAIL: the strict gate must refuse a non-GPU-RO run of a shader-writable buffer (the off control)");
+        // The experiment admits exactly that run.
+        assert!(
+            l0_run_allowed(true, true, false, false, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "MUST FAIL: arch1_whole must admit the whole-send run the strict gate refuses"
+        );
+        // A heap is still required, and the run must lie in the span.
+        assert!(
+            !l0_run_allowed(false, true, false, false, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "no heap, no direct send even with the experiment"
+        );
+        assert!(
+            !l0_run_allowed(true, true, false, false, true, false, true, 0, (1 << 20) + 1, 1 << 20, 0, 1 << 20),
+            "a run past the copy is refused even with the experiment"
+        );
+        // Changed-dword sends still refuse: the watch cannot tell X->Y->X.
+        assert!(
+            !l0_run_allowed(true, true, true, false, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "changes_only refuses even with the experiment"
+        );
+        assert!(
+            !l0_run_allowed(true, true, false, true, true, false, true, 0, 4096, 1 << 20, 0, 1 << 20),
+            "send_changed refuses even with the experiment"
+        );
+        // The experiment does not widen the GPU-RO or read-only branches: with
+        // arch1_whole false the rule is exactly the strict one (T4 pins this
+        // over the whole boolean grid).
+        assert!(
+            l0_run_allowed(true, true, false, false, false, true, false, 0, 4096, 1 << 20, 0, 1 << 20),
+            "a GPU-RO run goes straight with or without the experiment"
         );
     }
 
@@ -13202,7 +13344,7 @@ mod l0_dma_tests {
         let len = 48u64 << 20;
         let (off, span) = (16u64 << 20, 16u64 << 20);
         let allows = |from: usize, to: usize| {
-            l0_run_allowed(true, true, false, false, false, true, from, to, len, off, span)
+            l0_run_allowed(true, true, false, false, false, true, false, from, to, len, off, span)
         };
         assert!(!allows(0, 4096), "MUST FAIL if containment is dropped: a run before the span");
         assert!(
@@ -13211,7 +13353,7 @@ mod l0_dma_tests {
         );
         assert!(allows((off + 4096) as usize, (off + 8192) as usize), "a GPU-RO run inside the span goes straight");
         // Positive control: the whole-buffer rule (off 0, span_len = len).
-        assert!(l0_run_allowed(true, true, false, false, false, true, 4096, 8192, len, 0, len));
+        assert!(l0_run_allowed(true, true, false, false, false, true, false, 4096, 8192, len, 0, len));
         assert!(l0_run_allowed(
             true,
             true,
@@ -13219,6 +13361,7 @@ mod l0_dma_tests {
             false,
             false,
             true,
+            false,
             (32 << 20) as usize,
             (32 << 20) as usize + 4096,
             len,
@@ -13259,7 +13402,7 @@ mod l0_dma_tests {
                 for &from in &edges {
                     for &to in &edges {
                         assert_eq!(
-                            l0_run_allowed(b(0), b(1), b(2), b(3), b(4), b(5), from, to, len, 0, len),
+                            l0_run_allowed(b(0), b(1), b(2), b(3), b(4), b(5), false, from, to, len, 0, len),
                             old(b(0), b(1), b(2), b(3), b(4), b(5), from, to, len),
                             "bits {bits:06b}, from {from}, to {to}, len {len}"
                         );
@@ -13294,6 +13437,96 @@ mod l0_dma_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the run did not go after its heap was dropped");
+    }
+
+    /// ARCH-1: a GPU-writable buffer with NO GPU-RO part (the whole-send
+    /// population). The open refusal for such a buffer is in the OUTER
+    /// try_open_low_l0_dma (host-gated, not reachable from a WARP test); at
+    /// this entry (_on) a single private whole run opens regardless of the
+    /// experiment, so the test pins what the experiment changes here: the
+    /// whole-send open is counted (OPENED positive control) and the gate
+    /// admits the whole-send run, counting the eliminated upload bytes.
+    /// MUST FAIL controls: the gate admits only with the experiment on and
+    /// refuses with it off (the strict rule); the pure test
+    /// arch1_admits_the_whole_send_run_the_strict_gate_refuses pins the off
+    /// rule over the boolean grid. WARP and pure gates; no card, no game.
+    #[test]
+    fn arch1_opens_a_whole_send_buffer_and_counts_the_eliminated_bytes() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = 20 * MIB;
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        // The GPU-writable open refusal is in the OUTER try_open_low_l0_dma
+        // (host-gated); at this WARP entry a single private whole run opens
+        // regardless of the experiment. The off must-fail is the gate below
+        // (and the pure grid test), not this open. Experiment ON: the
+        // whole-send open is counted as an eligibility candidate.
+        ARCH1_IN_TEST.set(Some(true));
+        let opened_before = ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed);
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, true)
+            .expect("a single private whole run opens at this entry");
+        assert!(
+            ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed) > opened_before,
+            "the whole-send open is counted"
+        );
+        // A card copy over it: shader-writable, writes left (ub_left), whole refresh.
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        shadow.ub_left.store(true, Ordering::Relaxed);
+        shadow.written.store(true, Ordering::Relaxed);
+        let shadow = Arc::new(shadow);
+        let bytes_before = ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed);
+        assert!(
+            shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL: the experiment must admit the whole-send run the strict gate refuses"
+        );
+        assert_eq!(
+            ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed) - bytes_before,
+            4096,
+            "the eliminated upload bytes are counted"
+        );
+        // Experiment OFF: the strict gate refuses the same non-GPU-RO run.
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL: with the experiment off the strict gate refuses the whole-send run (byte-identical old path)"
+        );
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap dropped with the card copy.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the run went after its heap was dropped");
     }
 
     /// P1-2 (S2-REVIEW-1): the post-open watch probe fails an open whose

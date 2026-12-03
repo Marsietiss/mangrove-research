@@ -1248,7 +1248,7 @@ mod tests {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::Graphics::Direct3D12::{
             D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_DESC, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_TYPE_DEFAULT,
-            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, ID3D12Fence,
         };
         use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
         let Some(device) = crate::inplace::tests::warp() else { return };
