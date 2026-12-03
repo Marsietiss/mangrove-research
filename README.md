@@ -1,0 +1,181 @@
+# mangrove-research
+
+Rules: [CONFIDENTIALITY.md](CONFIDENTIALITY.md). Terms: [LICENSE](LICENSE) (draft). Origins: [PROVENANCE.md](PROVENANCE.md).
+
+Private archive of research on a runtime that translates a console title's memory and GPU model onto a PC
+(Rust, Direct3D 12, built on the GPL-3.0 project VIctory). The thread running through it: the title's memory and the
+card's copies of it are several representations kept coherent by copying. The research asks which of those copies,
+and the machinery around them, can be removed, and what contract must then hold.
+
+Snapshot: 2026-12-03, late evening (PC clock about 22:25; some board lines carry later approximate times). The work was still moving when it was taken; sources were copied, never
+moved. `MANIFEST.tsv` gives each file's source, source time, source SHA-256 and redaction counts.
+
+## How to read the evidence
+
+- **DEMONSTRATED**: measured, with a run id (excerpts in [evidence/runs](evidence/runs/RUNS.md)) or a card-test note and log.
+- **HYPOTHESIS**: everything else. Read in code (CODE), covered only by unit tests, designed on paper, or guessed.
+- **Limitations** keep the labels as written: `H_Lim` proven hardware or architecture limit; `I_Lim` limit of the current
+  implementation; `U_Lim` not yet understood. Only PB-13 is claimed as `H_Lim`. A "do not build" verdict is cost or
+  risk (`I_Lim`), not impossibility.
+- Notes are historical. A later note or board line can overturn an earlier one; the newest wins.
+- One card (RTX 5080), one PC (Ryzen 9 9950X3D, 32 GB), mostly one scene. Nothing here is shown to generalise.
+
+## Research index
+
+### 1. Virtual unified memory architecture
+Files: [research/01-virtual-unified-memory](research/01-virtual-unified-memory/INDEX.md), [contracts](contracts/INDEX.md).
+Idea: one canonical backing with many views; mappings are access paths; consumers track what they have seen.
+- **DEMONSTRATED**: redundancy exists. Run 20261203-162631: about 219.8 runs and 28.8 MB a frame re-sent whole to card
+  copies; declared copy-back figures are declaration accounting, not bytes moved (30.6 MB sent up, 2.0 MB fetched a
+  frame). That run's timing arm was void; these are its counters. Redundancy is not recoverable frame time.
+- **HYPOTHESIS**: that canonical shared backing removes whole categories of work (shadows, guards, compares, sends,
+  merges) and that this is worth more than the transfer time. No end-to-end measurement supports it yet.
+- Third-party input: the seven-step master plan is a contributor's (marked THEIRS in the note).
+
+### 2. Physical backing, aliasing and allocation models
+Files: [research/02-backing-aliasing-allocation](research/02-backing-aliasing-allocation/INDEX.md).
+- **DEMONSTRATED** (card tests, [ZEROCOPY-PRIVATE-CARD](research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE-CARD.md), logs in
+  [evidence/card-tests](evidence/card-tests)): private title-like memory opens in place as host heaps; part start must be
+  64 KiB aligned; length any multiple of 4 KiB inside the allocation; 638 parts of 2 MiB and 20,432 parts of 64 KiB open
+  at once over 1,277 MiB with no limit found; some memory calls fail or later return title-visible errors while a part is open.
+- **DEMONSTRATED**: run 20261203-221730: the hot whole-send traffic (about 20.6 MB a frame) belongs to card copies whose
+  title memory is a mapped view (section-backed), which the private-memory open cannot take.
+- **HYPOTHESIS**: dirty state keyed per physical page across all views closes the aliasing defects systematically
+  (design rule adopted 12-03; see topic 4). A section-backed direct-read substrate is not built.
+- Negative: never-unmap persistent views, DO NOT BUILD (I_Lim; PERSISTENT-VIEWS-1).
+
+### 3. Zero copy: L0 direct reads, GPU-read-only ring, BAR and write-combined placement
+Files: [research/03-zero-copy](research/03-zero-copy/INDEX.md), card tests in [evidence/card-tests](evidence/card-tests).
+- **DEMONSTRATED**
+  - L0 direct reads ran in a game: run 20261202-070512, one heap on the 27 MiB GPU-read-only ring, 3.9 MB a frame direct.
+  - Sub-span copy is byte exact on the card; an L0 copy is **not** a flight snapshot: bytes rewritten between record and
+    execute reach the destination, and two flights on one ring slot cross-contaminate
+    (CARD-CANARY-1, test commit c651a290e). The picture in the live run was wrong (road patchwork).
+  - 16-bit and 32-bit GPU stores are byte exact; there is no 8-bit store; a same-byte CPU/GPU race ended on one of the two
+    values, never a third (ZEROCOPY-C1, c980b1ed0, with must-fail controls).
+  - A write-combined destination does not remove the gap cost of partial-line stores here, and CPU reads through a
+    write-combined view are about 60 times slower than write-back (ZEROCOPY-WC).
+  - CPU stores into GPU-upload-heap memory reach the card byte for byte (GPU-UPLOAD-CANARY-1).
+  - Windows-in-BAR arm: 33.9-34.1 ms against a 36.5 ms baseline, run 20261203-190517. **One run, exploratory, the
+    baseline was memory-pressured, draws differ.** Provisional only.
+- **HYPOTHESIS**
+  - With L0 on, the landing writes stale bytes over newer title writes (RING-PUTBACK-1: mechanism CONFIRMED by CODE; the
+    nonzero put-back of 0.02-0.06 MB a frame is measured, loss byte by byte is inferred).
+  - Ownership proof over the ring lets GPU-write machinery be deleted (ZEROCOPY-OWNERSHIP-ROADMAP). Run 20261202-085042
+    bounds the trim prize at about 0.3-0.6 ms fetch wait plus up to 1.2 ms landing CPU (upper bounds); the trim was parked.
+  - Run 20261202-095849 ("ready" configuration, 4.23 against 5.36 us/draw) is **not** evidence of a zero-copy gain: the same
+    day's check found the direct send routed nothing there, and the comparison is cross-run at different draws.
+- Limitations: PB-13 GPU DMA writes bypass the CPU dirty bit (`H_Lim`, measured). PB-18 wrong-epoch live read (`I_Lim` +
+  `U_Lim`). VirtualProtect / VirtualFree fail (error 87) inside an open-from-address heap (`I_Lim`, probe).
+
+### 4. Per-consumer generation-based coherence (model of 12-03)
+Model: physical backing owns per-part write generations; each consumer tracks the generation it consumed; an OPEN part is
+dirty for everyone; closing it bumps the generation after protection; mappings are access paths only.
+Files: [research/04-coherence-generations](research/04-coherence-generations/INDEX.md),
+[research/07-arch-experiments](research/07-arch-experiments/INDEX.md); model wording in
+[history/board/WORKBOARD.md](history/board/WORKBOARD.md) (lines "21:2x MAX: USER MODEL", "21:3x MAX: USER refinements").
+- **DEMONSTRATED**
+  - Writer-aware 4 KiB parts engage: run 20261203-192804 (11119e449), 237-247 MB/s no longer copied.
+  - First version lost title writes: canary diverged in about every sample; run 20261203-201834, the user saw lines shoot
+    to screen centre as a car passed.
+  - Generation version (f46c3199f), canary on, run 20261203-221000: 941 divergences in 153,406 samples (0.6 %), **not
+    zero**; 31,967 parts unjudged.
+  - Same build, canary off, run 20261203-221247: 305-458 MB/s no longer copied but **57.6-68.6 ms a frame against about
+    34 ms: a net loss**. Title write faults about 61.6 ms a frame summed (`I_Lim`: fault and re-protect economics).
+- **HYPOTHESIS**
+  - The model is correct by construction (9 assertions fail on the earlier commit, 25/0 after; unit level only).
+    Runtime correctness is not demonstrated.
+  - Choosing a strategy per measured write behaviour (rare: fine parts; frequent: open and conservatively dirty;
+    expensive to track: whole block) can beat the 34 ms arm with a clean canary. Target set 12-03; not built.
+- Generations decide what must be synchronised, not whether a GPU read is safe against a concurrent CPU write (topic 5).
+
+### 5. Read leases, synchronisation and resource-lifetime contracts
+Files: [research/05-leases-sync-lifetime](research/05-leases-sync-lifetime/INDEX.md), [contracts](contracts/INDEX.md),
+reviews in [research/07-arch-experiments](research/07-arch-experiments/INDEX.md).
+Layers as stated 12-03: shared backing identity; write detection (faults and told writers); OPEN parts for unobserved
+writes; per-consumer generations; direct-read allocation lifetime confirmed by fence **value**; direct-read content
+stability by read lease; aliases as access paths.
+- Heap retirement order: stop new GPU references, drain the GPU (fence value), release the backing, then let the title's
+  free proceed; on timeout the heap stays and the free fails loudly.
+- **DEMONSTRATED**: run 20261203-221730 (56ccff1a4): reached gameplay with no failed or blocked frees (4 succeeded at
+  load). Run 20261203-214922 showed the earlier "heap blocks the free" stop was a false alarm: no heap was open.
+- **HYPOTHESIS**
+  - The retirement path is complete and correct: CODE and unit tests; the title free overlapping a live heap has not
+    been exercised in a game as far as the notes show.
+  - Read lease: **not built**. Protecting pages under an open heap fails with error 87 (`I_Lim`). Named alternative, untested
+    (`U_Lim`): protect before opening, open on read-only pages, fault handler waits on the fence value.
+  - PB-23 (ring slot reuse before an L0 read): likely cause is that frame events are clock ticks so the title runs ahead
+    (CODE; not measured for this title). Pacing, PresentX hold, epoch classes and a ring book were designed; the reuse
+    count was not built because its hook would have been blind (false zero).
+- The nine contract files (CP, GX, LD, MEM, WT, DS, TX, README, test plan) are our paraphrases of platform documentation.
+  Citations are replaced by hashes here (see [REDACTIONS.md](REDACTIONS.md)). The zero-copy contract PB-1..22 is in two
+  versions: `contracts/zero-copy.workspace-copy.md` and `contracts/zero-copy.repo-4e2ba3e.md`.
+
+### 6. Formal models and proofs (Lean, Verus)
+Files: [research/06-formal-verification](research/06-formal-verification/INDEX.md), [formal/lean-snapshots](formal/lean-snapshots),
+[history/repo-docs-4e2ba3e](history/repo-docs-4e2ba3e), [gpl/verus](gpl/verus).
+- **DEMONSTRATED** (machine-checked, as recorded in the notes; not re-run for this archive)
+  - Lean 4 (v4.36.0) core model, revision 2: `lake build` and the axiom audit exit 0, with two intentional `sorry`
+    conjectures and one isolated hardware axiom (PB-13). Submodules repaired afterwards (LEAN-MODULE-REPAIR-1).
+  - Verus: one production function, the L0 span gate (PB-14), verified in place at 8c2ad1e (max/l5-pb14); an independent
+    review reports all seven acceptance criteria pass.
+- **Negative result**: source inspection by the owner found eight confirmed defects (F1..F8) in the first model; its
+  acceptance predicate was byte equality, not the contract (LEAN-REFUTE-USER-1).
+- **HYPOTHESIS / not established**: refinement of the Lean model to production code beyond that one function. The census
+  states at most levels L1-L4; L5 for the model and L6 (hardware canaries) are open.
+
+### 7. ARCH-1 and ARCH-2 experiments
+Files: [research/07-arch-experiments](research/07-arch-experiments/INDEX.md), recipes in [evidence/recipes](evidence/recipes).
+- ARCH-1 (card reads title memory directly for the whole-send population; `exp/arch1-canonical`)
+  - **DEMONSTRATED**: run 192016 inert (0 runs); run 194715 engaged but 0.12-0.13 MB a frame; run 201516 opened 3,179
+    candidates, canary 23 runs 0 mismatched, still 0.13 MB a frame; run 210324 located about 18 MB a frame in copies with
+    no opened heap; run 214922 stopped at load (false alarm, topic 5); run 221730 identified them as mapped views.
+    **No frame-time gain has been demonstrated.**
+  - **HYPOTHESIS**: with a section-backed route the bulk of that traffic could go direct. Canary zeros so far cover a
+    small part of the target traffic and cannot see rewrites before record.
+- ARCH-2: see topic 4.
+- ARCH-PARKED-1 re-labels every item parked on 12-03 and names the smallest experiment that could change each verdict.
+
+### 8. Benchmarks, measurement method, failed approaches
+Files: [research/08-benchmarks-measurement](research/08-benchmarks-measurement/INDEX.md), [evidence](evidence), ledger in
+[evidence/ledger](evidence/ledger).
+- **DEMONSTRATED**: copy-back by memory class (`unified_back=1`, `keep_stores=0`) won at matched draws, 34.82 to 29.65 ms,
+  CI [-6.33, -3.92] (ledger and board, 11-30, batch 11). It is a **port of a third party's change** and is not
+  contract-safe.
+- Method cautions kept on record: the idle cinematic camera voids windows; memory pressure moves results; the test gate
+  once skipped the first changed file and reported "no new failures" (vacuous, found 12-03).
+- Negative and parked results are kept in place: W4A store path, S2 prompt capture, S6 copy-on-write rename, D1 apply
+  ("do not build as written"), PB-23 reuse count, persistent views, ARCH-2 as built.
+
+### 9. Other notes, boards and handoffs
+[research/09-other-notes](research/09-other-notes/INDEX.md) (the remaining MAX, CODEX, review and design notes, many not
+about this research), [history/board](history/board/INDEX.md) (WORKBOARD and CONDUCTOR as historical records),
+[history/handoffs](history/handoffs/INDEX.md), [history/archive-2026-11-30](history/archive-2026-11-30/INDEX.md),
+[history/repo-docs-4e2ba3e](history/repo-docs-4e2ba3e) (documents as they stood on the formerly public branch).
+
+### 10. Possible general-purpose uses
+[hypothesis/RUNTIME-APPLICATIONS.md](hypothesis/RUNTIME-APPLICATIONS.md): **HYPOTHESIS only**.
+
+## Layout
+
+| path | what |
+|---|---|
+| `research/` | notes by topic, with a listing per folder |
+| `contracts/` | contract files |
+| `formal/` | Lean snapshots (several working copies, kept as they were) |
+| `evidence/` | run-log excerpts, card-test logs, ledger rows, experiment recipes |
+| `refs/` | commit and branch references (no code) |
+| `gpl/` | everything holding VIctory-derived code: patches, a scratch source file, Verus harnesses |
+| `history/` | board, conductor, handoffs, older notes, published repo documents |
+| `hypothesis/` | forward-looking note |
+
+## Access, redactions, runs
+[ACCESS-REGISTER.md](ACCESS-REGISTER.md) (who can see what, and the earlier public exposure),
+[REDACTIONS.md](REDACTIONS.md) (what was removed, limits, missing material), [TIMELINE.md](TIMELINE.md),
+[evidence/runs/RUNS.md](evidence/runs/RUNS.md).
+
+## Not in this archive
+VIctory source (see [refs/KEY-COMMITS.md](refs/KEY-COMMITS.md) and `refs/BRANCHES.tsv`); platform SDK or kit files and
+text; game binaries, saves, pipeline caches; credentials and `env.txt`; full run logs (cited by path); `ledger/runs.jsonl`,
+`runs.sqlite` and `launchsets.jsonl`; recordings and screenshots; third-party patches, gists and reference packages; scout
+drops and community chat exports; release notes and tester reports; the code and notes graphs; session transcripts.

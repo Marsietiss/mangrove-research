@@ -1,0 +1,54 @@
+Mangrove Research License (MRL-1.0)
+DRAFT - not legal advice; have counsel review
+
+1. Definitions
+   "Owner" means the owner of this repository, acting through the account that controls it.
+   "Research Material" means the material in this repository that the Owner holds rights in, excluding Third-Party
+   Material.
+   "Third-Party Material" means anything whose rights are held by others or which is already licensed by someone else,
+   including everything derived from the VIctory project, contributions by other people, quotations from public
+   discussions, and descriptions derived from platform vendor documentation. PROVENANCE.md records what is known.
+   "Authorized Party" means a person the Owner has granted access in writing, recorded in ACCESS-REGISTER.md.
+
+2. Grant
+   Subject to this license, the Owner gives each Authorized Party a personal, non-exclusive, non-transferable,
+   revocable permission to read, use, modify and experiment with the Research Material for NON-COMMERCIAL research,
+   and to collaborate on it with the Owner and with other Authorized Parties.
+
+3. Not permitted without the Owner's prior written permission
+   a. redistribution of the Research Material or of works made from it;
+   b. public disclosure, including posts, issues, pull requests, comments, chats, talks, shared documents, links,
+      releases and published benchmark results;
+   c. sublicensing, or giving access to anyone who is not an Authorized Party;
+   d. commercial use of any kind.
+
+4. No other rights
+   No patent license, commercial right, trademark right or ownership interest is granted, expressly or by implication.
+
+5. Third-Party Material
+   Third-Party Material keeps its own license and its holders keep their rights. VIctory-derived code and patches,
+   including everything under gpl/, are under the GNU General Public License as stated by the VIctory project
+   (GPL-3.0-or-later; text in gpl/COPYING). Nothing in this license restricts, adds conditions to, or claims
+   proprietary rights over GPL-covered or contributor-owned material. Where this license and a third-party license
+   conflict for such material, the third-party license controls. Code excerpts inside notes that derive from VIctory
+   are GPL-covered wherever they appear.
+
+6. Material already public
+   Versions that were already published under another license (for example documents and proofs committed to a public
+   GPL-licensed repository) stay available to their recipients under that license. This license does not withdraw it.
+
+7. Contributions
+   Terms for contributions by an Authorized Party must be agreed in writing before they are accepted. Until then the
+   contributor keeps their rights.
+
+8. Term
+   The Owner may revoke a permission at any time. On revocation or breach the party stops using the Research Material
+   and deletes its copies. Sections 3, 4, 5 and 6 survive.
+
+9. No warranty, no liability
+   The material is provided as it is, without warranty of any kind. To the extent the law allows, the Owner is not
+   liable for any damage arising from it.
+
+Open points for counsel: governing law; the Owner's legal identity; copyright in text produced with AI assistance;
+rights in descriptions derived from vendor documentation; interaction of sections 3 and 5 for notes that mix original
+research with GPL-covered excerpts; contributor terms.
