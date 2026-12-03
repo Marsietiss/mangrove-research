@@ -7101,6 +7101,23 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 /// was noted of its blocks (guarded, clean, absent) would be taken for true
 /// of the next memory at the address.
 pub fn title_memory_freed(at: usize, len: usize) {
+    // ARCH1-FIX-2: a heap the card opened on this memory makes the title's
+    // VirtualFree fail (error 87) while it stands. The low-private let-go
+    // (`xmem::lowprivate::back`) only covers the <4 GiB reservation runs; the
+    // title's own 64-bit committed WC buffers (the ARCH-1 whole-send population,
+    // opened at >=4 GiB by `l0_open_eligible`) are freed through here, so let go
+    // of any L0 heap on the range and wait for the flights that read it BEFORE
+    // the guards below and the caller's VirtualFree. No runtime mapping lock is
+    // held at this point (the caller `title_virtual_free` released it), so the
+    // wait is safe, exactly as in `lowprivate::back`. `l0_dma_let_go` early-outs
+    // when no heap overlaps. OFF (`arch1_direct` false): the old open gate never
+    // opens a >=4 GiB heap, so this is skipped and the path is byte-identical.
+    if crate::shadow::arch1_direct() {
+        let span = if len != 0 { len } else { allocation_end(at, at).saturating_sub(at) };
+        if span != 0 {
+            crate::shadow::l0_dma_let_go(at as u64, span as u64);
+        }
+    }
     if crate::wcnoback::any() {
         let end = if len != 0 { at.saturating_add(len) } else { allocation_end(at, at).max(at.saturating_add(1)) };
         crate::wcnoback::memory_gone(at, end);

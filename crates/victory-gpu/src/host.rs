@@ -7493,12 +7493,15 @@ fn late_line(frames: f64) {
     if crate::shadow::low_l0_dma() {
         let [bytes, runs, ..] = crate::shadow::L0_DMA_STATS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
         let [opened, opened_bytes] = crate::shadow::L0_OPENED.each_ref().map(|n| n.load(Ordering::Relaxed));
+        // ARCH1-FIX-2: opened_bytes is a BYTE sum; print it as MB (it was printed
+        // raw, so a 198 MB heap total read "207826276 MB").
+        let opened_mb = opened_bytes as f64 / (1 << 20) as f64;
         let [tried, no_candidate, wrong_run, host_refused, run_opened, no_slot, watch_silent] =
             crate::shadow::L0_FALLBACK.each_ref().map(|n| n.load(Ordering::Relaxed));
         let [let_go, let_go_timeouts] = crate::shadow::L0_LET_GO.each_ref().map(|n| n.load(Ordering::Relaxed));
         tracing::info!(
             "L0_DMA per frame (VICTORY_LOW_L0_DMA=1): {:.1} MB in {:.0} runs sent straight from the title's memory to the \
-             card's side; since the start a heap opened on {opened} card copies ({opened_bytes} MB); whole-buffer refused \
+             card's side; since the start a heap opened on {opened} card copies ({opened_mb:.1} MB); whole-buffer refused \
              and per-run fallback tried {tried} ({run_opened} opened, {no_candidate} no eligible GPU-read-only run, \
              {wrong_run} run gone, {host_refused} host refused, {watch_silent} watch silent on the opened span); {no_slot} \
              laid-out runs had no heap at record (sent the CPU way on the next refresh); heaps let go {let_go} \
@@ -7511,15 +7514,19 @@ fn late_line(frames: f64) {
             let bytes = ARCH1_STATS[a::BYTES].swap(0, Ordering::Relaxed);
             let runs = ARCH1_STATS[a::RUNS].swap(0, Ordering::Relaxed);
             let opened = ARCH1_STATS[a::OPENED].load(Ordering::Relaxed);
-            let opened_bytes = ARCH1_STATS[a::OPENED_BYTES].load(Ordering::Relaxed);
+            // ARCH1-FIX-2: OPENED_BYTES is a BYTE sum; print it as MB (it was
+            // printed raw, so a 198 MB heap total read "207826276 MB").
+            let opened_mb = ARCH1_STATS[a::OPENED_BYTES].load(Ordering::Relaxed) as f64 / (1 << 20) as f64;
             let not_private = ARCH1_STATS[a::REFUSED_NOT_PRIVATE].load(Ordering::Relaxed);
             let host_refused = ARCH1_STATS[a::REFUSED_HOST].load(Ordering::Relaxed);
+            let gate_refused = ARCH1_STATS[a::REFUSED_GATE].load(Ordering::Relaxed);
             tracing::info!(
                 "ARCH1 whole-send direct per frame (VICTORY_ARCH1_DIRECT=1): {:.2} MB in {:.0} runs of the whole-send \
                  population (ub_left card copies, keep_stores 0) sent straight from title memory, replacing the CPU \
                  upload half (mirror->upload copy + upload DMA); since the start a heap opened on {opened} whole-send \
-                 candidates ({opened_bytes} MB), refused {not_private} not private committed whole (a view or a reserved \
-                 pool) and {host_refused} by the host. The title->mirror refresh is kept (the landing's before baseline). \
+                 candidates ({opened_mb:.1} MB), refused {not_private} not private committed whole (a view or a reserved \
+                 pool), {host_refused} by the host and {gate_refused} by the outer gate (a mixed buffer at >=4 GiB or a \
+                 span below the run floor). The title->mirror refresh is kept (the landing's before baseline). \
                  Divergence witness: VICTORY_L0_PROMPT_CANARY's CANARY_MISMATCH (the GPU-RO ring is the byte-exact control)",
                 bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
                 runs as f64 / frames.max(1.0),
