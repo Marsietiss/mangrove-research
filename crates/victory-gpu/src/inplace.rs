@@ -21,7 +21,14 @@
 //!   committed view of a section.
 //! - `OpenExistingHeapFromFileMapping` takes a section made with
 //!   `SEC_COMMIT` and refuses one made with `SEC_RESERVE` (how `xmem`
-//!   makes the title's page pool today). The heap is the section, not a
+//!   makes the title's page pool): the CREATION flag is what it checks,
+//!   not the page state (a `SEC_RESERVE` section is refused even after
+//!   every page is committed, measured). ARCH1-LEASEFIX: the ARCH-1
+//!   import therefore opens on a whole view of the section with the
+//!   address API ([`From::Part`]) instead, which checks the PAGE state:
+//!   committed `SEC_RESERVE` pages open at any address (measured), and
+//!   the title's other views stay protectable under that heap (the read
+//!   lease). The heap is the section, not a
 //!   view of it: views may be unmapped, mapped elsewhere or made
 //!   read-only, and the section's handle closed, with the heap alive.
 //!   Opening it locks nothing (256 MiB: 0.2 ms, no working set).
@@ -294,8 +301,10 @@ pub(crate) unsafe fn open_section(device: &ID3D12Device, section: usize, by_view
             }
             Err(e) => {
                 // Not on the section instead: that heap would keep its
-                // commit past the process. (A view above 4 GiB is refused,
-                // E_INVALIDARG, as are reserved pages.)
+                // commit past the process. (Reserved pages are refused; a
+                // whole committed view opens even above 4 GiB, measured
+                // ARCH1-LEASEFIX, so the B1-era address-limit reading of
+                // those refusals was wrong: the page state is the gate.)
                 mem::UnmapViewOfFile(view);
                 Err(e)
             }

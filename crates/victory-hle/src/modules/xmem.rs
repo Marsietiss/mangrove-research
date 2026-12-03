@@ -1101,6 +1101,13 @@ fn make_physical_section(n: usize, flags: u64, arch1: bool) -> Option<Arc<Sectio
     // it is opened (`inplace::commit_section`), so the up-front SEC_COMMIT of
     // the whole title pool (the +4 GB the stage-1 run measured) is gone. A
     // non-imported section is never committed up front.
+    // ARCH1-LEASEFIX: this SEC_RESERVE creation STAYS. The file-mapping import
+    // (`OpenExistingHeapFromFileMapping`) checks the creation flag and refuses
+    // SEC_RESERVE even with committed pages (measured, runs
+    // 20261204-003459/003716: sections_opened=0), so the GPU import opens on a
+    // whole view with the address API instead (`inplace::open`, `From::Part`),
+    // which checks the PAGE state and takes committed SEC_RESERVE pages
+    // (measured). No up-front pool commit, and the import works.
     let wine = on_wine();
     let committed = wine;
     let handle = create(if committed { SEC_COMMIT } else { SEC_RESERVE });

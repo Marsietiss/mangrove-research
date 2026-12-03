@@ -77,11 +77,28 @@ static FENCE_WAITS: AtomicU64 = AtomicU64::new(0);
 static FENCE_MAX_US: AtomicU64 = AtomicU64::new(0);
 static FENCE_TIMEOUTS: AtomicU64 = AtomicU64::new(0);
 
+/// The whole view of the section an address-based import was opened on
+/// (ARCH1-LEASEFIX). Unmapped when the heap goes: declared after the buffer
+/// and the heap in [`Heap`], so it drops last (the heap may outlive its view,
+/// measured; this order keeps the import's own mapping standing until the
+/// heap itself is gone).
+struct ImportView(usize);
+
+impl Drop for ImportView {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
+        // SAFETY: a view `Cache::open` mapped; nothing else unmaps it.
+        unsafe { UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.0 as *mut std::ffi::c_void }) };
+    }
+}
+
 struct Heap {
-    // Drop the buffer before its heap. A single section-wide buffer permits
-    // distinct views to read overlapping bytes with no placed-resource alias.
+    // Drop the buffer before its heap, and the import view after both. A
+    // single section-wide buffer permits distinct views to read overlapping
+    // bytes with no placed-resource alias.
     buffer: ID3D12Resource,
     _heap: ID3D12Heap,
+    _view: ImportView,
     bytes: u64,
     used: BTreeMap<u64, u64>,
     retiring: bool,
@@ -131,8 +148,25 @@ impl Cache {
         // Re-register committed so later resolves see it (and the per-frame
         // heap accounting knows it is a committed import).
         inplace::title_memory_section(handle, bytes, true);
-        // SAFETY: REMAPPING holds the view and its section handle live.
-        let heap = unsafe { inplace::open_section(device, handle, false) }.map_err(|error| {
+        // LEASEFIX: `OpenExistingHeapFromFileMapping` checks the section's
+        // CREATION flag and refuses SEC_RESERVE even with every page committed
+        // (E_INVALIDARG, measured: runs 20261204-003459/003716 opened zero
+        // sections). The address API (`From::Part`, OpenExistingHeapFromAddress1)
+        // checks the PAGE state instead: it takes the committed pages of the
+        // pool's SEC_RESERVE sections at any address (measured), and the
+        // title's other views stay protectable under the heap (the read lease).
+        // So the import opens on a whole view of OUR own, kept until the heap
+        // goes (`ImportView`); the title's views are untouched. The pool's
+        // creation stays SEC_RESERVE: no up-front commit (the +4 GB of stage 1).
+        use windows_sys::Win32::System::Memory::{FILE_MAP_WRITE, MapViewOfFile};
+        // SAFETY: REMAPPING holds the section handle live; a whole view of it.
+        let view = unsafe { MapViewOfFile(handle as _, FILE_MAP_WRITE, 0, 0, bytes as usize) };
+        if view.Value.is_null() {
+            tracing::warn!(handle, bytes, error = %std::io::Error::last_os_error(), "ARCH1 SECTION import view refused");
+            return Err(Refusal::Open);
+        }
+        let view = ImportView(view.Value as usize);
+        let heap = inplace::open(device, inplace::From::Part(view.0, bytes as usize)).map_err(|error| {
             tracing::warn!(handle, bytes, %error, "ARCH1 SECTION open refused");
             Refusal::Open
         })?;
@@ -146,7 +180,7 @@ impl Cache {
             Refusal::Place
         })?;
         OPENED.fetch_add(1, Relaxed);
-        Ok(Heap { buffer, _heap: heap, bytes: heap_bytes, used: BTreeMap::new(), retiring: false })
+        Ok(Heap { buffer, _heap: heap, _view: view, bytes: heap_bytes, used: BTreeMap::new(), retiring: false })
     }
 }
 
@@ -210,6 +244,9 @@ fn resolve(device: &ID3D12Device, mode: Mode, at: usize, len: usize) -> Result<S
     // the section chosen for import is committed, lazily in `Cache::open`; a
     // refused commit there is the `reserved` reason. So the committed flag is
     // not a gate here (it is false until this section is imported).
+    // LEASEFIX: the import in `Cache::open` is address-based (page state), so
+    // the pool's SEC_RESERVE creation opens once committed; the file-mapping
+    // API's creation-flag refusal (SEC_RESERVE) no longer applies.
     let (bytes, _committed) = section.ok_or(Refusal::Unregistered)?;
     let end = offset.checked_add(len as u64).filter(|&end| end <= bytes).ok_or(Refusal::Span)?;
     if !offset.is_multiple_of(4) || !len.is_multiple_of(4) || !bytes.is_multiple_of(64 << 10) {
@@ -481,6 +518,114 @@ mod tests {
             assert!(inplace::commit_section(handle as usize, (2 * PAGE) as u64), "commit succeeds");
             assert_eq!(state(view.Value as usize), MEM_COMMIT, "MUST FAIL if commit_section did not commit the imported section");
             mem::UnmapViewOfFile(view);
+            CloseHandle(handle);
+        }
+    }
+
+    /// The page state of a live view (MEM_RESERVE / MEM_COMMIT).
+    fn page_state(addr: usize) -> u32 {
+        let mut info: mem::MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a plain query of a view this test mapped.
+        assert_ne!(unsafe { mem::VirtualQuery(addr as *const _, &mut info, size_of_val(&info)) }, 0);
+        info.State
+    }
+
+    /// ARCH1-LEASEFIX regression, at the API: the file-mapping import checks
+    /// the section's CREATION flag, the address import checks its PAGE state.
+    /// MUST FAIL controls:
+    /// - a SEC_RESERVE section with every page committed is refused by
+    ///   `OpenExistingHeapFromFileMapping` (the regression the lease build
+    ///   measured: sections_opened=0, open refusals 8-10 MiB/frame, runs
+    ///   20261204-003459/003716);
+    /// - the SAME section opens through the address API on a whole committed
+    ///   view (fails if the fix does not restore the import);
+    /// - the GPU reads the title view's bytes through it (physical identity);
+    /// - the title view stays protectable under the heap (fails if the
+    ///   address import breaks the read lease, the error-87 class).
+    #[test]
+    fn a_reserved_section_is_refused_by_file_mapping_but_opens_on_a_committed_view() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE};
+        let device = card();
+        // SAFETY: a section and views of our own, each unmapped/closed once.
+        unsafe {
+            let h = mem::CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(),
+                mem::PAGE_READWRITE | mem::SEC_RESERVE, 0, (2 * PAGE) as u32, std::ptr::null());
+            assert!(!h.is_null());
+            let ours = mem::MapViewOfFile(h, mem::FILE_MAP_WRITE, 0, 0, 2 * PAGE);
+            let title = mem::MapViewOfFile(h, mem::FILE_MAP_WRITE, 0, 0, 2 * PAGE);
+            assert!(!ours.Value.is_null() && !title.Value.is_null());
+            assert_ne!(ours.Value, title.Value);
+            assert_eq!(page_state(title.Value as usize), MEM_RESERVE, "the pool starts reserved");
+            assert!(inplace::commit_section(h as usize, (2 * PAGE) as u64));
+            assert_eq!(page_state(title.Value as usize), MEM_COMMIT, "positive control: the pages ARE committed");
+            // The regression: the file-mapping import refuses the creation flag.
+            assert!(inplace::open_section(&device, h as usize, false).is_err(),
+                "MUST FAIL if the file-mapping import ever takes a SEC_RESERVE creation (the regression would not exist)");
+            // The fix: the address import on our whole committed view opens.
+            let heap = inplace::open(&device, inplace::From::Part(ours.Value as usize, 2 * PAGE))
+                .expect("MUST FAIL if the address import does not take committed SEC_RESERVE pages");
+            assert_eq!(heap.GetDesc().SizeInBytes, (2 * PAGE) as u64);
+            let buffer = inplace::place(&device, &heap, 0, (2 * PAGE) as u64).unwrap();
+            let mut rig = inplace::Rig::new(&device).unwrap();
+            title.Value.cast::<u8>().write_bytes(0x5a, 2 * PAGE);
+            assert_eq!(rig.fetch(&buffer, 0, 2 * PAGE).unwrap(), vec![0x5a; 2 * PAGE],
+                "the GPU reads the title's bytes through the address import (physical identity)");
+            // The lease's requirement: the title view protects under the heap.
+            let mut old = 0;
+            assert_ne!(mem::VirtualProtect(title.Value, PAGE, mem::PAGE_READONLY, &mut old), 0,
+                "MUST FAIL if the address heap blocks the lease's protect (the error-87 class)");
+            let mut previous = 0;
+            assert_ne!(mem::VirtualProtect(title.Value, PAGE, old, &mut previous), 0);
+            drop(buffer);
+            drop(heap);
+            mem::UnmapViewOfFile(ours);
+            mem::UnmapViewOfFile(title);
+            CloseHandle(h);
+        }
+    }
+
+    /// ARCH1-LEASEFIX through the whole selection path (`resolve`): the pool's
+    /// section, created SEC_RESERVE and registered RESERVED (commit-on-touch,
+    /// as `make_physical_section` registers it), is selected, committed lazily
+    /// and opened as ONE heap; the admitted source reads the title's bytes.
+    /// MUST FAIL controls:
+    /// - resolve refuses the reserved-registered section (the regression;
+    ///   the first expect fails on the lease build's file-mapping import);
+    /// - the import did not commit lazily (the MEM_COMMIT assert);
+    /// - a second resolve opened a second heap (the OPENED count assert).
+    #[test]
+    fn a_reserved_registered_section_is_selected_committed_and_opened() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE};
+        let device = card();
+        // SAFETY: a section and view of our own, unmapped/closed once.
+        unsafe {
+            let handle = mem::CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(),
+                mem::PAGE_READWRITE | mem::SEC_RESERVE, 0, (2 * PAGE) as u32, std::ptr::null());
+            assert!(!handle.is_null());
+            let view = mem::MapViewOfFile(handle, mem::FILE_MAP_WRITE, 0, 0, 2 * PAGE);
+            assert!(!view.Value.is_null());
+            inplace::title_memory_section(handle as usize, (2 * PAGE) as u64, false);
+            inplace::title_memory_view(view.Value as usize, 2 * PAGE, handle as usize, 0);
+            assert_eq!(page_state(view.Value as usize), MEM_RESERVE, "the pool section starts reserved");
+            let opened_before = OPENED.load(Relaxed);
+            let source = resolve(&device, Mode::First, view.Value as usize + 64, 4096)
+                .expect("MUST FAIL if a reserved-registered section is refused before selection/commit/open (the regression)");
+            assert_eq!(source.offset, 64);
+            assert_eq!(OPENED.load(Relaxed), opened_before + 1, "one section opened");
+            assert_eq!(page_state(view.Value as usize), MEM_COMMIT,
+                "MUST FAIL if the import did not commit the section lazily");
+            let again = resolve(&device, Mode::First, view.Value as usize + 128, 4096).unwrap();
+            assert_eq!(again.handle, source.handle);
+            assert_eq!(OPENED.load(Relaxed), opened_before + 1,
+                "MUST FAIL if the latched section opened a second heap");
+            // The admitted run's read path: the GPU's bytes are the title's.
+            let mut rig = inplace::Rig::new(&device).unwrap();
+            view.Value.cast::<u8>().add(64).write_bytes(0x31, 4096);
+            assert_eq!(rig.fetch(&source.buffer(), source.offset, 4096).unwrap(), vec![0x31; 4096]);
+            section_gone(handle as usize);
+            inplace::views_gone(view.Value as usize, 2 * PAGE);
+            mem::UnmapViewOfFile(view);
+            inplace::title_memory_section_gone(handle as usize);
             CloseHandle(handle);
         }
     }
