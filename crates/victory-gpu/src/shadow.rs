@@ -1522,6 +1522,7 @@ pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
 /// it) is pruned on the next let-go. Only heap-bearing copies are here, so the
 /// scan is small.
 pub(crate) mod arch1_section;
+pub(crate) mod arch1_lease;
 
 struct L0HeapRegistry {
     private: Vec<L0HeapReg>,

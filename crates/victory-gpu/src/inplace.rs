@@ -670,6 +670,36 @@ pub(crate) fn section_source(at: usize, len: usize) -> (Cover, Option<(u64, bool
     (cover, section)
 }
 
+/// Commit every page of a reserved section so it can be opened as a GPU heap
+/// (ARCH-1 B1-LEASE: ONLY the section chosen for import is committed, lazily
+/// here, not the whole title pool up front). Maps a temporary whole view and
+/// commits its reserved pages with `VirtualAlloc(MEM_COMMIT)`, exactly as the
+/// title's own commit-on-touch does (`xmem::commit`), then unmaps. Committing
+/// through one view commits the physical pages for every view of the section.
+/// `false`: the host refused the commit (the section stays reserved).
+pub(crate) fn commit_section(handle: usize, bytes: u64) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        FILE_MAP_WRITE, MEM_COMMIT, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile, VirtualAlloc,
+    };
+    // SAFETY: a section the runtime made; a temporary whole view of it.
+    let view = unsafe { MapViewOfFile(handle as _, FILE_MAP_WRITE, 0, 0, bytes as usize) };
+    if view.Value.is_null() {
+        return false;
+    }
+    // SAFETY: the view spans the section; commit its reserved pages.
+    let ok = unsafe { !VirtualAlloc(view.Value, bytes as usize, MEM_COMMIT, PAGE_READWRITE).is_null() };
+    // SAFETY: our temporary view, unmapped once.
+    unsafe { UnmapViewOfFile(view) };
+    ok
+}
+
+/// Every title view address showing the physical 64 KiB page at `offset` of
+/// `section`, with NO `MANY_VIEWS` cap: a read lease must protect every view of
+/// the physical backing, not only the first few. Empty if the page is unknown.
+pub(crate) fn section_page_views(section: usize, offset: u64) -> Vec<usize> {
+    views().pages.get(&(section, offset)).cloned().unwrap_or_default()
+}
+
 /// Section offsets of every whole view the remapping code may remove or split.
 pub(crate) fn section_views_touched(
     ranges: impl IntoIterator<Item = (usize, usize)>,

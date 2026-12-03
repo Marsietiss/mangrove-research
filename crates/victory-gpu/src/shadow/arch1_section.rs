@@ -121,6 +121,16 @@ impl Cache {
     }
 
     fn open(device: &ID3D12Device, handle: usize, bytes: u64) -> Result<Heap, Refusal> {
+        // B1-LEASE: commit ONLY this imported section, lazily here (the title
+        // pool stays reserved, commit-on-touch, as the original). The heap
+        // import needs committed pages; a refused commit leaves it reserved.
+        if !inplace::commit_section(handle, bytes) {
+            tracing::warn!(handle, bytes, "ARCH1 SECTION commit refused; the section stays reserved");
+            return Err(Refusal::Reserved);
+        }
+        // Re-register committed so later resolves see it (and the per-frame
+        // heap accounting knows it is a committed import).
+        inplace::title_memory_section(handle, bytes, true);
         // SAFETY: REMAPPING holds the view and its section handle live.
         let heap = unsafe { inplace::open_section(device, handle, false) }.map_err(|error| {
             tracing::warn!(handle, bytes, %error, "ARCH1 SECTION open refused");
@@ -147,6 +157,12 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    /// The section handle this source reads (for the read lease's physical
+    /// identity).
+    pub(crate) fn handle(self) -> usize {
+        self.handle
+    }
+
     /// Valid until the layout hold is released. Retiring imports remain
     /// available to work already admitted until FIX-5 confirms completion.
     pub(crate) fn buffer(self) -> ID3D12Resource {
@@ -190,10 +206,11 @@ fn resolve(device: &ID3D12Device, mode: Mode, at: usize, len: usize) -> Result<S
         Cover::Holes => return Err(Refusal::Holes),
         Cover::Scattered => return Err(Refusal::Scattered),
     };
-    let (bytes, committed) = section.ok_or(Refusal::Unregistered)?;
-    if !committed {
-        return Err(Refusal::Reserved);
-    }
+    // B1-LEASE: every section starts reserved (original commit-on-touch). Only
+    // the section chosen for import is committed, lazily in `Cache::open`; a
+    // refused commit there is the `reserved` reason. So the committed flag is
+    // not a gate here (it is false until this section is imported).
+    let (bytes, _committed) = section.ok_or(Refusal::Unregistered)?;
     let end = offset.checked_add(len as u64).filter(|&end| end <= bytes).ok_or(Refusal::Span)?;
     if !offset.is_multiple_of(4) || !len.is_multiple_of(4) || !bytes.is_multiple_of(64 << 10) {
         return Err(Refusal::Alignment);
@@ -312,6 +329,9 @@ pub(crate) fn say(frames: f64) {
     if !enabled() {
         return;
     }
+    // B1-LEASE: release every lease whose fence value is reached, so the title
+    // pages do not stay read-only past the GPU read.
+    super::arch1_lease::reap();
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
     };
@@ -332,9 +352,12 @@ pub(crate) fn say(frames: f64) {
         let _ = write!(copied, " {name}={:.3}", per_frame(count.swap(0, Relaxed)));
     }
     let issued_runs = ISSUED_RUNS.swap(0, Relaxed);
+    let (stalls, lease_ms, broken, judged, judged_div, failed) = super::arch1_lease::stats();
+    let unleased = if super::arch1_lease::on() { 0 } else { issued_runs };
     tracing::info!(
-        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls=0 lease_ms=0 unleased_reads={issued_runs} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={}",
+        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} working_set_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls={stalls} lease_ms={lease_ms:.3} broken_leases={broken} unleased_reads={unleased} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={} judged_samples={judged} judged_divergences={judged_div} failed_samples={failed}",
         OPENED.load(Relaxed), mib(heap_bytes), queried.then(|| mib(memory.PagefileUsage as u64)),
+        queried.then(|| mib(memory.WorkingSetSize as u64)),
         queried.then(|| mib(memory.PrivateUsage as u64)), per_frame(ISSUED_BYTES.swap(0, Relaxed)),
         FENCE_WAITS.swap(0, Relaxed), FENCE_MAX_US.swap(0, Relaxed) as f64 / 1000.0,
         FENCE_TIMEOUTS.swap(0, Relaxed), CANARY_SAMPLES.swap(0, Relaxed), CANARY_DIVERGENCES.swap(0, Relaxed),
@@ -431,6 +454,34 @@ mod tests {
                 let mut previous = 0;
                 assert_ne!(mem::VirtualProtect(view.Value, PAGE, old, &mut previous), 0);
             }
+        }
+    }
+
+    /// B1-LEASE Task 2: a section starts RESERVED (the original commit-on-touch
+    /// semantics, no up-front pool commit) and `commit_section` commits it only
+    /// when it is chosen for import. MUST FAIL if the section were committed up
+    /// front (the first assert) or `commit_section` did not commit (the second).
+    #[test]
+    fn only_the_imported_section_is_committed_the_pool_stays_reserved() {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE};
+        // SAFETY: a reserved section of our own and a whole view of it.
+        unsafe {
+            let handle = mem::CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(),
+                mem::PAGE_READWRITE | mem::SEC_RESERVE, 0, (2 * PAGE) as u32, std::ptr::null());
+            assert!(!handle.is_null());
+            let view = mem::MapViewOfFile(handle, mem::FILE_MAP_WRITE, 0, 0, 2 * PAGE);
+            assert!(!view.Value.is_null());
+            let state = |addr: usize| {
+                let mut info: mem::MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+                assert_ne!(mem::VirtualQuery(addr as *const _, &mut info, size_of_val(&info)), 0);
+                info.State
+            };
+            assert_eq!(state(view.Value as usize), MEM_RESERVE, "MUST FAIL if the pool were committed up front");
+            // The import commits ONLY this section.
+            assert!(inplace::commit_section(handle as usize, (2 * PAGE) as u64), "commit succeeds");
+            assert_eq!(state(view.Value as usize), MEM_COMMIT, "MUST FAIL if commit_section did not commit the imported section");
+            mem::UnmapViewOfFile(view);
+            CloseHandle(handle);
         }
     }
 

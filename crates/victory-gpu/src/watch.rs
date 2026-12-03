@@ -3388,6 +3388,35 @@ fn lock_vp_all() -> VpStripes {
     VpStripes(held)
 }
 
+/// ARCH-1 B1-LEASE: run `f` holding the locks a protection change serializes
+/// on (every VP stripe, then the guards' lock, in that order), so the lease's
+/// `VirtualProtect` never races a guard's protect/open or a title remap. The
+/// lease fault handler calls this only AFTER its bounded fence wait, never
+/// while waiting (no lock is held across the wait).
+pub(crate) fn lease_under_guard_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _vp = lock_vp_all();
+    let _g = guards();
+    f()
+}
+
+/// ARCH-1 B1-LEASE: whether the write watch currently guards `block` (wants it
+/// read-only). A lock-free read of `PROTECTED`, taken under the guards' lock by
+/// the lease restore so a guarded page stays guarded (never blindly set RW).
+pub(crate) fn lease_block_guarded(block: usize) -> bool {
+    PROTECTED.any(block, block + 1)
+}
+
+/// Tests: mark a block guarded (the write watch wants it read-only) so the lease
+/// restore's composition with the guards can be exercised, and clear it after.
+#[cfg(test)]
+pub(crate) fn lease_test_guard(block: usize, guarded: bool) {
+    if guarded {
+        PROTECTED.set(block);
+    } else {
+        PROTECTED.clear(block);
+    }
+}
+
 #[track_caller]
 fn guards() -> Held {
     let site = std::panic::Location::caller();
@@ -7597,6 +7626,14 @@ pub(crate) fn install() {
         BESIDE_COLD.store(crate::titlewrite::on_at_launch(), std::sync::atomic::Ordering::Relaxed);
         // (Read the environment here, not first inside the handler.)
         crate::wtaudit::on();
+        // ARCH-1 B1-LEASE: the read-lease handler goes AHEAD of the write-watch
+        // handler (both at position 1, this one added first), so a store into a
+        // leased page waits for the lease's fence and releases it BEFORE the
+        // guard handler sees the fault. It chains (CONTINUE_SEARCH), never
+        // replaces the guard handler.
+        if crate::shadow::arch1_lease::enabled() {
+            crate::shadow::arch1_lease::install_handler();
+        }
         AddVectoredExceptionHandler(1, Some(on_write));
     });
 }

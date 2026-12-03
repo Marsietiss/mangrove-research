@@ -1094,26 +1094,30 @@ fn make_physical_section(n: usize, flags: u64, arch1: bool) -> Option<Arc<Sectio
             )
         }
     };
-    // Wine backs committed sections with sparse files. On Windows only the
-    // experiment requests upfront commit, with the original reserved fallback.
+    // Wine backs committed sections with sparse files (commit whole there).
+    // On Windows every section keeps the ORIGINAL reserved semantics: pages
+    // commit on touch (`Section::window` / `commit_shown`). ARCH-1 B1-LEASE
+    // commits ONLY the section chosen for import, lazily on the GPU side when
+    // it is opened (`inplace::commit_section`), so the up-front SEC_COMMIT of
+    // the whole title pool (the +4 GB the stage-1 run measured) is gone. A
+    // non-imported section is never committed up front.
     let wine = on_wine();
-    let mut committed = arch1 || wine;
-    let mut handle = create(if committed { SEC_COMMIT } else { SEC_RESERVE });
-    if handle.is_null() && arch1 && !wine {
-        tracing::warn!(n, error = %std::io::Error::last_os_error(), "ARCH1 SECTION commit refused; using reserved pages");
-        committed = false;
-        handle = create(SEC_RESERVE);
-    }
+    let committed = wine;
+    let handle = create(if committed { SEC_COMMIT } else { SEC_RESERVE });
     if handle.is_null() {
         tracing::warn!(n, error = %std::io::Error::last_os_error(), "XMemAllocatePhysicalPages failed");
         return None;
     }
     tracing::debug!(n, flags = format_args!("{flags:#x}"), "XMemAllocatePhysicalPages");
+    // Registered reserved on Windows; the GPU re-registers committed when it
+    // imports (commits) this section. `arch1` only splits the pool into bounded
+    // chunks here, it no longer changes the commit semantics.
+    let _ = arch1;
     victory_gpu::title_memory_section(handle as usize, size as u64, committed);
     Some(Arc::new(Section {
         handle,
         pages: n,
-        arch1_committed: arch1 && committed,
+        arch1_committed: committed,
         flags,
         window: std::sync::OnceLock::new(),
         committed: (0..n.div_ceil(64)).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),

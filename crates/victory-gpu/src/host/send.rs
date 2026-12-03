@@ -270,6 +270,9 @@ pub(super) struct PromptRun {
     pub(super) len: u64,
     pub(super) sample: Option<Vec<u8>>,
     section: bool,
+    /// The section handle a section run reads (0 for a private run): the read
+    /// lease's physical identity.
+    handle: usize,
 }
 
 /// The prompt list's allocator and list, the fence value its last send
@@ -388,6 +391,27 @@ fn prompt_send(
     };
     gear.value += 1;
     let value = gear.value;
+    // B1-LEASE: protect the title pages behind every section read in this list
+    // read-only until its fence value (`value`). One lease per section handle
+    // covering the span its runs read; a break fails the whole batch's canary
+    // samples. Acquired before ExecuteCommandLists, so the lease covers the
+    // record -> GPU-read interval. Off: no lease, the old unjudged canary.
+    let samples = runs.iter().filter(|r| r.section && r.sample.is_some()).count() as u64;
+    let mut lease_ids: Vec<u64> = Vec::new();
+    if crate::shadow::arch1_lease::enabled() {
+        let mut spans: std::collections::BTreeMap<usize, (u64, u64)> = std::collections::BTreeMap::new();
+        for run in runs.iter().filter(|r| r.section) {
+            let e = spans.entry(run.handle).or_insert((run.from, run.from + run.len));
+            e.0 = e.0.min(run.from);
+            e.1 = e.1.max(run.from + run.len);
+        }
+        for (handle, (from, to)) in spans {
+            let id = crate::shadow::arch1_lease::acquire(handle, from, to - from, Some(value), samples);
+            if id != 0 {
+                lease_ids.push(id);
+            }
+        }
+    }
     // SAFETY: a slot whose last list ran (or a fresh one) reset with its own
     // allocator; live buffers, the ranges inside them.
     let sent = unsafe {
@@ -412,6 +436,11 @@ fn prompt_send(
     }
     if let Err(e) = sent {
         tracing::warn!(error = %e, "the prompt L0 list could not be recorded or sent (VICTORY_L0_PROMPT); its runs go the deferred way too");
+        // The prompt fence value will not be reached: let the leases go (the
+        // deferred list leases its own reads), never leave pages read-only.
+        for &id in &lease_ids {
+            crate::shadow::arch1_lease::abandon(id);
+        }
         return false;
     }
     let mut section_sent = false;
@@ -435,14 +464,14 @@ fn prompt_send(
     crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::RUNS].fetch_add(runs.len() as u64, Ordering::Relaxed);
     crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::BYTES]
         .fetch_add(runs.iter().map(|r| r.len).sum(), Ordering::Relaxed);
-    canary(device, queue, gear, index, runs, value);
+    canary(device, queue, gear, index, runs, value, &lease_ids);
     true
 }
 
 /// The prompt canary (`VICTORY_L0_PROMPT_CANARY`): wait for the prompt
 /// list, copy the destinations back, and count the runs whose bytes are not
 /// the source's at record. Diagnostic: it stalls the submitting thread.
-fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGear, index: usize, runs: &[PromptRun], value: u64) {
+fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGear, index: usize, runs: &[PromptRun], value: u64, lease_ids: &[u64]) {
     if !crate::shadow::l0_prompt_canary() {
         return;
     }
@@ -457,6 +486,13 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
             tracing::warn!("the prompt canary could not wait for the prompt list's fence (VICTORY_L0_PROMPT_CANARY)");
             return;
         }
+    }
+    // The fence value is reached: the GPU read is done. Let the leases go now
+    // (restore the title pages) rather than wait for the per-frame reap. A lease
+    // already broken during the wait keeps its broken outcome (abandon is a
+    // no-op on a released lease).
+    for &id in lease_ids {
+        crate::shadow::arch1_lease::abandon(id);
     }
     // The handle is cloned so that the gear's slot below can be borrowed.
     let Some((back, size)) = canary_back(device, gear, total) else {
@@ -534,9 +570,37 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
         let bytes = std::slice::from_raw_parts(data.cast::<u8>().cast_const(), size as usize);
         let mut compared = 0u64;
         let mut mismatched = 0u64;
+        // B1-LEASE: a leased batch is JUDGED (the lease held over record->GPU
+        // read); a broken lease FAILS every sample of the submission (never
+        // judged clean). An unleased batch keeps the old unjudged canary.
+        let leased = !lease_ids.is_empty();
+        let mut broken = false;
+        for &id in lease_ids {
+            if crate::shadow::arch1_lease::take_outcome(id) == Some(true) {
+                broken = true;
+            }
+        }
+        if leased && broken {
+            let failed = runs.iter().filter(|r| r.section && r.sample.is_some()).count() as u64;
+            crate::shadow::arch1_lease::count_failed(failed);
+            tracing::warn!(failed, "ARCH1 SECTION canary: a lease broke; every sample of this submission is FAILED, not judged");
+        }
         for &(i, to, n) in &placed {
             let Some(sample) = runs[i].sample.as_ref() else { continue };
             let dest = &bytes[to as usize..to as usize + n as usize];
+            if runs[i].section && leased {
+                if broken {
+                    continue; // FAILED, counted whole above
+                }
+                compared += 1;
+                if !crate::shadow::arch1_lease::compare_judged(sample, dest) {
+                    mismatched += 1;
+                    if mismatched <= 4 {
+                        tracing::warn!(at = runs[i].at, len = n, "ARCH1 SECTION judged canary divergence with no broken lease: a real bug");
+                    }
+                }
+                continue;
+            }
             compared += 1;
             let matches = if runs[i].section {
                 arch1_section::compare(sample, dest)
@@ -968,6 +1032,9 @@ impl Own {
             vec![false; self.copies.len()]
         };
         let (mut first, mut last) = (Vec::new(), Vec::new());
+        // B1-LEASE: the section reads that stay in this deferred list, leased
+        // until this submission's fence value (acquired after the loop).
+        let mut deferred_sections: Vec<(usize, u64, u64)> = Vec::new();
         for (index, ((shadow, _), copy)) in dirty.iter().zip(&self.copies).enumerate() {
             for &(a, from, n) in &copy.runs {
                 // SAFETY: the caller's; live buffers, ranges inside them.
@@ -989,6 +1056,7 @@ impl Own {
                         let source = run.source;
                         unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &source.buffer(), source.offset, n as u64) };
                         arch1_section::issued(n as u64);
+                        deferred_sections.push((source.handle(), source.offset, n as u64));
                     } else if let Some((l0, bias, off)) = &private {
                         let src = crate::shadow::l0_source_offset(*bias, *off, a);
                         unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, l0, src, n as u64) };
@@ -1042,6 +1110,21 @@ impl Own {
                 list.ResourceBarrier(&last);
             }
         }
+        // B1-LEASE: lease the deferred section reads until this submission's
+        // fence value. STARTED was taken before the layout (it includes this
+        // submission), so FINISHED >= STARTED confirms its list ran. One lease
+        // per section handle covering the span its deferred runs read.
+        if crate::shadow::arch1_lease::enabled() && !deferred_sections.is_empty() {
+            let mut spans: std::collections::BTreeMap<usize, (u64, u64)> = std::collections::BTreeMap::new();
+            for (handle, off, n) in deferred_sections {
+                let e = spans.entry(handle).or_insert((off, off + n));
+                e.0 = e.0.min(off);
+                e.1 = e.1.max(off + n);
+            }
+            for (handle, (from, to)) in spans {
+                crate::shadow::arch1_lease::acquire(handle, from, to - from, None, 0);
+            }
+        }
         // Every laid-out direct run is in this list now: a let-go may sample
         // the flights (they include this submission, whose STARTED was
         // taken before the layout).
@@ -1075,11 +1158,11 @@ impl Own {
             }
             let before = runs.len();
             for &(a, n) in &copy.l0_runs {
-                let (src, from, sample, section) = if let Some(run) = copy.section(a) {
-                    (run.source.buffer(), run.source.offset, run.sample.clone(), true)
+                let (src, from, sample, section, handle) = if let Some(run) = copy.section(a) {
+                    (run.source.buffer(), run.source.offset, run.sample.clone(), true, run.source.handle())
                 } else if let Some((l0, bias, off)) = &private {
                     (l0.clone(), crate::shadow::l0_source_offset(*bias, *off, a),
-                     canary.then(|| shadow.l0_prompt_sample(a, n)), false)
+                     canary.then(|| shadow.l0_prompt_sample(a, n)), false, 0)
                 } else {
                     // A partially recordable copy must use the deferred list.
                     runs.truncate(before);
@@ -1093,6 +1176,7 @@ impl Own {
                     len: n as u64,
                     sample,
                     section,
+                    handle,
                 });
             }
             took[index] = runs.len() != before;
@@ -1332,7 +1416,7 @@ mod tests {
             )
         };
         let mut gear = super::PromptGear { fence: fence.clone(), slots: Vec::new(), value: 0, event, readback: None };
-        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false }];
+        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false, handle: 0 }];
         let counted = crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
             .load(std::sync::atomic::Ordering::Relaxed);
         let before = gear.value;
