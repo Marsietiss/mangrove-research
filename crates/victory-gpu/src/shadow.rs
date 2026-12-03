@@ -1290,7 +1290,41 @@ pub(crate) mod arch1_stat {
     pub(crate) const SKIP_CLASS: usize = 13;
     /// Bytes of the refused whole-send candidate runs (all reasons), per frame.
     pub(crate) const SKIP_BYTES: usize = 14;
-    pub(crate) const COUNT: usize = 15;
+    /// ARCH1-FIX-4: WHY the whole-buffer open of a whole-send candidate failed
+    /// `private_whole` (one VirtualQuery at the 64 KiB-rounded base). Before
+    /// this, "refused N not private committed whole (a view or a reserved
+    /// pool)" could not tell a MEM_MAPPED view from a reserved pool from a
+    /// protection boundary from a span over two regions: the ~18 MB/frame hot
+    /// population's class was U_Lim. Each counts COPIES since the start; the
+    /// first few of each class are also logged with start/len/type/state/
+    /// protect/region-end vs span-end. A zero here means no copy failed that
+    /// way, not "never checked" (the refusal site always classifies).
+    pub(crate) const REFUSED_NP_MAPPED: usize = 15;
+    pub(crate) const REFUSED_NP_RESERVE: usize = 16;
+    pub(crate) const REFUSED_NP_PROTECT: usize = 17;
+    pub(crate) const REFUSED_NP_REGION: usize = 18;
+    pub(crate) const REFUSED_NP_QUERY: usize = 19;
+    /// ARCH1-FIX-4: per-run heaps opened on a whole-send candidate's largest
+    /// committed private read-write sub-region (the whole span was not one
+    /// allocation), and their bytes. Since start. The positive control that the
+    /// relaxed fallback EXECUTED: a zero with REFUSED_NOT_PRIVATE > 0 means no
+    /// openable sub-region was found (the class counters say why).
+    pub(crate) const OPENED_PERRUN: usize = 20;
+    pub(crate) const OPENED_PERRUN_BYTES: usize = 21;
+    /// ARCH1-FIX-4: card copies made by `by_address` (windows: the BVH/arena
+    /// directory memory) that NEVER attempt a heap open (`l0_dma: None` by
+    /// construction). Since start. Before this they were in no counter and no
+    /// creation log line, so their moves bytes were invisible to the ARCH1
+    /// accounting (the review's "by-address copies never tried").
+    pub(crate) const NEVER_TRIED: usize = 22;
+    /// ARCH1-FIX-4: per-frame runs (and bytes) of a no-heap copy that never
+    /// tried an open (a window / changes-only copy) the send gate refused, so
+    /// its bytes went the CPU way. Splits SKIP_NO_HEAP into "refused title
+    /// buffer" and "never-tried window". A zero means no such run >= the run
+    /// floor was sent, not "never checked".
+    pub(crate) const SKIP_NEVER_TRIED: usize = 23;
+    pub(crate) const SKIP_NEVER_TRIED_BYTES: usize = 24;
+    pub(crate) const COUNT: usize = 25;
 }
 
 /// [`arch1_stat`] counters. BYTES/RUNS and the SKIP_* reasons are per frame line;
@@ -1636,6 +1670,12 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                 // fallback to pick, so this refusal is its eligibility answer.
                 let slot = if whole.is_some() { arch1_stat::REFUSED_HOST } else { arch1_stat::REFUSED_NOT_PRIVATE };
                 ARCH1_STATS[slot].fetch_add(1, Ordering::Relaxed);
+                // ARCH1-FIX-4: name the memory class of the not-private refusal
+                // (a view / a reserved pool / a protection boundary / a span over
+                // two regions), so the hot population is MEASURED, not U_Lim.
+                if whole.is_none() {
+                    arch1_note_not_private(start, len);
+                }
             }
             let Some((cand_start, cand_len)) = l0_candidates(start, len, allow_uav) else {
                 L0_FALLBACK[L0_NO_CANDIDATE].fetch_add(1, Ordering::Relaxed);
@@ -1664,6 +1704,12 @@ fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav
                     L0_OPENED[0].fetch_add(1, Ordering::Relaxed);
                     L0_OPENED[1].fetch_add(cand_len, Ordering::Relaxed);
                     L0_FALLBACK[L0_RUN_OPENED].fetch_add(1, Ordering::Relaxed);
+                    // ARCH1-FIX-4: a whole-send candidate's per-run heap (the
+                    // relaxed fallback): the positive control that it executed.
+                    if arch1_ws {
+                        ARCH1_STATS[arch1_stat::OPENED_PERRUN].fetch_add(1, Ordering::Relaxed);
+                        ARCH1_STATS[arch1_stat::OPENED_PERRUN_BYTES].fetch_add(cand_len, Ordering::Relaxed);
+                    }
                     tracing::info!(
                         start = format_args!("{start:#x}"),
                         len,
@@ -1749,7 +1795,118 @@ fn l0_watch_silent_stop(at: u64, len: u64, watch: Option<crate::inplace::WatchAn
 /// piece of the buffer ([`crate::memclass::pieces`]; the whole buffer when it
 /// is not shader-writable), at least [`L0_DMA_MIN`] bytes; the lowest address
 /// on a tie (first-max, for determinism). `None`: nothing eligible.
+/// ARCH1-FIX-4: the committed PRIVATE read-write regions inside `[start,
+/// start + len)`, found by walking `VirtualQuery` (NOT the substrate notes
+/// [`crate::watch::runs_in`], which are empty with `VICTORY_LOW_PRIVATE_WATCH`
+/// off, the bench config). A whole-send buffer whose WHOLE span is not one
+/// private committed allocation (a reserved pool with committed sub-ranges, a
+/// span over several allocations, or a protection boundary) still has openable
+/// parts: each region is clipped to the buffer and kept at least [`L0_RUN_MIN`].
+/// The caller opens [`crate::inplace::place_part`] on the largest (the same
+/// per-run open the GPU-RO ring uses), so the send gate's span test passes for
+/// the runs inside it. A MEM_MAPPED view or a fully reserved span yields no
+/// region: the open stays refused and the class counters name why. Pure walk,
+/// no open, no allocation; fail-closed.
+fn arch1_committed_runs(start: u64, len: u64) -> Vec<(u64, u64)> {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
+    };
+    let end = start.saturating_add(len);
+    let mut out = Vec::new();
+    let mut at = start;
+    while at < end {
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid out pointer of the right size.
+        let n = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of_val(&info)) };
+        if n == 0 {
+            break;
+        }
+        let base = info.BaseAddress as usize as u64;
+        let next = base.saturating_add(info.RegionSize as u64).max(at + 4096);
+        if info.State == MEM_COMMIT && info.Type == MEM_PRIVATE && info.Protect == PAGE_READWRITE {
+            let a = at.max(base);
+            let b = next.min(end);
+            if b > a && b - a >= L0_RUN_MIN as u64 {
+                out.push((a, b - a));
+            }
+        }
+        at = next;
+    }
+    out
+}
+
+/// ARCH1-FIX-4: classify WHY a whole-send candidate's whole-span open failed
+/// `private_whole` (one VirtualQuery at the 64 KiB-rounded base, the same span
+/// [`crate::inplace::place_part`] asked about). Counts one class counter and
+/// logs the first few of each with the query's answer against the span, so the
+/// ~18 MB/frame hot population's memory class is MEASURED, not U_Lim. The
+/// classes are checked in the order `private_whole` conjuncts fail: a failed
+/// query, then not committed, then not private, then not read-write, then the
+/// region not covering the rounded span.
+fn arch1_note_not_private(start: u64, len: u64) {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
+    };
+    const K64: u64 = 64 << 10;
+    let at = start & !(K64 - 1);
+    let bytes = (start + len.max(1)).next_multiple_of(K64) - at;
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of_val(&info)) };
+    let (slot, why) = if n == 0 {
+        (arch1_stat::REFUSED_NP_QUERY, "query failed")
+    } else if info.State != MEM_COMMIT {
+        (arch1_stat::REFUSED_NP_RESERVE, "not committed (reserved or free)")
+    } else if info.Type != MEM_PRIVATE {
+        (arch1_stat::REFUSED_NP_MAPPED, "not private (a mapped view or image)")
+    } else if info.Protect != PAGE_READWRITE {
+        (arch1_stat::REFUSED_NP_PROTECT, "not read-write")
+    } else {
+        (arch1_stat::REFUSED_NP_REGION, "one region does not cover the rounded span")
+    };
+    let seen = ARCH1_STATS[slot].fetch_add(1, Ordering::Relaxed);
+    if seen < 4 {
+        let region_end = (info.BaseAddress as usize as u64).saturating_add(info.RegionSize as u64);
+        tracing::info!(
+            start = format_args!("{start:#x}"),
+            len,
+            rounded_at = format_args!("{at:#x}"),
+            rounded_bytes = bytes,
+            state = format_args!("{:#x}", info.State),
+            kind = format_args!("{:#x}", info.Type),
+            protect = format_args!("{:#x}", info.Protect),
+            region_end = format_args!("{region_end:#x}"),
+            span_end = format_args!("{:#x}", at + bytes),
+            why,
+            "ARCH1 whole-send open refused: the whole span is not one private committed read-write allocation"
+        );
+    }
+}
+
 fn l0_candidates(start: u64, len: u64, allow_uav: bool) -> Option<(u64, u64)> {
+    // ARCH1-FIX-4: a whole-send candidate (not ALL GPU-RO) whose whole span
+    // refused `private_whole` opens on its largest committed private RW
+    // sub-region, found by VirtualQuery. The old substrate path below needs
+    // `runs_in` (empty with LOW_PRIVATE_WATCH off) and a 16 MiB floor, so it
+    // opened NOTHING for the ~133 hot copies (run 20261203-210324: 133 tried,
+    // 0 opened, ~18 MB/frame still the CPU way). OFF, or a pure GPU-RO buffer
+    // (the ring control), keeps the old path exactly (byte-identical).
+    if arch1_direct() && !buffer_all_gpu_ro(start, len) {
+        let mut best: Option<(u64, u64)> = None;
+        for (a, n) in arch1_committed_runs(start, len) {
+            // First-max, lowest address on a tie (the old rule's determinism).
+            if best.is_none_or(|(_, bn)| n > bn) {
+                best = Some((a, n));
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        // No openable private part: fall through so the refusal is counted as
+        // before (the class counters at the whole refusal name the memory).
+    }
     let runs = crate::watch::runs_in(start, len);
     if runs.is_empty() {
         return None;
@@ -8638,6 +8795,15 @@ impl Shadow {
             // "0.13 MB direct" could not tell no-heap from a gate refusal).
             if arch1_whole {
                 arch1_skip(arch1_stat::SKIP_NO_HEAP, to.saturating_sub(from));
+            } else if arch1_direct() && (self.window || self.changes_only.load(Ordering::Relaxed)) {
+                // ARCH1-FIX-4: a by-address window / changes-only copy never
+                // attempts an open (`l0_dma: None` by construction) and is not
+                // `ub_left`, so FIX-3's skip counter never saw it: its moves
+                // bytes were invisible. Count them apart (the review's
+                // "by-address copies that never try an open").
+                let bytes = to.saturating_sub(from);
+                ARCH1_STATS[arch1_stat::SKIP_NEVER_TRIED].fetch_add(1, Ordering::Relaxed);
+                ARCH1_STATS[arch1_stat::SKIP_NEVER_TRIED_BYTES].fetch_add(bytes as u64, Ordering::Relaxed);
             }
             return false;
         };
@@ -8648,7 +8814,15 @@ impl Shadow {
         // Only a shader-writable buffer needs the per-range GPU-RO look: an
         // ordinary read-only buffer takes the `!allow_uav && !written` branch,
         // so the memclass record is not consulted for it (the common case).
-        let gpu_ro = l0.allow_uav && range_is_gpu_readonly(self.start, from, to);
+        // ARCH1-FIX-4: the look is also made for a whole-send candidate, to keep
+        // GPU-RO ranges OFF the arch1 direct route (review P1: the canary
+        // samples at record, blind to a live rewrite of a GPU-RO range before
+        // it). OFF and non-candidate: `arch1_whole` false, so the short-circuit
+        // skips the look exactly as before (byte-identical work).
+        let ro = (l0.allow_uav || arch1_whole) && range_is_gpu_readonly(self.start, from, to);
+        let gpu_ro = l0.allow_uav && ro;
+        // ARCH1-FIX-4: arch1 admits only a NON-GPU-RO run of a whole-send copy.
+        let arch1_admit = arch1_whole && !ro;
         // `VICTORY_L0_EPOCH_CLASS`: PB-23. A source the title may rewrite
         // between the layout and the flight's fence does not carry its
         // submission epoch, so it fails closed to the snapshot path; only an
@@ -8666,19 +8840,19 @@ impl Shadow {
                 send_changed,
                 written,
                 gpu_ro,
-                arch1_whole,
+                arch1_admit,
                 from,
                 to,
                 self.len,
                 l0.off,
                 l0.span_len,
             );
-        if allowed && arch1_whole && !gpu_ro {
+        if allowed && arch1_admit {
             // The upload half eliminated: this whole-send run would have gone
             // the CPU way (mirror -> upload -> card) under the strict gate.
             ARCH1_STATS[arch1_stat::BYTES].fetch_add((to - from) as u64, Ordering::Relaxed);
             ARCH1_STATS[arch1_stat::RUNS].fetch_add(1, Ordering::Relaxed);
-        } else if arch1_whole && !gpu_ro {
+        } else if arch1_admit {
             // ARCH1-FIX-3: a refused whole-send candidate run, counted by the
             // FIRST reason that fails (the same order `l0_run_allowed` and the
             // epoch gate check), so the per-frame skip split is never vacuous.
@@ -11121,6 +11295,14 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     crate::winaudit::window_made(start, len, crate::winaudit::Made::ByAddress);
     // (Counted down with the windows' on the card when it goes.)
     WINDOW_CARD_BYTES.fetch_add(len, Ordering::Relaxed);
+    // ARCH1-FIX-4: a by-address window card copy NEVER attempts a heap open
+    // (`l0_dma: None` below, by construction). Count it so the review's
+    // "by-address copies that never try an open" population is visible (it
+    // prints no "host copy is in the card's memory" line and is not ub_left,
+    // so neither the creation accounting nor FIX-3's skip counter saw it).
+    if arch1_direct() {
+        ARCH1_STATS[arch1_stat::NEVER_TRIED].fetch_add(1, Ordering::Relaxed);
+    }
     // SAFETY: a live buffer.
     let gpu = unsafe { buffer.GetGPUVirtualAddress() };
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
@@ -14070,19 +14252,30 @@ mod l0_dma_tests {
         shadow.written.store(true, Ordering::Relaxed);
         let shadow = Arc::new(shadow);
         let bytes_before = ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed);
+        // ARCH1-FIX-4 (review P1): the run is in the WC half (bytes/2 ..), NOT
+        // the GPU-RO half (0 .. bytes/2). GPU-RO ranges are kept OFF the arch1
+        // direct route now (the canary is blind to a live rewrite before
+        // record), so the whole-send run that goes direct is the WC one.
+        let wc = bytes / 2;
         assert!(
-            shadow.card_l0_dma_allows(0, 4096),
-            "the real send gate admits the MIXED non-UAV whole-send run (arch1_whole)"
+            shadow.card_l0_dma_allows(wc, wc + 4096),
+            "the real send gate admits the MIXED non-UAV whole-send run in its WC half (arch1_admit)"
         );
         assert_eq!(
             ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed) - bytes_before,
             4096,
-            "the eliminated upload bytes are counted for the MIXED copy"
+            "the eliminated upload bytes are counted for the MIXED copy's WC run"
         );
-        // OFF: the strict send gate refuses the same run (written, non-GPU-RO).
-        ARCH1_IN_TEST.set(Some(false));
+        // The GPU-RO half is NOT admitted by arch1 (P1); written + non-UAV means
+        // the strict gate refuses it too, so it keeps the CPU way.
         assert!(
             !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL (review P1): a GPU-RO range of a mixed whole-send buffer is kept OFF the arch1 direct route"
+        );
+        // OFF: the strict send gate refuses the same WC run (written, non-GPU-RO).
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !shadow.card_l0_dma_allows(wc, wc + 4096),
             "MUST FAIL: OFF the strict gate refuses the MIXED whole-send run (byte-identical old path)"
         );
         // ARCH1-FIX-3: the skip is counted by reason, never a vacuous zero. OFF
@@ -14130,6 +14323,267 @@ mod l0_dma_tests {
             false
         });
         assert!(freed, "the run went after its heap was dropped");
+    }
+
+    /// ARCH1-FIX-4: a low reservation of `reserve` bytes (PAGE_NOACCESS, NOT a
+    /// placeholder, NOT noted as a substrate run) with its first `commit` bytes
+    /// committed private read-write. The whole span is therefore NOT one
+    /// private committed allocation (`private_whole` refuses: the first region
+    /// is `commit` bytes, short of the span), but the committed part IS openable
+    /// by the VirtualQuery walk. 0 if the host would not place it low. This is
+    /// the "reserved pool with committed sub-ranges" shape of the ~133 hot
+    /// copies (run 20261203-210324), with `VICTORY_LOW_PRIVATE_WATCH` off so
+    /// `runs_in` is empty and the old fallback opens nothing.
+    fn reserve_then_commit(reserve: usize, commit: usize) -> usize {
+        for base in LOW {
+            // SAFETY: a reservation of the test's own at a hint address.
+            let at = unsafe {
+                mem::VirtualAlloc(base as *const c_void, reserve, mem::MEM_RESERVE, mem::PAGE_NOACCESS)
+            } as usize;
+            if at != base || at >= 1 << 32 {
+                if at != 0 {
+                    // SAFETY: ours.
+                    unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+                }
+                continue;
+            }
+            // SAFETY: committing the first part of our own reservation.
+            let committed = unsafe {
+                mem::VirtualAlloc(at as *const c_void, commit, mem::MEM_COMMIT, mem::PAGE_READWRITE)
+            } as usize;
+            if committed == at {
+                return at;
+            }
+            // SAFETY: ours; the commit failed, release the reservation.
+            unsafe { mem::VirtualFree(at as *mut c_void, 0, mem::MEM_RELEASE) };
+        }
+        0
+    }
+
+    /// ARCH1-FIX-4 (routing MUST FAIL): the ~18 MB/frame hot whole-send
+    /// population is the copies whose WHOLE title span is not one private
+    /// committed allocation (a reserved pool with committed sub-ranges, or a
+    /// view). 89835ff77's whole open refuses (`private_whole`) and its per-run
+    /// fallback needs `runs_in` (empty with LOW_PRIVATE_WATCH off) and a 16 MiB
+    /// floor, so it opens NOTHING: the runs go the CPU way. This drives the REAL
+    /// open on a reserved-pool copy with a 1 MiB committed sub-region: the
+    /// relaxed arch1 fallback must open a per-run heap on it (OPENED_PERRUN),
+    /// the ub_left run inside the span goes direct and is counted, a run outside
+    /// the span is refused (SKIP_SPAN), and a GPU-RO run inside the span is kept
+    /// OFF the arch1 route (review P1). MUST FAIL on 89835ff77: no heap opens.
+    #[test]
+    fn arch1_opens_a_per_run_heap_on_the_reserved_pool_copy_the_whole_open_refused() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let reserve = 4 * MIB;
+        let commit = MIB; // 1 MiB committed sub-region, below the 16 MiB floor.
+        let base = reserve_then_commit(reserve, commit);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        // The whole span is NOT one private committed allocation.
+        assert!(
+            !crate::inplace::private_whole(base, reserve),
+            "the reserved pool's whole span refuses private_whole (the committed part is short of it)"
+        );
+        // OFF: the old fallback finds no substrate run and opens nothing.
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            l0_candidates(base as u64, reserve as u64, false).is_none(),
+            "MUST FAIL: OFF the substrate fallback opens nothing for a reserved pool (byte-identical old path)"
+        );
+        ARCH1_IN_TEST.set(Some(true));
+        // ON: the relaxed walk finds the committed sub-region and opens on it.
+        let perrun_before = ARCH1_STATS[arch1_stat::OPENED_PERRUN].load(Ordering::Relaxed);
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, reserve as u64, false)
+            .expect("MUST FAIL on 89835ff77: the arch1 per-run fallback must open a heap on the committed sub-region of a reserved-pool whole-send copy");
+        assert!(
+            ARCH1_STATS[arch1_stat::OPENED_PERRUN].load(Ordering::Relaxed) > perrun_before,
+            "MUST FAIL: the per-run whole-send open is counted (the positive control that the relaxed fallback executed)"
+        );
+        assert_eq!(l0.off, 0, "the heap is on the committed sub-region at the buffer's start");
+        assert_eq!(l0.span_len, commit as u64, "the heap spans the committed sub-region, not the whole reserved pool");
+        // A card copy over the WHOLE reserved span: non-UAV, ub_left, written.
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            reserve as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: reserve as u64,
+        });
+        shadow.ub_left.store(true, Ordering::Relaxed);
+        shadow.written.store(true, Ordering::Relaxed);
+        let shadow = Arc::new(shadow);
+        assert!(shadow.has_l0_dma(), "the per-run heap is registered: a submission's layout takes the L0InLayout hold");
+        // A run INSIDE the committed span goes direct via arch1 and is counted.
+        let bytes_before = ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed);
+        assert!(
+            shadow.card_l0_dma_allows(4096, 8192),
+            "MUST FAIL: the ub_left whole-send run inside the per-run span goes direct (arch1_admit)"
+        );
+        assert_eq!(
+            ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed) - bytes_before,
+            4096,
+            "the eliminated upload bytes are counted for the reserved-pool copy"
+        );
+        // A run OUTSIDE the span (in the reserved part) is refused: SKIP_SPAN.
+        let span_before = ARCH1_STATS[arch1_stat::SKIP_SPAN].load(Ordering::Relaxed);
+        assert!(
+            !shadow.card_l0_dma_allows(commit + 4096, commit + 8192),
+            "a run in the reserved part, outside the opened span, does not go direct"
+        );
+        assert!(
+            ARCH1_STATS[arch1_stat::SKIP_SPAN].load(Ordering::Relaxed) > span_before,
+            "the outside-the-span skip is counted (not a silent false)"
+        );
+        // Review P1: a GPU-RO run INSIDE the span is kept OFF the arch1 route.
+        crate::memclass::title_memory_protection(base, 4096, 0x1404, 0x283, true, false);
+        assert!(
+            !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL (review P1): a GPU-RO range is NOT admitted by arch1 (the canary is blind to a live rewrite before record); written + non-UAV means the strict gate refuses it too"
+        );
+        crate::memclass::title_memory_protection_freed(base, 4096, true);
+        // OFF: the strict gate refuses the same whole-send run (byte-identical).
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !shadow.card_l0_dma_allows(4096, 8192),
+            "MUST FAIL: OFF the strict gate refuses the written non-UAV whole-send run"
+        );
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap dropped with the card copy.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the reservation went after its heap was dropped");
+    }
+
+    /// ARCH1-FIX-4 (lifetime MUST FAIL, the user's note): a per-run heap opened
+    /// on a reserved-pool whole-send copy must NOT be let go (its slot taken /
+    /// unmapped) while a card copy that reads it may be in flight. The let-go
+    /// marks the heap gone (no NEW direct run) but keeps the slot until every
+    /// layout against it is recorded ([`L0_IN_LAYOUT`] reaches 0) and the fence
+    /// VALUE confirms completion. This drives the REAL `l0_dma_let_go` on a
+    /// registered per-run-heap copy with a layout hold outstanding: the slot
+    /// must survive the hold and go only after it is released. MUST FAIL if the
+    /// let-go takes the slot while the hold stands (an unmap under an in-flight
+    /// card read), or if the new per-run open is not wired into the hold.
+    #[test]
+    fn arch1_per_run_heap_is_not_let_go_while_a_layout_is_in_flight() {
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let reserve = 4 * MIB;
+        let commit = MIB;
+        let base = reserve_then_commit(reserve, commit);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        ARCH1_IN_TEST.set(Some(true));
+        let Some(l0) = try_open_low_l0_dma_on(&device, base as u64, reserve as u64, false) else {
+            ARCH1_IN_TEST.set(None);
+            // SAFETY: ours.
+            unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) };
+            return;
+        };
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            reserve as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: reserve as u64,
+        });
+        shadow.ub_left.store(true, Ordering::Relaxed);
+        let shadow = Arc::new(shadow);
+        // Register it so the real let-go finds it (the buffers table).
+        let key = (base as u64, 0usize);
+        buffers().insert(key, Entry { end: base as u64 + reserve as u64, shadow: Some(shadow.clone()), building: None, allow_uav: false });
+        // A submission laid direct runs out against the heap and has not
+        // recorded them: the hold the send path takes (L0InLayout). The guard
+        // releases it even if an assertion below panics, so a failure here can
+        // never leave the global hold up and time out the NEXT let-go test.
+        struct Hold;
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                L0_IN_LAYOUT.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        L0_IN_LAYOUT.fetch_add(1, Ordering::AcqRel);
+        let hold = Hold;
+        let at = base as u64;
+        let len = reserve as u64;
+        // The let-go runs on its own thread; `low_l0_dma` is thread-local
+        // (L0_IN_TEST), so the spawned thread must set it too or the let-go
+        // returns 0 at its first guard and never marks the heap gone.
+        let handle = std::thread::spawn(move || {
+            L0_IN_TEST.set(Some(true));
+            l0_dma_let_go(at, len)
+        });
+        // While the hold stands the let-go must NOT take the slot: the heap is
+        // marked gone (no new direct run) but the in-flight record can still copy.
+        std::thread::sleep(Duration::from_millis(80));
+        let l0 = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref()).expect("the heap is still there");
+        assert!(l0.gone.load(Ordering::Relaxed), "the let-go marks the heap gone first (no NEW direct run)");
+        assert!(
+            l0.slot.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
+            "MUST FAIL: the let-go took the heap's slot while a layout was in flight (an unmap under a card read); it must wait for L0_IN_LAYOUT to reach 0"
+        );
+        assert!(!shadow.card_l0_dma_allows(4096, 8192), "gone: no new run goes straight while the heap is being let go");
+        // The layout records: the hold is released, the let-go may complete.
+        drop(hold);
+        let n = handle.join().expect("the let-go thread finished");
+        buffers().remove(&key);
+        assert_eq!(n, 1, "the let-go took the one registered per-run heap");
+        assert!(
+            shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref()).unwrap().slot.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+            "after the hold is released and the fence value confirms, the slot is taken"
+        );
+        ARCH1_IN_TEST.set(None);
+        drop(shadow);
+        drop(rig);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap was let go.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the reservation went after its heap was let go");
     }
 
     /// P1-2 (S2-REVIEW-1): the post-open watch probe fails an open whose

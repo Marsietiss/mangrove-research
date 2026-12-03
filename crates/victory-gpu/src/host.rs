@@ -7542,12 +7542,37 @@ fn late_line(frames: f64) {
                 bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
                 runs as f64 / frames.max(1.0),
             );
+            let never_tried = ARCH1_STATS[a::SKIP_NEVER_TRIED].swap(0, Ordering::Relaxed) as f64 / f;
+            let never_tried_mb = ARCH1_STATS[a::SKIP_NEVER_TRIED_BYTES].swap(0, Ordering::Relaxed) as f64 / (1 << 20) as f64 / f;
             tracing::info!(
                 "ARCH1 whole-send SKIPPED per frame (the CPU way, send gate refused): {skip_mb:.2} MB; runs by reason: \
                  {no_heap:.0} no opened heap, {gone:.0} heap let go, {epoch:.0} epoch class, {changes_only:.0} keeps stores, \
                  {send_changed:.0} send changed, {span:.0} outside the opened span, {class:.0} class (a ub_left run should \
                  never skip on class). no opened heap = the open never happened/was refused for that copy (ARCH1-FIX-3 \
-                 admits a mixed WC+GPU-RO whole-send buffer; a pure GPU-RO buffer keeps the old gates)",
+                 admits a mixed WC+GPU-RO whole-send buffer; a pure GPU-RO buffer keeps the old gates). Apart: \
+                 {never_tried:.0} runs {never_tried_mb:.2} MB on by-address/changes-only copies that NEVER try an open \
+                 (windows, not ub_left; ARCH1-FIX-4)",
+            );
+            // ARCH1-FIX-4: name the ~18 MB/frame hot population's memory class
+            // (why the whole-span open refused private_whole) and the relaxed
+            // per-run opens that recovered it. Since-start counts; a zero class
+            // means no copy refused that way (the refusal site always
+            // classifies), not "never checked".
+            let np = |i: usize| ARCH1_STATS[i].load(Ordering::Relaxed);
+            let perrun = np(a::OPENED_PERRUN);
+            let perrun_mb = np(a::OPENED_PERRUN_BYTES) as f64 / (1 << 20) as f64;
+            let never_made = np(a::NEVER_TRIED);
+            tracing::info!(
+                "ARCH1 open eligibility since the start (ARCH1-FIX-4): per-run heaps opened on a whole-send candidate's \
+                 largest committed private RW sub-region {perrun} ({perrun_mb:.1} MB); whole-span not-private refusals by \
+                 class: {} mapped view, {} not committed (reserved/free), {} not read-write, {} one region short of the \
+                 rounded span, {} query failed; by-address window card copies that never try an open {never_made}. \
+                 GPU-RO ranges are kept OFF the arch1 direct route (the canary is blind to a live rewrite before record)",
+                np(a::REFUSED_NP_MAPPED),
+                np(a::REFUSED_NP_RESERVE),
+                np(a::REFUSED_NP_PROTECT),
+                np(a::REFUSED_NP_REGION),
+                np(a::REFUSED_NP_QUERY),
             );
         }
         if crate::shadow::l0_ring_count() {

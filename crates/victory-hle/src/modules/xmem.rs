@@ -2709,6 +2709,29 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
     }
     // SAFETY: the title's own arguments.
     let freed = unsafe { VirtualFree(address, size, kind) };
+    if freed == 0 {
+        // ARCH1-FIX-4 (review P1): a title VirtualFree on pages under an open
+        // L0 heap fails (error 87, ERROR_INVALID_PARAMETER: the heap locks them
+        // into the PC's memory). Before this the call returned 0 SILENTLY, so
+        // "0 heaps let go" could not tell no-free-attempted from a failed free
+        // (a stale-byte / commit-leak risk now that thousands of heaps open).
+        // Counted and warned, throttled; the let-go path (l0_dma_let_go) is
+        // still the fix, this makes a missed one visible.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static FREE_FAILED: AtomicU64 = AtomicU64::new(0);
+        let n = FREE_FAILED.fetch_add(1, Ordering::Relaxed);
+        let error = std::io::Error::last_os_error();
+        if n < 8 || n % 1024 == 0 {
+            tracing::warn!(
+                address = format_args!("{address:p}"),
+                size,
+                kind = format_args!("{kind:#x}"),
+                %error,
+                failed = n + 1,
+                "the title's VirtualFree failed (an open L0 heap locks the pages, error 87); the memory is NOT freed"
+            );
+        }
+    }
     if freed != 0 && kind & MEM_RELEASE != 0 && kind & (MEM_PRESERVE_PLACEHOLDER | MEM_COALESCE_PLACEHOLDERS) == 0 {
         lowprivate::released(address as usize);
     }
