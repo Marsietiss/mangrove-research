@@ -175,7 +175,23 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         let base = BASE.load(Ordering::Relaxed);
         // SAFETY: `base + ENGINE_TIME_MS` lies inside mapped `.data`.
         let now_ms = unsafe { ((base + ENGINE_TIME_MS) as *const u32).read_unaligned() };
-        victory_core::camera::correction(now_ms)
+        match victory_core::camera::correction(now_ms) {
+            victory_core::camera::Step::Fix(h, p) => Some((h, p)),
+            victory_core::camera::Step::Abandoned(a) => {
+                tracing::warn!(
+                    before_deg = a.before.to_degrees(),
+                    after_deg = a.after.to_degrees(),
+                    sign_h = a.sign_h,
+                    sign_p = a.sign_p,
+                    gain = a.gain,
+                    target_yaw_deg = a.target.0.to_degrees(),
+                    target_pitch_deg = a.target.1.to_degrees(),
+                    "set_camera abandoned: diverging"
+                );
+                None
+            }
+            victory_core::camera::Step::None => None,
+        }
     } else {
         None
     };

@@ -58,14 +58,18 @@
 //!   `heading`? (radians, default 0: the ped's facing), `hold_frames`?};
 //! - `get_camera`: the follow camera's absolute `yaw` (heading) and `pitch`
 //!   in radians (and degrees) as the native mouse hook last saw them
-//!   (`valid` false until the hook has; needs `VICTORY_NATIVE_MOUSE` on),
+//!   (`valid` false until the hook has seen a real reading: an exact 0/0
+//!   before any other one is the camera not set up yet and does not count;
+//!   needs `VICTORY_NATIVE_MOUSE` on),
 //!   `accum_yaw`/`accum_pitch` (all look deltas summed since the first look
 //!   call: a relative value that also moves with the pad), `looks` (look
 //!   calls seen), `locked` (a `set_camera` still being applied);
 //! - `set_camera` {`yaw` | `heading`, `pitch`, `degrees` (false), `hold_ms`
 //!   (0), `clear`}: turns the camera to those absolute angles by injecting
 //!   the missing delta through the mouse hook's look block (once per new
-//!   observation, learning the block's sign from the first correction), and
+//!   observation, at most 10 degrees a step, learning the block's sign per
+//!   axis; an error that keeps growing drops it with a WARN "set_camera
+//!   abandoned: diverging", and `locked` turns false), and
 //!   with `hold_ms` keeps correcting for about that long (16 ms a look call)
 //!   against drift (the title's follow camera falling in behind a walking
 //!   player). `pitch` alone or `yaw` alone leaves the other as it is.
