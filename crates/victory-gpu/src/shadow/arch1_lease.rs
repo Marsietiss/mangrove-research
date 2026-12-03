@@ -125,17 +125,19 @@ impl Target {
     }
 }
 
-/// One protected view run: its address, bytes, and the protection it had before
-/// the lease (restored exactly, composed with the guards).
+/// One protected view run, shared by every lease covering it: how many leases
+/// hold it, and the protection it had before the FIRST lease (restored exactly,
+/// composed with the guards, by the LAST release).
 struct Protected {
     addr: usize,
     len: usize,
     old: u32,
+    count: u32,
 }
 
 struct Lease {
     target: Target,
-    pages: Vec<Protected>,
+    pages: Vec<usize>,
     /// The physical pages (section handle, 64 KiB offset) this lease covers, for
     /// the fault lookup through the physical identity.
     physical: Vec<(usize, u64)>,
@@ -145,7 +147,9 @@ struct Lease {
 
 struct Table {
     leases: BTreeMap<u64, Lease>,
-    by_physical: BTreeMap<(usize, u64), u64>,
+    by_physical: BTreeMap<(usize, u64), Vec<u64>>,
+    /// view run address -> its reference-counted protection.
+    prot: BTreeMap<usize, Protected>,
     next: u64,
     /// id -> broken, kept for the canary to read after the fence wait. Only
     /// batches with samples (canary on) record one; bounded.
@@ -155,6 +159,7 @@ struct Table {
 static LEASES: Mutex<Table> = Mutex::new(Table {
     leases: BTreeMap::new(),
     by_physical: BTreeMap::new(),
+    prot: BTreeMap::new(),
     next: 1,
     outcomes: BTreeMap::new(),
 });
@@ -167,6 +172,9 @@ static BROKEN_LEASES: AtomicU64 = AtomicU64::new(0);
 static CANARY_JUDGED: AtomicU64 = AtomicU64::new(0);
 static CANARY_JUDGED_DIVERGE: AtomicU64 = AtomicU64::new(0);
 static CANARY_FAILED: AtomicU64 = AtomicU64::new(0);
+/// Read-only section pages no lease and no write-watch guard claimed, resumed
+/// by the safety net. A correct build keeps this 0.
+static ORPHAN_PROTECTIONS: AtomicU64 = AtomicU64::new(0);
 
 fn table() -> std::sync::MutexGuard<'static, Table> {
     LEASES.lock().unwrap_or_else(|e| e.into_inner())
@@ -227,51 +235,73 @@ fn acquire_inner(handle: usize, offset: u64, len: u64, target: Target, samples: 
         record_outcome(&mut t, id, true, samples);
         return id;
     }
-    let mut pages: Vec<Protected> = Vec::new();
+    // Reference-counted: the first lease on a view run saves its real previous
+    // protection and sets it read-only; later leases only count.
+    let mut pages: Vec<usize> = Vec::new();
     let mut failure = false;
-    crate::watch::lease_under_guard_lock(|| {
-        for addr in view_addrs {
-            let mut old = 0u32;
-            // SAFETY: a title view of a committed section page; only its
-            // protection changes, under the guard lock.
-            let done = unsafe { VirtualProtect(addr as *const _, K64 as usize, PAGE_READONLY, &mut old) } != 0;
-            if !done {
-                failure = true;
-                break;
+    {
+        let Table { prot, .. } = &mut *t;
+        crate::watch::lease_under_guard_lock(|| {
+            for addr in view_addrs {
+                if let Some(p) = prot.get_mut(&addr) {
+                    p.count += 1;
+                    pages.push(addr);
+                    continue;
+                }
+                let mut old = 0u32;
+                // SAFETY: a title view of a committed section page; only its
+                // protection changes, under the guard lock.
+                let done = unsafe { VirtualProtect(addr as *const _, K64 as usize, PAGE_READONLY, &mut old) } != 0;
+                if !done {
+                    failure = true;
+                    break;
+                }
+                prot.insert(addr, Protected { addr, len: K64 as usize, old, count: 1 });
+                pages.push(addr);
             }
-            pages.push(Protected { addr, len: K64 as usize, old });
-        }
-    });
+        });
+    }
     if failure {
-        // Restore what was protected, break the lease, fail its samples.
-        restore_pages(&pages);
+        // Give back what this lease took, break it, fail its samples.
+        drop_pages(&mut t, &pages);
         BROKEN_LEASES.fetch_add(1, Relaxed);
         tracing::error!(handle, offset, len, "ARCH1 LEASE broken at acquire: a page could not be protected in every view");
         record_outcome(&mut t, id, true, samples);
         return id;
     }
     for &key in &physical {
-        t.by_physical.insert(key, id);
+        t.by_physical.entry(key).or_default().push(id);
     }
     t.leases.insert(id, Lease { target, pages, physical, samples });
     ACTIVE.fetch_add(1, Relaxed);
     id
 }
 
-/// Restore each page's previous protection, composed with the guards: a page
-/// the write watch guards stays read-only; a page opened (RW) during the lease
-/// is left RW; otherwise the saved previous protection is restored exactly.
-fn restore_pages(pages: &[Protected]) {
-    if pages.is_empty() {
+/// Drop one lease's reference on each page; the pages no lease holds any more
+/// are restored (the last release), composed with the guards: a page the write
+/// watch guards stays read-only; a page opened (RW) meanwhile is left RW;
+/// otherwise the saved previous protection is restored exactly. Called under
+/// the registry lock so a new lease never saves a not-yet-restored page.
+fn drop_pages(t: &mut Table, pages: &[usize]) {
+    let mut last: Vec<Protected> = Vec::new();
+    for addr in pages {
+        let Some(p) = t.prot.get_mut(addr) else { continue };
+        p.count -= 1;
+        if p.count == 0 {
+            if let Some(p) = t.prot.remove(addr) {
+                last.push(p);
+            }
+        }
+    }
+    if last.is_empty() {
         return;
     }
     crate::watch::lease_under_guard_lock(|| {
-        for p in pages {
+        for p in &last {
             let block = p.addr / BLOCK;
             let target = if crate::watch::lease_block_guarded(block) {
                 PAGE_READONLY
             } else if current_rw(p.addr) {
-                // Opened (by the guard or the title) during the lease: leave it.
                 windows_sys::Win32::System::Memory::PAGE_READWRITE
             } else {
                 p.old
@@ -315,16 +345,18 @@ fn release(id: u64, broken: bool) {
         let mut t = table();
         let Some(lease) = t.leases.remove(&id) else { return };
         for key in &lease.physical {
-            if t.by_physical.get(key) == Some(&id) {
-                t.by_physical.remove(key);
+            if let Some(ids) = t.by_physical.get_mut(key) {
+                ids.retain(|&i| i != id);
+                if ids.is_empty() {
+                    t.by_physical.remove(key);
+                }
             }
         }
         ACTIVE.fetch_sub(1, Relaxed);
         record_outcome(&mut t, id, broken, lease.samples);
+        drop_pages(&mut t, &lease.pages);
         lease
     };
-    // No registry lock held across the protection change.
-    restore_pages(&lease.pages);
     if broken {
         BROKEN_LEASES.fetch_add(1, Relaxed);
         tracing::error!(id, samples = lease.samples, "ARCH1 LEASE BROKEN: fence value not reached in the bound; the store proceeded before the GPU read; every canary sample of this submission is FAILED");
@@ -375,11 +407,12 @@ pub(crate) fn take_outcome(id: u64) -> Option<bool> {
     table().outcomes.remove(&id)
 }
 
-/// A store faulted at `at`. If a lease covers its physical page, wait for the
-/// lease's fence value (bounded, NO lock held across the wait), release the
-/// lease, and return true so the handler chains to the write watch. A reached
-/// fence releases at once (no stall counted). Returns false when nothing is
-/// leased there (the common case: one load).
+/// A store faulted at `at`. If leases cover its physical page (several
+/// in-flight submissions may), wait for EVERY lease's fence value (bounded, NO
+/// lock held across the wait), release them all (the last release restores the
+/// page), and return true. Reached fences release at once (no stall counted).
+/// A lease whose fence is still pending at the bound is broken. Returns false
+/// when nothing is leased there (the common case: one load).
 fn fault(at: usize) -> bool {
     if ACTIVE.load(Relaxed) == 0 {
         return false;
@@ -389,33 +422,34 @@ fn fault(at: usize) -> bool {
         Cover::Run(h, o) => (h, o & !(K64 - 1)),
         _ => return false,
     };
-    let (id, target) = {
+    let held: Vec<(u64, Target)> = {
         let t = table();
-        let Some(&id) = t.by_physical.get(&(handle, off)) else { return false };
-        let Some(l) = t.leases.get(&id) else { return false };
-        (id, l.target)
+        let Some(ids) = t.by_physical.get(&(handle, off)) else { return false };
+        ids.iter().filter_map(|id| t.leases.get(id).map(|l| (*id, l.target))).collect()
     };
+    if held.is_empty() {
+        return false;
+    }
     // No lock held from here across the wait.
-    if target.reached() {
-        release(id, false);
+    if held.iter().all(|(_, tg)| tg.reached()) {
+        for (id, _) in held {
+            release(id, false);
+        }
         return true;
     }
     let began = Instant::now();
     let until = began + Duration::from_millis(lease_ms());
     LEASE_STALLS.fetch_add(1, Relaxed);
-    let mut reached = false;
     loop {
-        if target.reached() {
-            reached = true;
-            break;
-        }
-        if Instant::now() >= until {
+        if held.iter().all(|(_, tg)| tg.reached()) || Instant::now() >= until {
             break;
         }
         std::thread::sleep(Duration::from_micros(200));
     }
     LEASE_US.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-    release(id, !reached);
+    for (id, tg) in held {
+        release(id, !tg.reached());
+    }
     true
 }
 
@@ -442,8 +476,48 @@ fn writable_now(addr: usize) -> bool {
 /// leaves a still-protected page to the write watch and other handlers.
 /// Lock-free here; `fault` takes none across its wait.
 fn resolve(at: usize) -> bool {
-    fault(at);
-    matches!(inplace::cover(at, 1), Cover::Run(..)) && writable_now(at)
+    if !matches!(inplace::cover(at, 1), Cover::Run(..)) {
+        fault(at);
+        return false;
+    }
+    for _ in 0..4 {
+        fault(at);
+        if writable_now(at) {
+            return true;
+        }
+        let base = at & !(BLOCK - 1);
+        // A lease taken between the lookup and here still owns the page: wait
+        // on it again. Otherwise it is guarded (the write watch's) or orphaned.
+        if table().prot.range(base..base + BLOCK).next().is_some() {
+            continue;
+        }
+        if crate::watch::lease_block_guarded(at / BLOCK) || !is_readonly_commit(at) {
+            return false;
+        }
+        orphan_restore(base);
+        return true;
+    }
+    false
+}
+
+/// Whether the page at `addr` is committed and plain PAGE_READONLY.
+fn is_readonly_commit(addr: usize) -> bool {
+    // SAFETY: plain data filled by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(addr as *const _, &mut info, size_of_val(&info)) };
+    n != 0 && info.State == MEM_COMMIT && info.Protect == PAGE_READONLY
+}
+
+/// Safety net: a read-only section page no lease and no guard claims. Counted,
+/// loud, counted as broken; set back read-write so the title never dies of it.
+fn orphan_restore(base: usize) {
+    ORPHAN_PROTECTIONS.fetch_add(1, Relaxed);
+    BROKEN_LEASES.fetch_add(1, Relaxed);
+    tracing::error!(base, "ARCH1 LEASE ORPHAN protection: a section page was read-only with no lease and no write-watch guard; restored read-write (a bug in the lease bookkeeping)");
+    let mut old = 0u32;
+    // SAFETY: the faulting page's view run; only its protection changes.
+    unsafe { VirtualProtect(base as *const _, BLOCK, windows_sys::Win32::System::Memory::PAGE_READWRITE, &mut old) };
 }
 
 /// The lease vectored handler, installed AHEAD of the write-watch handler. It
@@ -481,6 +555,7 @@ pub(crate) fn compare_judged(sample: &[u8], actual: &[u8]) -> bool {
     let matches = super::prompt_matches(sample, actual);
     CANARY_JUDGED.fetch_add(1, Relaxed);
     CANARY_JUDGED_DIVERGE.fetch_add(u64::from(!matches), Relaxed);
+    // (stats() fails every sample judged in an orphan frame.)
     if !matches {
         tracing::warn!("ARCH1 LEASE judged canary divergence with NO broken lease: a real bug (the GPU read bytes the lease should have held)");
     }
@@ -489,14 +564,27 @@ pub(crate) fn compare_judged(sample: &[u8], actual: &[u8]) -> bool {
 
 /// Per-frame counters for the ARCH1 SECTION line: (stalls, ms, broken, judged,
 /// judged divergences, failed). Swapped (reset) each call.
-pub(crate) fn stats() -> (u64, f64, u64, u64, u64, u64) {
+pub(crate) fn stats() -> (u64, f64, u64, u64, u64, u64, u64) {
+    let orphans = ORPHAN_PROTECTIONS.swap(0, Relaxed);
+    let judged = CANARY_JUDGED.swap(0, Relaxed);
+    let diverged = CANARY_JUDGED_DIVERGE.swap(0, Relaxed);
+    let mut failed = CANARY_FAILED.swap(0, Relaxed);
+    // An orphan recovery is a diagnostic FAILURE, never coherence: every sample
+    // judged this frame is failed instead of judged-clean.
+    let (judged, diverged) = if orphans > 0 {
+        failed += judged;
+        (0, 0)
+    } else {
+        (judged, diverged)
+    };
     (
         LEASE_STALLS.swap(0, Relaxed),
         LEASE_US.swap(0, Relaxed) as f64 / 1000.0,
         BROKEN_LEASES.swap(0, Relaxed),
-        CANARY_JUDGED.swap(0, Relaxed),
-        CANARY_JUDGED_DIVERGE.swap(0, Relaxed),
-        CANARY_FAILED.swap(0, Relaxed),
+        judged,
+        diverged,
+        failed,
+        orphans,
     )
 }
 
@@ -573,6 +661,7 @@ mod tests {
         let mut t = table();
         t.leases.clear();
         t.by_physical.clear();
+        t.prot.clear();
         t.outcomes.clear();
         ACTIVE.store(0, Relaxed);
         LEASE_STALLS.store(0, Relaxed);
@@ -581,6 +670,7 @@ mod tests {
         CANARY_JUDGED.store(0, Relaxed);
         CANARY_JUDGED_DIVERGE.store(0, Relaxed);
         CANARY_FAILED.store(0, Relaxed);
+        ORPHAN_PROTECTIONS.store(0, Relaxed);
         drop(t);
         set_test_fence(None);
         TEST_MS_VALUE.store(0, Relaxed);
@@ -669,15 +759,136 @@ mod tests {
         let views = Views::new();
         let addr = views.second + 64;
         assert!(resolve(addr), "MUST FAIL if a released (writable) section page is not retried");
-        // Read-only with no lease (write watch's page): not ours.
+        // A page the write watch guards and nobody leased: left to it.
         let mut old = 0;
         // SAFETY: our own view.
         unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READONLY, &mut old) };
-        assert!(!resolve(addr), "MUST FAIL if a still-protected page were resumed");
+        crate::watch::lease_test_guard(views.second / BLOCK, true);
+        assert!(!resolve(addr), "MUST FAIL if a guarded page were resumed");
+        crate::watch::lease_test_guard(views.second / BLOCK, false);
         // SAFETY: restore.
         unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READWRITE, &mut old) };
         let local = 0u8;
         assert!(!resolve(&local as *const u8 as usize), "an address outside any section is not ours");
+        reset();
+    }
+
+    /// Two leases on ONE page, released in either order: the page stays
+    /// read-only until the LAST release. MUST FAIL if the first release restored
+    /// the page (the other lease's protection silently dropped).
+    fn two_leases_release_order(first_target: u64, second_target: u64) {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        let views = Views::new();
+        let a = acquire_test(views.handle as usize, PAGE as u64, 4096, first_target, 0);
+        let b = acquire_test(views.handle as usize, PAGE as u64, 4096, second_target, 0);
+        assert!(a != 0 && b != 0);
+        let (early, late) = (first_target.min(second_target), first_target.max(second_target));
+        set_test_fence(Some(early));
+        reap();
+        assert_eq!(ACTIVE.load(Relaxed), 1, "one lease still active");
+        assert_eq!(protect_of(views.first), mem::PAGE_READONLY, "MUST FAIL if view 1 was restored while a lease still holds it");
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY, "MUST FAIL if view 2 was restored while a lease still holds it");
+        set_test_fence(Some(late));
+        reap();
+        assert_eq!(ACTIVE.load(Relaxed), 0);
+        assert_eq!(protect_of(views.first), mem::PAGE_READWRITE, "restored by the last release");
+        assert_eq!(protect_of(views.second), mem::PAGE_READWRITE, "restored by the last release");
+        reset();
+    }
+
+    #[test]
+    fn two_leases_one_page_older_released_first_keeps_the_page_read_only() {
+        two_leases_release_order(5, 7);
+    }
+
+    #[test]
+    fn two_leases_one_page_newer_released_first_keeps_the_page_read_only() {
+        two_leases_release_order(7, 5);
+    }
+
+    /// A title store into a page held by two leases waits for BOTH fences and
+    /// never crashes. MUST FAIL (crash 0xC0000005 or early completion) if the
+    /// handler only knew one of the leases.
+    #[test]
+    fn store_into_a_doubly_leased_page_waits_for_both_fences() {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        install_handler();
+        let views = Views::new();
+        let a = acquire_test(views.handle as usize, PAGE as u64, 4096, 5, 0);
+        let b = acquire_test(views.handle as usize, PAGE as u64, 4096, 7, 0);
+        assert!(a != 0 && b != 0);
+        let (tx, rx) = mpsc::channel();
+        let addr = views.second + 64;
+        let t = std::thread::spawn(move || {
+            // SAFETY: a store into the leased page; the handler resumes it.
+            unsafe { (addr as *mut u8).write_bytes(0x31, 16) };
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "waits for the fences");
+        set_test_fence(Some(5));
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "MUST FAIL if one reached fence let the store through");
+        set_test_fence(Some(7));
+        rx.recv_timeout(Duration::from_secs(5)).expect("completes once both fences are reached");
+        t.join().unwrap();
+        assert_eq!(ACTIVE.load(Relaxed), 0);
+        assert_eq!(BROKEN_LEASES.load(Relaxed), 0);
+        assert_eq!(protect_of(views.second), mem::PAGE_READWRITE);
+        reset();
+    }
+
+    /// A section page left read-only with no lease and no guard (a bookkeeping
+    /// bug): the real handler resumes the store and counts an orphan. MUST FAIL
+    /// (crash) without the safety net; a guarded page is NOT an orphan.
+    #[test]
+    fn orphan_protection_resumes_and_is_counted_but_a_guarded_page_is_not_one() {
+        reset();
+        install_handler();
+        let views = Views::new();
+        let mut old = 0;
+        // SAFETY: our own view.
+        unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READONLY, &mut old) };
+        let addr = views.second + 64;
+        let t = std::thread::spawn(move || {
+            // SAFETY: the safety net restores the page and the store retries.
+            unsafe { (addr as *mut u8).write_bytes(0x21, 16) };
+        });
+        t.join().expect("MUST FAIL if the orphan crashed the store");
+        assert_eq!(ORPHAN_PROTECTIONS.load(Relaxed), 1, "the orphan is counted");
+        assert_eq!(BROKEN_LEASES.load(Relaxed), 1, "and counted as broken");
+        assert_eq!(protect_of(views.second), mem::PAGE_READWRITE);
+        // A page the write watch guards belongs to the write watch.
+        unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READONLY, &mut old) };
+        crate::watch::lease_test_guard(views.second / BLOCK, true);
+        assert!(!resolve(addr), "MUST FAIL if a guarded page were treated as an orphan");
+        assert_eq!(ORPHAN_PROTECTIONS.load(Relaxed), 1);
+        crate::watch::lease_test_guard(views.second / BLOCK, false);
+        unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READWRITE, &mut old) };
+        reset();
+    }
+
+    /// An orphan recovery is a diagnostic failure: the frame's judged samples are
+    /// reported FAILED, never judged-clean. MUST FAIL if they stay judged.
+    #[test]
+    fn an_orphan_makes_the_frames_judged_samples_count_as_failed() {
+        reset();
+        let views = Views::new();
+        CANARY_JUDGED.store(4, Relaxed);
+        CANARY_FAILED.store(1, Relaxed);
+        orphan_restore(views.second);
+        let (_, _, broken, judged, judged_div, failed, orphans) = stats();
+        assert_eq!(orphans, 1);
+        assert!(broken >= 1, "the orphan is also a broken lease");
+        assert_eq!(judged, 0, "MUST FAIL if samples stayed judged-clean");
+        assert_eq!(judged_div, 0);
+        assert_eq!(failed, 5, "the 4 judged + 1 failed are all failed");
+        // A frame with no orphan is untouched.
+        CANARY_JUDGED.store(2, Relaxed);
+        let (_, _, _, judged, _, failed, orphans) = stats();
+        assert_eq!((judged, failed, orphans), (2, 0, 0));
         reset();
     }
 
