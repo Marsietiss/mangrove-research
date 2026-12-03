@@ -20,7 +20,7 @@
 //! stored by one dispatch per copy; the others as a copy each.
 
 use super::*;
-use crate::shadow::Shadow;
+use crate::shadow::{Shadow, arch1_section};
 
 pub(super) fn own() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -201,7 +201,21 @@ pub(super) static STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync:
 struct Copy {
     runs: Vec<(usize, u64, usize)>,
     l0_runs: Vec<(usize, usize)>,
+    sections: Vec<SectionRun>,
     pairs: (u64, u32),
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq))]
+struct SectionRun {
+    at: usize,
+    source: arch1_section::Source,
+    sample: Option<Vec<u8>>,
+}
+
+impl Copy {
+    fn section(&self, at: usize) -> Option<&SectionRun> {
+        self.sections.binary_search_by_key(&at, |run| run.at).ok().map(|i| &self.sections[i])
+    }
 }
 
 /// Where a submission's bytes are taken to.
@@ -255,6 +269,7 @@ pub(super) struct PromptRun {
     pub(super) from: u64,
     pub(super) len: u64,
     pub(super) sample: Option<Vec<u8>>,
+    section: bool,
 }
 
 /// The prompt list's allocator and list, the fence value its last send
@@ -399,10 +414,21 @@ fn prompt_send(
         tracing::warn!(error = %e, "the prompt L0 list could not be recorded or sent (VICTORY_L0_PROMPT); its runs go the deferred way too");
         return false;
     }
+    let mut section_sent = false;
+    for run in runs.iter().filter(|run| run.section) {
+        arch1_section::issued(run.len);
+        section_sent = true;
+    }
+    // ExecuteCommandLists has already accepted the section reads. A failed
+    // Signal must leave an unsatisfied retirement target, and must not
+    // have the deferred list repeat those reads.
+    if section_sent {
+        PROMPT_VALUE.store(value, Ordering::Release);
+    }
     // SAFETY: our queue and fence.
     if let Err(e) = unsafe { queue.Signal(&gear.fence, value) } {
         tracing::warn!(error = %e, "the prompt L0 list's fence could not be signalled (VICTORY_L0_PROMPT)");
-        return false;
+        return section_sent;
     }
     PROMPT_VALUE.store(value, Ordering::Release);
     crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS].fetch_add(1, Ordering::Relaxed);
@@ -512,8 +538,16 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
             let Some(sample) = runs[i].sample.as_ref() else { continue };
             let dest = &bytes[to as usize..to as usize + n as usize];
             compared += 1;
-            if !crate::shadow::prompt_matches(sample, dest) {
+            let matches = if runs[i].section {
+                arch1_section::compare(sample, dest)
+            } else {
+                crate::shadow::prompt_matches(sample, dest)
+            };
+            if !matches {
                 mismatched += 1;
+                if runs[i].section && mismatched <= 4 {
+                    tracing::warn!(at = runs[i].at, len = n, "ARCH1 SECTION canary divergence: GPU destination differs from the staged CPU copy");
+                }
                 if mismatched <= 4 {
                     tracing::warn!(
                         at = runs[i].at,
@@ -629,7 +663,7 @@ fn laid_out<'a>(ranges: &'a [(usize, usize)], at: &mut u64) -> (Copy, Vec<(&'a [
 fn laid_out_with<'a>(
     ranges: &'a [(usize, usize)],
     at: &mut u64,
-    l0: impl Fn(usize, usize) -> bool,
+    mut l0: impl FnMut(usize, usize) -> bool,
 ) -> (Copy, Vec<(&'a [(usize, usize)], usize)>) {
     let mut runs = Vec::new();
     let mut l0_runs = Vec::new();
@@ -660,7 +694,7 @@ fn laid_out_with<'a>(
         piece.1 = pairs as usize + piece.1 * 8;
     }
     *at += (words as u64 * 8).next_multiple_of(16);
-    (Copy { runs, l0_runs, pairs: (pairs, words as u32) }, pieces)
+    (Copy { runs, l0_runs, sections: Vec::new(), pairs: (pairs, words as u32) }, pieces)
 }
 
 /// Takes what `dirty` sends up out of the CPU sides.
@@ -790,14 +824,33 @@ pub(super) fn prepare<'a>(
     // marks a heap gone after the look but before the count below waits here.
     let mut l0_in_layout: Option<L0InLayout> = None;
     for (shadow, ranges) in dirty {
-        if shadow.has_l0_dma() {
+        let private = shadow.has_l0_dma();
+        let section = arch1_section::candidate(shadow);
+        if private || section {
             l0_in_layout.get_or_insert_with(L0InLayout::new);
         }
         // `VICTORY_LOW_L0_DMA`: this copy's large runs may go straight from
         // the title's memory to the card's side (`Shadow::card_l0_dma_allows`).
-        let l0 = |a: usize, b: usize| shadow.card_l0_dma_allows(a, b);
+        let mut sections = Vec::new();
+        let mut l0 = |a: usize, b: usize| {
+            if private && shadow.card_l0_dma_allows(a, b) {
+                return true;
+            }
+            if section && let Some(source) = arch1_section::admit(&host.device, shadow, a, b) {
+                let sample = arch1_section::should_sample().then(|| {
+                    // This is the same staging span the memcpy job would use.
+                    // SAFETY: the live card copy contains the admitted range.
+                    unsafe { std::slice::from_raw_parts(shadow.card_data().add(a), b - a) }.to_vec()
+                });
+                sections.push(SectionRun { at: a, source, sample });
+                return true;
+            }
+            !private && shadow.card_l0_dma_allows(a, b)
+        };
         if one_pass {
-            let (copy, pieces) = laid_out_with(ranges, &mut at, l0);
+            let (mut copy, pieces) = laid_out_with(ranges, &mut at, l0);
+            sections.sort_unstable_by_key(|run| run.at);
+            copy.sections = sections;
             l0_total += copy.l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
             let from = shadow.card_data() as usize;
             laid.extend(pieces.into_iter().map(|(ranges, to)| (from, ranges, to)));
@@ -819,7 +872,8 @@ pub(super) fn prepare<'a>(
             }
         }
         l0_total += l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
-        copies.push(Copy { runs, l0_runs, pairs: (at, words as u32) });
+        sections.sort_unstable_by_key(|run| run.at);
+        copies.push(Copy { runs, l0_runs, sections, pairs: (at, words as u32) });
         at += (words as u64 * 8).next_multiple_of(16);
     }
     if at == 0 && l0_total == 0 {
@@ -924,26 +978,24 @@ impl Own {
             // source offset is `bias + a - off` (not `bias + a`: a per-run
             // heap does not start at the buffer's first byte).
             let direct = deferred_l0(&copy.l0_runs, took[index]);
-            if direct.is_empty() {
-                // Nothing was laid out against the heap (or the prompt list
-                // took them, and copied them once, earlier on the queue).
-            } else if let Some((l0, bias, off)) = shadow.card_l0_dma() {
+            if !direct.is_empty() {
+                let private = shadow.card_l0_dma();
                 for &(a, n) in direct {
                     // SAFETY: live heap-placed buffer over the title memory's
                     // span; the run lies inside that span, whose first byte is
                     // at `bias` in the resource. The heap stays until this
                     // submission's flights finish (`l0_dma_let_go`).
-                    let src = crate::shadow::l0_source_offset(bias, off, a);
-                    unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &l0, src, n as u64) };
+                    if let Some(run) = copy.section(a) {
+                        let source = run.source;
+                        unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &source.buffer(), source.offset, n as u64) };
+                        arch1_section::issued(n as u64);
+                    } else if let Some((l0, bias, off)) = &private {
+                        let src = crate::shadow::l0_source_offset(*bias, *off, a);
+                        unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, l0, src, n as u64) };
+                    } else {
+                        shadow.card_l0_again(&[(a, n)]);
+                    }
                 }
-            } else {
-                // The heap was let go between the layout and this record (a
-                // timed-out let-go, or the run went back to views first).
-                // NEVER a silent skip (P1-2): the runs go into the copy's
-                // changed ranges again, so the next refresh sends them the
-                // CPU way, and it is counted. A legitimate state (S2-REVIEW-1
-                // P2-4), so a counter, not an assertion.
-                shadow.card_l0_again(direct);
             }
             let copied_any = !copy.runs.is_empty() || !copy.l0_runs.is_empty();
             let mut state = (looked(shadow) || copied_any).then_some(dest);
@@ -993,6 +1045,7 @@ impl Own {
         // Every laid-out direct run is in this list now: a let-go may sample
         // the flights (they include this submission, whose STARTED was
         // taken before the layout).
+        drop(prompt);
         if let Some(hold) = &self.l0_in_layout {
             hold.done();
         }
@@ -1016,20 +1069,33 @@ impl Own {
             if copy.l0_runs.is_empty() {
                 continue;
             }
-            let Some((l0, bias, off)) = shadow.card_l0_dma() else { continue };
+            let private = shadow.card_l0_dma();
+            if private.is_none() && copy.sections.is_empty() {
+                continue;
+            }
+            let before = runs.len();
             for &(a, n) in &copy.l0_runs {
-                let from = crate::shadow::l0_source_offset(bias, off, a);
-                let sample = canary.then(|| shadow.l0_prompt_sample(a, n));
+                let (src, from, sample, section) = if let Some(run) = copy.section(a) {
+                    (run.source.buffer(), run.source.offset, run.sample.clone(), true)
+                } else if let Some((l0, bias, off)) = &private {
+                    (l0.clone(), crate::shadow::l0_source_offset(*bias, *off, a),
+                     canary.then(|| shadow.l0_prompt_sample(a, n)), false)
+                } else {
+                    // A partially recordable copy must use the deferred list.
+                    runs.truncate(before);
+                    break;
+                };
                 runs.push(PromptRun {
                     dest: shadow.buffer.clone(),
                     at: a as u64,
-                    src: l0.clone(),
+                    src,
                     from,
                     len: n as u64,
                     sample,
+                    section,
                 });
             }
-            took[index] = true;
+            took[index] = runs.len() != before;
         }
         (runs, took)
     }
@@ -1111,7 +1177,7 @@ mod tests {
                     .collect();
                 let (runs, pairs, pieces, end) = in_three_passes(&ranges, at);
                 let (copy, work) = laid_out(&ranges, &mut at);
-                assert_eq!(copy, super::Copy { runs: runs.clone(), l0_runs: Vec::new(), pairs });
+                assert_eq!(copy, super::Copy { runs: runs.clone(), l0_runs: Vec::new(), sections: Vec::new(), pairs });
                 assert_eq!(copy.runs, runs);
                 assert_eq!(copy.pairs, pairs);
                 let work: Vec<(usize, usize, usize)> = work
@@ -1266,7 +1332,7 @@ mod tests {
             )
         };
         let mut gear = super::PromptGear { fence: fence.clone(), slots: Vec::new(), value: 0, event, readback: None };
-        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None }];
+        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false }];
         let counted = crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
             .load(std::sync::atomic::Ordering::Relaxed);
         let before = gear.value;

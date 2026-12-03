@@ -414,6 +414,9 @@ pub fn title_memory_section(section: usize, bytes: u64, committed: bool) {
 /// The runtime lets go of a section, and of its handle: no view the title
 /// sees is of it any more, and [`beside`]'s view goes.
 pub fn title_memory_section_gone(section: usize) {
+    if crate::shadow::arch1_section::enabled() {
+        crate::shadow::arch1_section::section_gone(section);
+    }
     let whole = {
         let mut v = views_mut();
         let at = v.whole.iter().position(|w| w.0 == section);
@@ -654,6 +657,36 @@ fn cover_in(views: &BTreeMap<usize, (usize, usize, u64)>, at: usize, len: usize)
 /// [`Cover`] of `[at, at + len)` by the title's views as they are now.
 pub(crate) fn cover(at: usize, len: usize) -> Cover {
     cover_in(&views().views, at, len)
+}
+
+pub(crate) fn section_source(at: usize, len: usize) -> (Cover, Option<(u64, bool)>) {
+    let v = views();
+    let cover = cover_in(&v.views, at, len);
+    let section = if let Cover::Run(handle, _) = cover {
+        v.sections.iter().find(|s| s.0 == handle).map(|s| (s.1, s.2))
+    } else {
+        None
+    };
+    (cover, section)
+}
+
+/// Section offsets of every whole view the remapping code may remove or split.
+pub(crate) fn section_views_touched(
+    ranges: impl IntoIterator<Item = (usize, usize)>,
+) -> Vec<(usize, u64, u64)> {
+    let v = views();
+    let mut spans = Vec::new();
+    for (at, len) in ranges {
+        if len == 0 {
+            continue;
+        }
+        let end = at.saturating_add(len);
+        let before = v.views.range(..at).next_back().filter(|(base, view)| *base + view.0 > at);
+        for (_, &(bytes, section, offset)) in before.into_iter().chain(v.views.range(at..end)) {
+            spans.push((section, offset, offset + bytes as u64));
+        }
+    }
+    spans
 }
 
 /// Another address of the title memory `[at, at + len)`, if it is a view of

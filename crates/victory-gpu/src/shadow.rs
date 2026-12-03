@@ -1521,7 +1521,17 @@ pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
 /// ([`l0_heap_register`]); a dead weak (the copy dropped, its heap gone with
 /// it) is pruned on the next let-go. Only heap-bearing copies are here, so the
 /// scan is small.
-static L0_HEAPS: Mutex<Vec<L0HeapReg>> = Mutex::new(Vec::new());
+pub(crate) mod arch1_section;
+
+struct L0HeapRegistry {
+    private: Vec<L0HeapReg>,
+    sections: arch1_section::Cache,
+}
+
+static L0_HEAPS: Mutex<L0HeapRegistry> = Mutex::new(L0HeapRegistry {
+    private: Vec::new(),
+    sections: arch1_section::Cache::new(),
+});
 
 struct L0HeapReg {
     /// Rounded-down first title page the heap locks.
@@ -1541,7 +1551,8 @@ pub(crate) fn l0_heap_register(shadow: &Arc<Shadow>) {
     let he = hs.saturating_add(l0.span_len);
     let start = hs & !(K64 - 1);
     let end = he.next_multiple_of(K64);
-    let mut reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut heaps = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = &mut heaps.private;
     // Bound growth: a copy that dropped took its heap with it; prune the dead
     // weaks when the registry has grown (the let-go prunes too).
     if reg.len() > 4096 {
@@ -1565,7 +1576,7 @@ pub(crate) fn l0_heap_standing_over(at: usize, len: usize) -> bool {
     let rat = at & !(K64 - 1);
     let rend = end.next_multiple_of(K64);
     let reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
-    reg.iter().any(|h| {
+    reg.private.iter().any(|h| {
         h.start < rend && rat < h.end && h.shadow.upgrade().is_some_and(|s| {
             s.card.as_ref().and_then(|c| c.l0_dma.as_ref()).is_some_and(|l0| l0.slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
         })
@@ -2257,7 +2268,8 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     // flights that named them finish.
     let mut marked: Vec<Arc<Shadow>> = Vec::new();
     {
-        let mut reg = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut heaps = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let reg = &mut heaps.private;
         // A copy that dropped took its heap with it: prune the dead weaks.
         reg.retain(|h| h.shadow.strong_count() > 0);
         for h in reg.iter() {
@@ -2284,51 +2296,13 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
     L0_LET_GO[0].fetch_add(1, Ordering::Relaxed);
     let n = marked.len() as u64;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let mut timed_out = false;
-    // (b) Every layout against the heap has been recorded: its flights are
-    // counted below.
-    while L0_IN_LAYOUT.load(Ordering::Acquire) != 0 {
-        if std::time::Instant::now() >= until {
-            timed_out = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    // (b2) `VICTORY_L0_PROMPT`: the prompt lists' own fence. The hold above
-    // says every layout is recorded, so the newest value signalled now covers
-    // every prompt copy that named the heap. Waiting for it keeps the slot
-    // from being taken under a list the card may still run.
-    if !timed_out && l0_prompt() {
-        let target = crate::host::l0_prompt_value();
-        if !wait_prompt(crate::host::l0_prompt_completed, target, until) {
-            timed_out = true;
-        }
-    }
-    // (c) The target is sampled after the layouts, so it includes them.
-    if !timed_out {
-        let (started, _) = crate::host::submissions();
-        let target = let_go_target(started, crate::queue::queued());
-        while !let_go_reached(crate::host::submissions().1, target) {
-            if std::time::Instant::now() >= until {
-                timed_out = true;
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
+    let timed_out = !l0_wait_for_release(until);
     if timed_out {
-        // ARCH1-FIX-5 (user condition 2): the bounded wait did NOT confirm the
-        // fence VALUE covering every flight that used the heap. Do NOT close the
-        // heap (keep the slot: the pages stay locked) and do NOT let the free
-        // through silently. The caller's VirtualFree fails and is counted/warned
-        // ('free blocked by heap', FREE_BLOCKED). A later let-go re-collects the
-        // standing heap and takes it once the card finishes. Never a wake-only
-        // confirmation, never a close under a flight that still reads it.
+        // Keep the slots standing so the title free fails safely and a retry
+        // can collect them once every fence value is confirmed.
         L0_LET_GO[1].fetch_add(1, Ordering::Relaxed);
         tracing::error!(at = format_args!("{at:#x}"), len, n, "L0 DMA: the card did not finish (fence value not reached) before the free; the heaps are KEPT standing and the title's free is BLOCKED (counted), not closed under a flight");
     } else {
-        // The flights that named them are done (confirmed by VALUE): take the
-        // heaps, then the caller's free succeeds.
         let mut taken: Vec<L0Slot> = Vec::new();
         for shadow in &marked {
             if let Some(l0) = shadow.card.as_ref().and_then(|c| c.l0_dma.as_ref())
@@ -2341,6 +2315,32 @@ pub(crate) fn l0_dma_let_go(at: u64, len: u64) -> u64 {
         tracing::info!(at = format_args!("{at:#x}"), len, n, "L0 DMA: heaps let go before the title memory went back to views (VICTORY_LOW_PRIVATE_WATCH)");
     }
     n
+}
+
+/// The FIX-5 layout and fence-value wait shared by private and section imports.
+fn l0_wait_for_release(until: std::time::Instant) -> bool {
+    // (b) Every layout against the heap has been recorded: its flights are
+    // counted below.
+    while L0_IN_LAYOUT.load(Ordering::Acquire) != 0 {
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // (b2) `VICTORY_L0_PROMPT`: the prompt lists' own fence. The hold above
+    // says every layout is recorded, so the newest value signalled now covers
+    // every prompt copy that named the heap. Waiting for it keeps the slot
+    // from being taken under a list the card may still run.
+    if l0_prompt() {
+        let target = crate::host::l0_prompt_value();
+        if !wait_prompt(crate::host::l0_prompt_completed, target, until) {
+            return false;
+        }
+    }
+    // (c) The target is sampled after the layouts, so it includes them.
+    let (started, _) = crate::host::submissions();
+    let target = let_go_target(started, crate::queue::queued());
+    wait_prompt(|| crate::host::submissions().1, target, until)
 }
 
 /// The newest flight [`l0_dma_let_go`] must wait for: every submission begun

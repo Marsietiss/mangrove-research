@@ -212,6 +212,9 @@ pub fn frames_begun() -> u64 {
 #[cfg(windows)]
 pub use inplace::{title_memory_freeing, title_memory_section, title_memory_section_gone, title_memory_view};
 #[cfg(windows)]
+pub use shadow::arch1_section::{enabled as arch1_section_enabled, remapping as arch1_section_remapping,
+    freeing as arch1_section_freeing};
+#[cfg(windows)]
 pub use lazy::title_memory_private;
 #[cfg(windows)]
 pub use wcnoback::{is_write_combined, title_memory_write_combined, title_memory_write_combined_decommitted, title_memory_write_combined_released};
