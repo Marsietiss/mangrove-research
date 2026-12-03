@@ -1,0 +1,18 @@
+# MOD12-REVIEW (REVIEW12, analysis only)
+1. Perf, medians, frames with (0 being made); fps / ms / prep / gpu. env: LOD=LEVELS_ON_DEMAND, PADDING=1 in all.
+| run | env | 5-7k (n) | 7-9.5k (n) |
+|---|---|---|---|
+| 202418 mod11 base | LOD=1 | 19.4/51.7/33.1/11.5 (62) | 16.8/59.5/39.3/12.5 (18) |
+| 213617 mod12c | LOD=1 | 18.0/55.6/32.2/14.4 (54) | 16.0/62.6/36.8/15.8 (57) |
+| 215044 mod12c +POOL_FULLEST | LOD=1 | 15.2/65.6/38.4/15.1 (75) | 15.4/64.8/37.8/14.9 (30) |
+| 221445 mod12c held-mips | LOD=0 | 18.6/53.8/32.7/12.8 (52) | 16.5/60.7/36.7/15.4 (104) |
+| 224306 mod11 held-mips | LOD=0 | 17.5/57.2/33.9/12.7 (64) | 15.5/64.4/38.3/15.4 (68) |
+| 230924 mod12c held-mips (+live land_on_helper) | LOD=0 | 17.0/58.9/37.0/14.7 (132) | 16.2/61.9/37.8/16.4 (117) |
+| 235459 mod12c held-mips | LOD=0 | 19.9/50.3/32.8/10.6 (40) | n=3 only |
+| 002420 held-mips-fast | LOD=0 GUARD_UNWATCHED=1 LAND_ON_HELPER=1 PLACED_ORDER=1 PLACED_FILL_REDIRECT=1 WIDE_CHUNK=8 WAIT_SPIN=50 KEEP_SHOWN=1 | n=4 | 11.7/85.4/41.8/17.3 (15) BAD, 42 samples, likely pre-fix exe |
+| 002818 held-mips-fast | same | 17.4/57.5/33.3/17.2 (66) | 16.9/59.0/33.9/16.7 (34) |
+(223821/223719 mod11 held-mips: too few samples. Cross-run draw mix differs; band medians are +-3 ms noisy.)
+2. Held-mips: VRAM only (13.6->7.5 GB dedicated, textures 7.8->3.4 GB, no re-making per 5 s), fps flat within noise (62.1 vs 60.8 ms; my table 55.6->53.8 / 62.6->60.7). Picture: no blur/flicker note for held-mips itself in WORKBOARD/README (README has no quality section); NO screenshot A/B of texture sharpness found (230924 has shots, not compared). Only flicker note = 00:27 regression (from #280 KEEP_SHOWN checked, not from held-mips); fix is unplayed except 002818.
+3. Default-ON vs mod11 (WORKBOARD, no commits to diff): #294 ACTIVATE_RAYS=1 (untested alone), #374 PLACED_FILL_REDIRECT=1 (only in fast launcher env; untested alone), PAGE_MAP_COALESCE=1 (xmem; untested), #145 AVX2 word_runs, #285 lock-free indirect sigs, #241 differing_cut fix, #283 warm-lib unthrottled + #365 cold cap=1, #249 catch_unwind, #339 dyn pagefile commit, #340 sweep 15 s, #347 cached heap/rtv/dsv, #242 device-removed check, #139 16-way RETIRED + WIDE_THREADS 8, #181 RwLock ExactStore + 256 MiB quarantine, teleport hook + F8 page (all in 235459/002420/002818 builds? exe is 00:27 build, so only 002818 ran everything). Tested in game: only whatever 002818 ran (132 samples, ~1 session) plus 235459 (342 samples, exit 0). Unit tests only for the rest. card_pass_batch/changed_runs/send_one_pass: live-tested 21:47 (user "tentatively preferred", ask_first=1 felt slower -> off). land_on_helper: live A/B 74.1 -> 64.6 ms (cross-phase, 1 run).
+4. NOTHING COMMITTED: git log c824bd8f..HEAD empty; 25 files modified (+3169/-302), uncommitted. Exe victory-mod12-combined-capture.exe 00:27 = WORKBOARD 00:27 final build; no .rs file newer than exe, so exe matches working tree (not any commit). Run 002420 (00:24) predates it.
+5. Recommendation: launcher Play-mod12-combined-held-mips-fast.cmd (002818 ok: 57.5/59.0 ms, gpu 17 ms, best defined stack, flicker fix included). Risk: fast has many stacked unproven switches; 002420 was 85 ms at 7-9.5k. Fallback = Play-mod12-combined-held-mips.cmd (more tested). Before pushing rtx5080/mod12: COMMIT first (tested line only), then ONE ~8 min run of fast on the committed exe: (a) 0 black flicker / blur on textures (screens at same spot vs 213617, LOD=0 vs 1), incl. beach+city; (b) >=60 frame lines at 5-9.5k, ms <= 60 and no 85 ms stalls; (c) dedicated VRAM ~7.5 GB, no device loss/exit!=0; (d) teleport menu opens, F8 safe. If (a) or (b) fails, push mod12-combined-held-mips instead.

@@ -1,0 +1,25 @@
+
+running 1 test
+test zerocopy_merge::tests::max_scratch::max_card_timing_8mib ... on NVIDIA GeForce RTX 5080
+| pass | changed | threads/group | GPU ms best of 5 | wall ms best | dwords written | CAS misses | given up | title right |
+| branch CAS | every dword changed (8 MiB) | 64 | 147.394 | 150.019 | 2097152 | 0 | 0 | true |
+| branch CAS | every dword changed (8 MiB) | 256 | 169.241 | 169.933 | 2097152 | 0 | 0 | true |
+| masked stores | every dword changed (8 MiB) | 64 | 115.804 | 117.425 | 2097152 | 0 | 0 | true |
+| masked stores | every dword changed (8 MiB) | 256 | 173.578 | 175.206 | 2097152 | 0 | 0 | true |
+| branch CAS | 1 dword of 16 changed (0.5 MiB, scattered) | 64 | 4.595 | 4.751 | 131072 | 0 | 0 | true |
+| branch CAS | 1 dword of 16 changed (0.5 MiB, scattered) | 256 | 2.191 | 2.354 | 131072 | 0 | 0 | true |
+| masked stores | 1 dword of 16 changed (0.5 MiB, scattered) | 64 | 0.636 | 0.775 | 131072 | 0 | 0 | true |
+| masked stores | 1 dword of 16 changed (0.5 MiB, scattered) | 256 | 0.672 | 0.830 | 131072 | 0 | 0 | true |
+| branch CAS | 1 dword of 256 changed (32 KiB, scattered) | 64 | 0.311 | 0.435 | 8192 | 0 | 0 | true |
+| branch CAS | 1 dword of 256 changed (32 KiB, scattered) | 256 | 0.290 | 0.394 | 8192 | 0 | 0 | true |
+| masked stores | 1 dword of 256 changed (32 KiB, scattered) | 64 | 0.258 | 0.377 | 8192 | 0 | 0 | true |
+| masked stores | 1 dword of 256 changed (32 KiB, scattered) | 256 | 0.247 | 0.379 | 8192 | 0 | 0 | true |
+| branch CAS | nothing changed (the compare's reads alone) | 64 | 0.158 | 0.274 | 0 | 0 | 0 | true |
+| branch CAS | nothing changed (the compare's reads alone) | 256 | 0.158 | 0.266 | 0 | 0 | 0 | true |
+| masked stores | nothing changed (the compare's reads alone) | 64 | 0.158 | 0.287 | 0 | 0 | 0 | true |
+| masked stores | nothing changed (the compare's reads alone) | 256 | 0.158 | 0.264 | 0 | 0 | 0 | true |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 4.03s
+
+rc 0 wall 4086 ms game-lock-at-end no

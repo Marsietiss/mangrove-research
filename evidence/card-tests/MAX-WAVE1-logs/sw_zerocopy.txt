@@ -1,0 +1,40 @@
+
+running 14 tests
+test host::zerocopy::plan::tests::a_piece_flagged_under_one_of_its_ranges_ran_for_all_of_them ... ok
+test host::zerocopy::plan::tests::a_piece_goes_to_the_card_whole_or_not_at_all ... ok
+test host::zerocopy::plan::tests::a_write_to_the_reference_waits_for_the_landings_claimed ... ok
+test host::zerocopy::plan::tests::parts_that_share_a_block_are_in_separate_waves ... ok
+test host::zerocopy::plan::tests::seven_aliases_are_taken_and_eight_stay_with_the_cpu ... ok
+test host::zerocopy::plan::tests::the_card_and_a_cpu_landing_never_work_on_a_piece_at_once ... ok
+test host::zerocopy::plan::tests::the_counts_are_said_per_frame_and_taken_to_zero ... ok
+test host::zerocopy::plan::tests::the_landing_skips_what_the_card_landed_and_takes_what_it_gave_up ... ok
+test host::zerocopy::plan::tests::the_scope_is_read_and_filters_whole_parts ... ok
+test host::zerocopy::plan::tests::with_the_switch_off_nothing_is_planned_or_opened ... ok
+test host::zerocopy::tests::warp_a_flights_card_landing_is_the_cpu_landing_byte_for_byte ... 
+thread 'host::zerocopy::tests::warp_a_flights_card_landing_is_the_cpu_landing_byte_for_byte' (44960) panicked at crates\victory-gpu\src\host\zerocopy\tests.rs:162:84:
+something for the card
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test host::zerocopy::tests::warp_a_part_the_card_gives_up_stays_with_the_cpu ... 
+thread 'host::zerocopy::tests::warp_a_part_the_card_gives_up_stays_with_the_cpu' (27444) panicked at crates\victory-gpu\src\host\zerocopy\tests.rs:162:84:
+something for the card
+FAILED
+test host::zerocopy::tests::warp_an_unclaimed_card_landing_writes_nothing ... 
+thread 'host::zerocopy::tests::warp_an_unclaimed_card_landing_writes_nothing' (34312) panicked at crates\victory-gpu\src\host\zerocopy\tests.rs:162:84:
+something for the card
+FAILED
+test host::zerocopy::tests::warp_two_copies_of_one_page_land_in_waves ... 
+thread 'host::zerocopy::tests::warp_two_copies_of_one_page_land_in_waves' (24972) panicked at crates\victory-gpu\src\host\zerocopy\tests.rs:162:84:
+something for the card
+FAILED
+
+failures:
+
+failures:
+    host::zerocopy::tests::warp_a_flights_card_landing_is_the_cpu_landing_byte_for_byte
+    host::zerocopy::tests::warp_a_part_the_card_gives_up_stays_with_the_cpu
+    host::zerocopy::tests::warp_an_unclaimed_card_landing_writes_nothing
+    host::zerocopy::tests::warp_two_copies_of_one_page_land_in_waves
+
+test result: FAILED. 10 passed; 4 failed; 0 ignored; 0 measured; 1034 filtered out; finished in 0.65s
+

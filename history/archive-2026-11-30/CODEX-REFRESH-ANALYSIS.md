@@ -1,0 +1,12 @@
+# mod11 refreshes that copy nothing
+- Source: mod11 baseline c824bd8f, logs 201201 and 201653. Medians of 216 and 40 samples with at least 6,000 known-clean visits/frame.
+- 201201: 9,021 buffer visits/frame, 7,818 known clean (87%), 15.35 ms for refreshes. 201653: 7,624 visits, 6,407 known clean (84%), 14.70 ms.
+- The submitter's pre-worker clean check was 0.4 ms/frame in both runs for roughly 1,000 candidates. The hand-out-to-finish window was 13.1/12.4 ms and includes productive work.
+- The telemetry shows 51.3/45.5 ms summed across workers in 1,328/1,261 buffers that copy or ask, plus 8.7/7.15 ms summed in 319/311 textures. Those sums cannot be subtracted from elapsed time to size the worker clean-check cost.
+- Why the visits happen: list steps and heap views supply possibly read ranges. Batch groups them by shadow, and a large flush gives each candidate to a worker before it can call Shadow::nothing_new.
+- The clean check runs before any byte comparison or copy. It checks pending GPU writes, the shadow's copied/ranged stamps, and coverage/dirty pages in the current write-watch journal. A clean result avoids the update.
+- trustno1 #59's texture lock and grouping changes are already in mod11. They do not eliminate the buffer visits. In the earlier mod10 live A/B, refresh_batch was neutral.
+- Candidate: intersect the current watch snapshot's dirty pages with requested ranges in sorted order before worker dispatch. Keep the existing path for incomplete coverage, pending GPU writes, or ranges not yet taken. Rebuild on a fresh ask. A persistent per-shadow dirty bit alone misses these cases.
+- 2 ms at 6,407 clean visits is about 312 ns per visit on the critical path. The 0.4 ms serial pre-check is measured; the worker-only clean-check contribution and same-output cut are still unproven.
+- MOD12's [WIDE_CHUNK](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/126) can reduce atomic hand-outs before a dirty-index patch. It still invokes the clean check for the same requested ranges. A/B it separately to establish how much scheduling cost is recoverable.
+- Synthetic control, current mod12 release diagnostics: 8,192 already-clean ranges under a standing ask took 0.47-0.48 ms serial and 0.30-0.33 ms on helpers (best of 20, view and private memory). That isolated cost is below 2 ms. The busy game can add lock contention and scheduling time that this control does not reproduce.

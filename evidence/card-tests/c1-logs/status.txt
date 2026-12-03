@@ -1,0 +1,4 @@
+card_c1_view64 rc=101 17:38
+card_c1_cost rc=0 17:40
+card_c1_safety rc=0 17:43
+ALL DONE

@@ -1,0 +1,12 @@
+lean/ZeroCopy/Census.lean:274:8: warning: declaration uses `sorry`
+'ZeroCopy.Census.stub_reimpl_equiv' depends on axioms: [propext]
+'ZeroCopy.Census.stub_test_positive' does not depend on any axioms
+'ZeroCopy.Census.stub_test_no_negative' does not depend on any axioms
+'ZeroCopy.Census.stub_open' depends on axioms: [sorryAx]
+'ZeroCopy.Census.stub_hlim' depends on axioms: [propext, pb13_h_lim]
+'ZeroCopy.Census.stub_vacuous' does not depend on any axioms
+'ZeroCopy.Census.stub_vacuous_flag' does not depend on any axioms
+'ZeroCopy.Census.stub_l5_missing_c3_flag' does not depend on any axioms
+'ZeroCopy.Census.contract_l3' depends on axioms: [propext]
+'ZeroCopy.Census.completion_safe_l3' depends on axioms: [propext]
+'ZeroCopy.Census.visibility_l3' depends on axioms: [propext]

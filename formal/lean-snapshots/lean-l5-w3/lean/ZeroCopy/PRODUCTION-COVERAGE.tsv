@@ -1,0 +1,24 @@
+# PRODUCTION COVERAGE @ 9207eb3 (the L5 progress metric: ACTUAL production code covered, NOT theorem count).
+# VERIFICATION CAP: this formalization establishes AT MOST L1-L4. L5 (implementation refinement) and L6 (hardware canaries) are NOT established and are reported OPEN, never implied. Passing L1-L4 is a meaningful achievement but is NOT a verified implementation. L5 progress is measured by ACTUAL PRODUCTION CODE covered (PRODUCTION-COVERAGE.tsv), NOT by theorem count.
+# Code-side levels are NOT the model's kernel L1-L4. (d)=L5, (c)=L4-code(stated alpha),
+# (b) w/ must-fail=L3-code(test mutation), (a)=INSPECTED. C1-C4 are the four L5 conditions.
+# HEADLINE: production lines covered at L5 = 0; at (c) stated alpha = 0; no refinement proof exists.
+name	file	lines	approx_lines	rule	evidence	must_fail	test	corr_match	model_thm	highest_level	C1	C2	C3	C4	L5
+l0_span_allowed	crates/victory-gpu/src/shadow.rs	1370-1372	3	PB-14	(b)	YES	l0_dma_refuses_spans_outside_the_32_bit_reservation (13147)	EXACT(code<->contract PB-14)	Lean architectural spec over unbounded Nat; u64 overflow = Verus refinement obligation (OPEN)	L3-code(test mutation, NOT kernel L3)	YES	NO	NO	NO	NO
+try_open_low_l0_dma	crates/victory-gpu/src/shadow.rs	1359-1368	10	PB-14/15	(a)	NA	-	PARTIAL(caller guard inherits the predicate)	NONE	INSPECTED(pre-ladder)	YES	NO	NO	NO	NO
+l0_run_allowed	crates/victory-gpu/src/shadow.rs	1625-1646	22	PB-15	(b)	YES	l0_dma_refuses_anything_a_shader_writes (13161); l0_run_allowed_refuses_a_run_outside_the_opened_span (13662)	PARTIAL(PB-18-legal conjunct not enforced by default)	NONE(PB-15 architectural spec expressible over Nat)	L3-code(test mutation, NOT kernel L3)	YES	NO	NO	NO	NO
+range_is_gpu_readonly	crates/victory-gpu/src/shadow.rs	1694-1705	12	PB-15	(b)	UNKNOWN	range_is_gpu_readonly_reads_the_titles_protection (13211)	PARTIAL	NONE	L3-code?(must-fail unconfirmed)	YES	NO	NO	NO	NO
+buffer_has_gpu_ro	crates/victory-gpu/src/shadow.rs	1711-1713	3	PB-15	(a)	NA	-	PARTIAL	NONE	INSPECTED(pre-ladder)	YES	NO	NO	NO	NO
+l0_epoch_class	crates/victory-gpu/src/shadow.rs	1663-1670	8	PB-18	(a)	NA	-	PARTIAL(optional gate, default off)	ContractAccepts	INSPECTED(pre-ladder)	YES	NO	NO	NO	NO
+l0_epoch_permits	crates/victory-gpu/src/shadow.rs	1685-1687	3	PB-18	(b)	UNKNOWN	pure-for-test predicate (test name not resolved)	PARTIAL	CompletionSafeL	L3-code?(must-fail unconfirmed)	YES	NO	NO	NO	NO
+private_whole	crates/victory-gpu/src/inplace.rs	737-747	11	PB-6	(b)	YES	private_whole_over_two_adjacent_private_runs (1574); warp_opens_a_heap_over_two_adjacent_private_runs (1625)	PARTIAL(abstract Alloc vs VirtualQuery)	pb6_inside_ok/pb6_crossing_refused	L3-code(test mutation, NOT kernel L3)	YES	NO	NO	NO	NO
+write_watch_probe	crates/victory-gpu/src/inplace.rs	776-799	24	PB-13/16	(a)	NA	-	PARTIAL	pb13_model_dma_dirty	INSPECTED(pre-ladder)	YES	NO	NO	NO	NO
+place_part	crates/victory-gpu/src/inplace.rs	120-?	UNKNOWN	PB-6	(a)	NA	-	PARTIAL	pb6_inside_ok/pb6_crossing_refused	INSPECTED(pre-ladder)	YES	NO	NO	NO	NO
+# AGGREGATE approx production lines by highest code-side level (enumerated functions only):
+#   INSPECTED(pre-ladder): 45 lines
+#   L3-code(test mutation, NOT kernel L3): 36 lines
+#   L3-code?(must-fail unconfirmed): 15 lines
+#   L5: 0 lines (no machine-checked refinement of any actual production function)
+#   L4-code (c, stated alpha): 0 lines (no abstraction function defined yet; L5-W2 owes it)
+# NOT ENUMERATED: the rest of the codebase is UNKNOWN (this census inspected the P1/P4/P6 priority
+#   functions in shadow.rs/inplace.rs only). P2 PB-3, P3 PB-4, P5 PB-7/8 Rust sites UNKNOWN (L5-W1 map owes them).

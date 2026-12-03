@@ -1,0 +1,88 @@
+
+running 1 test
+test zerocopy_merge::tests::max_scratch::max_card_timing_8mib ... on NVIDIA GeForce RTX 5080
+| pass | dispatch | reference in | changed | GPU ms best of 5 | wall ms best | dwords written | CAS misses | given up | title right |
+| branch CAS | 1 group a piece, 64 threads loop | the PC's memory | every dword (8 MiB) | 150.093 | 151.325 | 2097152 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the card's memory | every dword (8 MiB) | 62.413 | 62.904 | 2097152 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the PC's memory | every dword (8 MiB) | 164.035 | 164.914 | 2097152 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the card's memory | every dword (8 MiB) | 79.882 | 80.445 | 2097152 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the PC's memory | every dword (8 MiB) | 121.503 | 122.640 | 2097152 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the card's memory | every dword (8 MiB) | 78.796 | 79.322 | 2097152 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the PC's memory | every dword (8 MiB) | 174.746 | 175.934 | 2097152 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the card's memory | every dword (8 MiB) | 94.314 | 95.018 | 2097152 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the PC's memory | every dword (8 MiB) | 176.368 | 177.452 | 2097152 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the card's memory | every dword (8 MiB) | 92.426 | 92.618 | 2097152 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the PC's memory | every dword (8 MiB) | 22.767 | 23.138 | 2097152 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the card's memory | every dword (8 MiB) | 22.402 | 22.635 | 2097152 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the PC's memory | every dword (8 MiB) | 152.403 | 153.182 | 2097152 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the card's memory | every dword (8 MiB) | 64.994 | 65.474 | 2097152 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the PC's memory | every dword (8 MiB) | 0.439 | 0.541 | 2097152 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the card's memory | every dword (8 MiB) | 0.159 | 0.243 | 2097152 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 13.590 | 14.157 | 262144 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 7.302 | 7.765 | 262144 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 14.870 | 15.399 | 262144 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 7.270 | 7.842 | 262144 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 11.140 | 11.693 | 262144 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 10.057 | 10.575 | 262144 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 13.011 | 13.401 | 262144 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 11.009 | 11.180 | 262144 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 17.254 | 17.426 | 262144 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 10.753 | 10.955 | 262144 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 2.697 | 2.871 | 262144 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 2.660 | 2.820 | 262144 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 5.289 | 5.437 | 262144 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 3.592 | 3.983 | 262144 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the PC's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 0.185 | 0.296 | 262144 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the card's memory | every dword of 1 piece in 8 (1 MiB, in runs of 64 KiB) | 0.022 | 0.114 | 262144 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the PC's memory | 1 dword of 16 (0.5 MiB) | 4.619 | 4.939 | 131072 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the card's memory | 1 dword of 16 (0.5 MiB) | 3.653 | 3.777 | 131072 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the PC's memory | 1 dword of 16 (0.5 MiB) | 2.303 | 2.458 | 131072 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the card's memory | 1 dword of 16 (0.5 MiB) | 1.969 | 2.077 | 131072 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the PC's memory | 1 dword of 16 (0.5 MiB) | 0.630 | 0.751 | 131072 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the card's memory | 1 dword of 16 (0.5 MiB) | 0.315 | 0.409 | 131072 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the PC's memory | 1 dword of 16 (0.5 MiB) | 0.671 | 0.789 | 131072 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the card's memory | 1 dword of 16 (0.5 MiB) | 0.317 | 0.408 | 131072 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the PC's memory | 1 dword of 16 (0.5 MiB) | 5.620 | 5.755 | 131072 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the card's memory | 1 dword of 16 (0.5 MiB) | 5.445 | 5.814 | 131072 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the PC's memory | 1 dword of 16 (0.5 MiB) | 22.696 | 22.970 | 131072 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the card's memory | 1 dword of 16 (0.5 MiB) | 22.772 | 23.178 | 131072 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the PC's memory | 1 dword of 16 (0.5 MiB) | 5.921 | 6.190 | 131072 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the card's memory | 1 dword of 16 (0.5 MiB) | 5.667 | 5.838 | 131072 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the PC's memory | 1 dword of 16 (0.5 MiB) | 0.657 | 0.774 | 131072 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the card's memory | 1 dword of 16 (0.5 MiB) | 0.285 | 0.380 | 131072 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the PC's memory | 1 dword of 256 (32 KiB) | 0.325 | 0.448 | 8192 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the card's memory | 1 dword of 256 (32 KiB) | 0.185 | 0.281 | 8192 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the PC's memory | 1 dword of 256 (32 KiB) | 0.299 | 0.415 | 8192 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the card's memory | 1 dword of 256 (32 KiB) | 0.141 | 0.232 | 8192 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the PC's memory | 1 dword of 256 (32 KiB) | 0.261 | 0.385 | 8192 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the card's memory | 1 dword of 256 (32 KiB) | 0.110 | 0.201 | 8192 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the PC's memory | 1 dword of 256 (32 KiB) | 0.248 | 0.353 | 8192 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the card's memory | 1 dword of 256 (32 KiB) | 0.108 | 0.202 | 8192 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the PC's memory | 1 dword of 256 (32 KiB) | 5.677 | 5.853 | 8192 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the card's memory | 1 dword of 256 (32 KiB) | 5.368 | 5.795 | 8192 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the PC's memory | 1 dword of 256 (32 KiB) | 5.375 | 5.550 | 8192 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the card's memory | 1 dword of 256 (32 KiB) | 5.280 | 5.428 | 8192 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the PC's memory | 1 dword of 256 (32 KiB) | 5.426 | 5.601 | 8192 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the card's memory | 1 dword of 256 (32 KiB) | 5.388 | 5.504 | 8192 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the PC's memory | 1 dword of 256 (32 KiB) | 0.202 | 0.313 | 8192 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the card's memory | 1 dword of 256 (32 KiB) | 0.034 | 0.139 | 8192 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the PC's memory | nothing | 0.158 | 0.303 | 0 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 64 threads loop | the card's memory | nothing | 0.016 | 0.142 | 0 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the PC's memory | nothing | 0.158 | 0.273 | 0 | 0 | 0 | true |
+| branch CAS | 1 group a piece, 256 threads loop | the card's memory | nothing | 0.008 | 0.111 | 0 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the PC's memory | nothing | 0.158 | 0.298 | 0 | 0 | 0 | true |
+| masked stores | 1 group a piece, 64 threads loop | the card's memory | nothing | 0.016 | 0.105 | 0 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the PC's memory | nothing | 0.158 | 0.278 | 0 | 0 | 0 | true |
+| masked stores | 1 group a piece, 256 threads loop | the card's memory | nothing | 0.008 | 0.137 | 0 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the PC's memory | nothing | 0.158 | 0.286 | 0 | 0 | 0 | true |
+| masked stores | 64 groups a piece, 1 thread per 16 B | the card's memory | nothing | 0.007 | 0.101 | 0 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the PC's memory | nothing | 0.158 | 0.272 | 0 | 0 | 0 | true |
+| masked stores, one thread per dword | 256 groups a piece, 1 thread per dword | the card's memory | nothing | 0.018 | 0.102 | 0 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the PC's memory | nothing | 0.158 | 0.262 | 0 | 0 | 0 | true |
+| masked stores, 16 B all changed as one store | 64 groups a piece, 1 thread per 16 B | the card's memory | nothing | 0.007 | 0.120 | 0 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the PC's memory | nothing | 0.158 | 0.250 | 0 | 0 | 0 | true |
+| masked stores, one thread per dword, bitmap and counts in the card's memory | 256 groups a piece, 1 thread per dword | the card's memory | nothing | 0.018 | 0.107 | 0 | 0 | 0 | true |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 10.95s
+

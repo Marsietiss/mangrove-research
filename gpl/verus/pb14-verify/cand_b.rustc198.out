@@ -1,0 +1,22 @@
+﻿rustc : warning: constant `L0_DMA_MIN` is never used
+At line:1 char:623
++ ... g OFF ==="; rustc +1.98.1-x86_64-pc-windows-msvc --edition 2024 --cra ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: consta...` is never used:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  --> cand_b.rs:23:18
+   |
+23 | pub(crate) const L0_DMA_MIN: u64 = 16 << 20;
+   |                  ^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `l0_span_allowed` is never used
+  --> cand_b.rs:28:15
+   |
+28 | pub(crate) fn l0_span_allowed(start: u64, len: u64) -> bool {
+   |               ^^^^^^^^^^^^^^^
+
+warning: 2 warnings emitted
+

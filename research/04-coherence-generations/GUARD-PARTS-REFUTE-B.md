@@ -1,0 +1,112 @@
+# GUARD-PARTS-REFUTE-B: independent refute of WRITER-HOOKS-DESIGN-2 (cost, evidence, and whether the tests can fail)
+
+Review sub-agent, 2026-12-03 ~16:50 PC clock. Read-only: no cargo, no game, no commit, no edit outside this note and one WORKBOARD line.
+Lens: COST, EVIDENCE, and whether the TESTS CAN FAIL. I did not write the design and was not told what its author hopes.
+Read: CONDUCTOR.md (refuter questions, reachability, vacuous zero), CLAUDE.md, WRITER-HOOKS-DESIGN-2.md, REFRESH-WHY-1.md, REFRESH-WHO-1.md, REFRESH-CAUSE-1.md, COPY-TIME-1.md, CONTRIB-APPLY-1.md, and the cited logs. Code read at `build-count-batch` HEAD `684102ee1` (clean), every `file:line` re-read there, not from the graph snapshot.
+Sources used: code directly (`watch.rs`, `shadow.rs`, `lazy.rs`); logs `rel045-dev2-check/{cause-class,cause-ms,cause-off,refresh-why,refresh-ms,count-road}/bvh-runs/20261203-*`; `graphify` not needed for this lens because every cited site was read in the worktree (the graph snapshot is not the head). Kit: not re-walked, the design's contract map is the other refuter's lens; I checked only that the mechanism sites exist and are reached. Exa: not used (MCP down per AGENTS.md, no web fact needed for cost or evidence).
+
+Labels: **MEASURED** = our run/log, quoted; **CODE** = file:line at `684102ee1`; **ARITH** = arithmetic on the design's own figures; **GUESS** = mine, flagged.
+
+## VERDICT: BUILD THE COUNT ONLY
+
+S0 (count) and S1 (the OS probe) are worth building, with the S0 instrument changed as in P1-3. Do NOT build S2 to S5 (the mask, the per-part open, part notes, per-part cover) before (a) the two P0s below are answered in the text, (b) the stage-0 split, the writers' census and the prep_split run have been read, and (c) the S0 count has been taken at the FAULT, not at the judge. The design's own economy says the behaviour stages are near a per-block break-even (P1-4): the saving is mostly helper-thread copy time (0.0156 us/KiB on the submitting thread) while each extra fault is paid on a title thread (8 to 14.5 us). The measured facts do not yet show the sparse-dominance the design needs, and the S0 instrument as designed cannot show it.
+
+## P0 findings (a missed write, answer in the text before any behaviour stage)
+
+### P0-1. `protected` stops meaning "all 16 parts read-only", and `protect_alias`'s early return then marks the other view clean over a writable part (lost write on the alias path, exactly the 11.60 MB bucket)
+
+The design keeps a per-part opened block in `g.protected`/`PROTECTED` (design 5.2, "KEEP it in `protected`/`PROTECTED`"). Today `g.protected.contains(block)` means "all 64 KiB read-only by our hand", and `protect_alias` (CODE watch.rs:5653) uses it as a short-circuit:
+
+```
+if g.protected.contains(block) {
+    return !unsole(block) && !armed_with_aliases(g, block);   // no VirtualProtect at all
+}
+```
+
+The measured path is exactly this alias. With the launcher's defaults (`VICTORY_MAP_DECOUPLE=3`, `VICTORY_GUARD_OUTSIDE=1`, `VICTORY_ALIAS_PROTECT_UNLOCKED=1`, all present in run 123403's `env.txt`), the CPU-view faults take `open_aliased_note` (CODE watch.rs:6594, one-view branch, `opened = [block]`) and then `open_alone_finish` (CODE :6152). `open_aliased_note` clears `clean` and `PUBLISHED` on the other (GPU) view at :6627-:6628. Under the design:
+
+1. Title store faults on the CPU view (0x100000000). Per-part open makes one 4 KiB writable, keeps the block in `protected`.
+2. The GPU-view copy asks. `guard` sees the GPU block not clean (clean removed at :6627) and protected, so it calls `cover` (:5062) -> `protect_alias(g, cpu_block)`.
+3. `protect_alias`'s first branch returns **true** without any protection change because the CPU block is still in `protected`. The opened 4 KiB stays PAGE_READWRITE.
+4. `cover` returns all covered, `guard` does `g.clean.insert(gpu_block)` (:5064). The GPU block is now clean and is never reported again.
+5. The CPU view is never asked (CONTRIB-APPLY-1 row 2: 0 asks/frame). The CPU 4 KiB is writable, so later title stores into it do not fault. No refresh re-reads it. Stale copy on the card, MEM-A16 / CP-A25.
+
+This is not covered by the design's risks 1 to 9: risk 2 is about re-covering before the take, risk 3 about propagation; neither names `protected` no longer implying read-only, and 5.2 explicitly says to keep the block-level protocol "EXACTLY as today".
+Smallest fix (either): (a) keep the block in `protected` and make every "protected => covered/clean" site consult the mask, so `protect_alias` re-protects the open parts (or returns false and refuses) before the other view is marked clean; or (b) remove the block from `protected` on a per-part open (as `unguard` does today) and let the existing whole-block `protect_alias` re-protect it, which is safe but gives up the per-part cover saving. Name every site that treats `g.protected` as read-only.
+Must-fail: `parts_a_covered_alias_has_no_writable_part`. Drive a CPU-view part fault, ask the GPU view, then assert (1) the CPU part is PAGE_READONLY after the cover, (2) a subsequent CPU store faults and its part is re-read on the GPU view. If (1) is skipped the test fails.
+
+### P0-2. The per-part open and the alias propagation must clear `PUBLISHED` and `SOLE`, or the `published` shortcut answers from the journal and skips the guard
+
+Every opening today clears more than `clean`: `unguard` clears `PUBLISHED` and `SOLE` (CODE :6943-:6947), `open_alone_note` clears `PUBLISHED` (:6079), `open_aliased_note` clears `PUBLISHED` on every view (:6628, :6649). The design 5.2/5.4 names only `clean` (and, for the other view, "its other 15 parts stay clean").
+
+`writes_with`'s first path is (CODE :2130):
+```
+if guarded && published(start, end) { return Some(journal_now(first, last)); }
+```
+`published()` (:3232) reads `PUBLISHED.all(first,last)` only; it does not look at `clean` or at the mask. If the alias propagation leaves `PUBLISHED` set on the GPU block, then every subsequent GPU-view asking whose range is all-published returns the journal answer without calling `guard`, so the mask is never reported and the part is never re-read. The journal was not told of the fault (the fault handler notes `Guards::opened`, not the journal), so this is a lost write on the same alias path.
+The design must list the exact bits a per-part open and a per-part alias propagation clear (`clean`, `PUBLISHED`, `SOLE`, and `protected` per P0-1), and risk 3's must-fail must assert the GPU view is not answered by the shortcut (set `PUBLISHED` on the GPU block, fault the CPU part, ask, assert the part is taken). Note: `open_aliased_note`'s existing test-side clears make this likely to be caught at build time, but as written the design text licenses dropping them.
+
+## P1 findings
+
+### P1-1. The design names the wrong open site for the configuration it measured (reachability rule)
+The reachability bullet says "per-part open = `on_write` watch.rs:8210 path", and 3 names `open` (:5855) and `unguard` (:6933). With the measured launcher defaults (`MAP_DECOUPLE=3`, `GUARD_OUTSIDE=1`), `split` is true and the CPU-view faults are aliased (`g.aliased` set by `protect_alias`), so `open_alone_here` is false (:6061, `!g.aliased`) and the fault takes `open_aliased_note` (:6594) + `open_alone_finish` (:6152). Non-aliased faults take `open_alone_note` (:6068) + `open_alone_finish`. `open`/`unguard` are the locked fallback. Per-part must be implemented in all of these (`unguard`, `open_alone_note`, `open_alone_finish`, `open_unlocked`, and the one-view branch of `open_aliased_note`), and the reachability table must list `MAP_DECOUPLE=3`, `GUARD_OUTSIDE=1`, `ALIAS_PROTECT_UNLOCKED=1` (launcher) as they do for the other switches. Add a test that the per-part branch is reached with those defaults (the existing `test_open_unlocked_here` pattern can drive it).
+
+### P1-2. The prize rate is taken from a census-arm run, and the same bucket is 1.75x different between the two cited runs
+The design says "Census-arm ms are NEVER credited (the instrument costs 5.6-13.4 ms/frame); proportions only. Timing comes from census-OFF runs" (1), then derives the prize as 29.17 MB x 0.149 ms/MB = 4.35 ms. 0.149 = 4.43 / 29.7, and 4.43 ms for guard-no-write is in run **122744, which has `VICTORY_READ_CENSUS=1`** (its `env.txt`; sampled final window: guard-no-write 30.07 MB, 336 reads, **4.429 ms**; all causes 65.22 MB, **8.070 ms**, 0.969 submitting). The bytes (2.56 + 11.60 + 15.01) are from run **123403, census + class**, whose final window measures the same bucket at 29.29 MB, 342 reads, **2.490 ms** (7.3 us/read, **0.085 ms/MB**; guard title 5.76 MB, 52 reads, 0.904 ms; all causes 5.559 ms summed, 0.732 submitting). Same scene, same exe family, same ~86 KB average read: the per-cause time differs by 1.75x between the two arms. The class arm's run-cut timing is the one that times exactly the guard-cause runs (`copy_now` cuts by cause); the census-only figure smears neighbouring causes into the tag. Using the run the bytes come from: 29.17 x 0.085 = **~2.5 ms summed**, not 4.35; direct ~0.3 ms, not 0.47. The design must reconcile the two runs or use the lower figure, and must not credit a census-arm rate after saying census ms are not credited.
+
+### P1-3. S0 counts CHANGED parts (the judge), not WRITTEN parts (the fault): it flatters both the prize and the cost, and cannot set `k`
+The S0 histogram is "the number of distinct 4 KiB parts the judge found CHANGED" per guarded block reported. A same-value store to a read-only page **faults** (protection does not care about the value; `titlewrite::store` tells same-value on purpose, titlewrite.rs:503) and is part of (a) the fault multiplier the escalation must bound, and (b) the mask's re-read window, but it changes no byte, so the judge cannot see it. Consequences:
+- Prize side: S0 under-counts written parts, so it over-states the 16x shrink (the predicted re-read is d_written x 4 KiB, not d_changed x 4 KiB).
+- Cost side: S0 under-counts faults, so it under-states the multiplier and cannot set the fault budget `k`.
+- The dangerous zero: a block with 0 changed parts prints 0 and looks maximally sparse, while it may have been written (and faulted) in one or more parts with the same value. That is the CONDUCTOR vacuous-zero class: zero events vs zero observation.
+Fix: in the count arm, histogram **distinct faulting 4 KiB addresses per block per rest window**, in the handler (`at` is exact, CODE :8089; the writers' census already hooks this point), and print it beside the changed-parts histogram. Positive control: a planted same-value store must appear in the fault histogram (and must not be counted as a changed part), or the run is VOID. Then `k` is set by faults per block, which is what the escalation counts.
+
+### P1-4. The per-block economics are near break-even, and "dense blocks stay ~1 fault, no worse than today" is wrong as stated
+From the design's own figures (ARITH): 0.149 ms/MB = 0.1455 us/KiB thread-summed; 0.016 ms/MB = 0.0156 us/KiB submitting-thread direct. A 64 KiB re-read avoided saves ~9.3 us thread-summed (~1.0 us direct); 60 KiB (one part written) saves ~8.7 us (~0.94 us direct). One extra fault costs ~14.5 us (2.701 ms / 186, 060128; see P2-2 for the counter overhead) on the title thread that took it.
+- d = 1 part written per block: 0 extra faults, ~8.7 us/block thread-summed saved, ~0.9 us direct. The only clearly positive case.
+- d >= 2 with k = 2: one extra fault (~14.5 us title-thread) against ~8.1 us thread-summed copy saving. Net negative unless the copy saving is on the critical path (the prep_split question). At the class-arm rate the copy saving is ~4.6 us, worse.
+- Escalation costs up to `k` faults per dense block per window, not 1: the k-th fault does the whole open, but the first k-1 are still paid, and the mask saves nothing on the whole re-read. The correct bound (k-1) x dense blocks appears later in 5, but 5's summary ("dense leaf stays ~1 fault + WHOLE, no loss"), 7's reason 4, and the WORKBOARD line all say ~1 fault. Fix the text; state the break-even explicitly; gate S2+ on prep_split showing the saved helper time is waited on. The design already says the ms is not credited in fps; it should also say the thread-summed prize is the wrong denominator for a title-thread cost.
+
+### P1-5. No must-fail for the escalation (the cost bound has no failing test)
+Risks 1 to 9 all have plants, and by inspection each plant fails the named test (the assertions target the observable: part read, mask bit, WHOLE note, refusal, same-value mark). The escalation, which is the one thing that keeps the design from a 11 to 21 ms loss, has none. Add `parts_a_dense_block_escalates_and_stops_faulting`: with k=2, 5 stores to 5 parts of one block within the window; assert at most 2 faults, the block is opened whole, the mask is cleared atomically, and it is noted WHOLE. Without it, an escalation that resets its count at each asking passes every data-loss test and multiplies the fault cost.
+
+### P1-6. 40% of the prize (11.60 MB) rests on an attribution that is built but not run, and the recommendation precedes it
+The 11.60 MB "another view / mapping change" mixes CPU-view alias writes with `title_memory_changed` mappings; a mapping change has no finer signal and must stay whole (design 1, 9). The stage-0 split (`fd2a8142a`) separates them and is PENDING. The design recommends building the mask first and stacks the split as an S0 companion. Fix: run the split (and the writers' census) before S2; state the prize with the mapping share removed; the "build mask first" order should follow that run, not precede it.
+
+## P2 findings
+
+- P2-1. "The guard asking (4.95 ms wall, 060128) and alias armings (~2 ms) also thin because fewer blocks stay not-clean" (5, Cost) is unsupported. Per-part keeps every block with a written part not clean until its cover, and 5.5 keeps rest per block, so the reported set and the walk are the same size. What does change is the protection volume: a block kept in `protected` makes `protect_alias`'s early return skip a change, but then the open parts must be re-protected explicitly (P0-1), which the design does not cost. Remove the thinning claim or measure it.
+- P2-2. The 14.5 us fault cost is from run 060128, which ran `VICTORY_BLOCK_COUNT=1`; the handler wall (2.701 ms) includes the counter's per-fault work (block count self 1.5 to 1.9 ms/frame, log line `block-count per frame ... self 1.933 ms`). The true marginal cost is likely 8 to 12 us. The design uses 14.5, which is conservative for the cost but should be labelled an upper bound and, if possible, re-measured with the counter off.
+- P2-3. "GUARD_REST=17000 was judged WORSE (board line ~898)" cites `THIN_THREADS=12 + GUARD_REST=17000` in one arm (WORKBOARD 898), so REST alone is not isolated. Either re-label as a combined arm or drop the support.
+- P2-4. The `check` arm's whole-block shadow byte-compare is uncosted: a 64 KiB shadow per reported block (200 to 400/frame = 13 to 26 MB of shadow traffic) plus the compare. It is a diagnostic, but its ms are as uncreditable as the census arm's; the S6 timing A/B must run with `check` off and the run must say so.
+- P2-5. One scene: the bytes are the still view (123403/122744), the fault cost is the road scene (060128, 5401 draws); there is no moving-scene count. The loss case (dense writes) is exactly what a moving scene has. S6 names a moving scene, which is right; the S0/fault census should be read in one too, and the active-camera failure that voided the last split arm (board 16:4x, idle cinematic camera) applies to any still-view plan.
+- P2-6. 0.149 ms/MB is an average, not a marginal per-byte rate; the log's `(u us/read, v ms/MB)` are both totals, not fixed and per-byte. At 7.3 to 17.4 us/read for ~50 to 90 KB, the per-byte part dominates, so the average is a usable proxy, but the design's claim that these "separate the fixed per-read cost from the per-byte cost" is wrong. Keep the upper-bound label.
+- P2-7. The `pages_of` fallback for a non-K64-aligned view (empty -> whole) is stated but no test is named. Minor, add one to S1 or S2.
+- P2-8. The design's must-fail table for risks 1 to 9 is otherwise well formed and each plant fails its named test; the S0 "NOT REACHED" rule and the check arm's "no CAUGHT is VOID" rule match the vacuous-zero standard. Could not break those.
+
+## Direct answers to the review questions
+
+1. **Is the prize derived correctly?** The byte sum is: final line of 123403, `[64 KiB mark only, both proxies, by source: ...]` = fault 2.56 + another-view 11.60 + REST 15.01 = 29.17 MB (verified against the log line). The multiplication is arithmetically right (29.17 x 0.149 = 4.35; 29.17 x 0.016 = 0.47). But the rate is from a different, census-arm run and the same bucket measures 1.75x lower in the run the bytes come from; the honest figure from the cited bytes' run is ~2.5 ms summed, ~0.3 ms direct (P1-2). It is a ceiling, not a measurement.
+2. **Is any of it on the frame's critical path?** Directly, at most the submitting-thread share: 0.732 of 5.559 ms in 123403 (13%), 0.969 of 8.070 in 122744 (12%), matching the design's 11%. So ~0.3 to 0.47 ms direct, and that is a proportional assumption, not measured per cause. The frame line's `copies` is 11.62 ms on the submitting thread with 10.89 ms "outside the timed refresh reads" (journal askings, lookups, waits, fanned-out walls), so the helper copy time may or may not be waited on. `prep_split` (3391a11b1) answers it; until then no frame-rate claim. The design says this; the recommendation should wait for it.
+3. **What does each extra 4 KiB fault cost on the title thread?** 2.701 ms / 186 = 14.5 us measured (060128, road, counter on; upper bound); likely 8 to 12 us without the counter. This is paid where the title writes, so it counts 1:1 against frame time, unlike the helper copy saving.
+4. **Under which write patterns does the design lose ms vs today?** Any block written in 2 or more distinct 4 KiB parts within one rest window, at the measured fault cost and the copy rate (P1-4): the extra fault (~8 to 14.5 us) exceeds the copy saving at that block (~4 to 8 us thread-summed, ~0.5 to 1 us direct). d = 1 is the only clearly positive case, and even it is ~0.9 us/block direct. The design's sparse-dominance assumption is the whole bet; it is U_Lim until counted at the fault.
+5. **Is the escalation threshold justified by data?** No. k = 2 to 4 is a GUESS. The S0 histogram as designed (changed parts) cannot set k, because the faults are driven by written (including same-value) parts (P1-3). No data yet.
+6. **Can S0 show the prize is NOT there?** Partly. A dense changed-parts histogram, or a NOT REACHED line, is a valid negative. The positive case is not trustworthy: a sparse changed histogram can coexist with a dense written history (same-value writes), which is the cost trap, and there is no positive control that fires on a same-value store. Add the fault histogram and its control (P1-3).
+7. **Would each must-fail pass if the claim were false?** The data-loss must-fails for risks 1 to 9 are well formed by inspection. Missing: the escalation bound (P1-5), the `PUBLISHED`/`SOLE` clear (P0-2, partly caught by risk 3), the `protected` no longer read-only invariant (P0-1, risk 2/3 may catch it in the build but the text does not name it), the per-part branch under the launcher defaults (P1-1), and the S0 same-value control (P1-3).
+8. **What is only measured in one scene/run?** Everything: still view for the split and the bytes, road for the fault cost, no moving scene, one card and driver. The dense-write loss case is most likely in a moving scene, which is not counted.
+9. **Is the mechanism reachable on the configuration measured?** The 29 MB are all marked in the guard machinery the design changes, so the mechanism is reachable in principle. But the design's named open sites (`open`, `unguard`, :8210/:6964) are not the sites the launcher's defaults reach (`open_aliased_note` + `open_alone_finish`); the reachability table is wrong as written (P1-1). The alias half of the attribution is U_Lim until the split runs (P1-6).
+
+## What I tried and could not break
+- **The byte arithmetic**: 2.56 + 11.60 + 15.01 = 29.17, matching the final-line by-source bracket of 123403; the changed bytes (2.70 + 3.19) are correctly excluded because the mask still reads the written (hence changed) parts. Holds.
+- **The journal part machinery**: `Journal::note` seeds the other 15 parts with the page's previous mark (:60-:73), a WHOLE note removes the entry (:63), `parts_since` answers WHOLE with no entry (:90), `by_parts` cuts only pages held before (shadow.rs:5588), and `stale_runs` notes a page taken BEFORE the cut (:8300 then :8315), so a part read does not fall back to a whole read on the next refresh. The refresh-side claim "no new machinery" holds.
+- **The 4 KiB blind-window argument (4)**: the mask equals the writable parts, so re-reading the mask is correct and the bookkeeping-only skip would lose writes. I could not break it; it is the design's best part.
+- **The kernel all-16 exclusion**: the kernel's bits are per 4 KiB and fold to all 16 (:863), so the 2.07 MB is genuinely whole; correct to leave.
+- **The OS claim**: page protection granularity 4 KiB (KERNEL_PAGE :38, fault address exact :8089) against a 64 KiB placement granularity is I_Lim, not H_Lim; classification correct, and the S1 probe is the right way to settle it.
+- **Per-4KiB opens in the fault handler**: the same single VirtualProtect call as today (4 KiB instead of 64 KiB), so no protection-call explosion; the cost risk is the fault count, not the call count.
+
+## What I did not check
+- I did not run cargo, the game, or the S1 probe; per-4KiB `VirtualProtect` on a section view is not verified here (I_Lim by SPEC + CODE; S1 settles it).
+- I did not re-walk the kit; the contract map (CP-A25, MEM-A16, LD-A1, WT-A26) is the other refuter's lens. I read only enough code to know the sites exist and are reached.
+- The 1.75x timing discrepancy between 122744 and 123403 is unexplained (machine load, run cutting, or the copy's read shape); I did not measure it.
+- The true marginal fault cost with the block counter off is unmeasured.
+- The stage-0 split, the writers' census, prep_split and Coz are all unrun; every figure above that depends on them is U_Lim.

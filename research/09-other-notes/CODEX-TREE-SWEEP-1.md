@@ -1,0 +1,7 @@
+# Sweep First candidate on freeze-batch, 2026-12-01
+
+The control run with the section size unset closed cleanly. Both freeze-batch recordings are marked keep. The new local build combines the Sweep First candidate `b33a203f5`, section-mapping revision `418779c4d`, and relay progress `d8e4833fd` with Title Raise 3 `5f8084bbc`. The staged sources are in `build-codex-tree-sweep` on `codex/tree-sweep`. The only merge conflict was the changelog. Both entries were kept.
+
+`cargo build --locked --release -p victory -j 8` passed. The staged executable matches the build and passed `--version`. SHA-256 `dadf11cb43e5edbd5fec53cbaace12db5946c61d99c8cb8e27cd6f10f6241d25`. `cargo test --locked -p victory-gpu --lib host::sweepfirst -- --test-threads=1` passed 22 tests with 0 failed, 0 ignored, and 0 reported skips. Both commands ran through the workspace lock. Build and verification by Codex (GPT-6, exact variant unavailable).
+
+The local launcher `rel045-dev2-check/tree-sweep/play-coolfox/Play-tree-sweep.cmd` defaults to 2 MiB sections, Sweep First on, and eight translation threads. `sweep-control` leaves Sweep First unset. `sweep-thin1` runs Sweep First with one translation thread. The settings parser loaded all three with zero skipped settings. The review calls for counters first at eight and one threads. Stop if a claim waits more than 50 ms, any claim gives up, or a later claimer reaches submission before the carrier. Gameplay on the combined build is pending.

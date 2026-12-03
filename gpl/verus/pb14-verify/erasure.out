@@ -1,0 +1,11 @@
+﻿PB-14 erasure evidence: ghost symbols must be ABSENT, exec fn PRESENT
+(findstr exit 0=PRESENT, 1=ABSENT)
+
+=== victory_gpu-2567a63316c49ece.exe (37.8 MB) ===
+  l0_span_allowed    exit=0  PRESENT
+  span_ok_math       exit=1  ABSENT
+  boundary_witness   exit=1  ABSENT
+=== libvictory_gpu.rlib (395 MB) ===
+  l0_span_allowed    exit=0  PRESENT
+  span_ok_math       exit=1  ABSENT
+  boundary_witness   exit=1  ABSENT

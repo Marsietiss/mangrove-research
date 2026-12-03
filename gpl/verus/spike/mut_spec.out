@@ -1,0 +1,15 @@
+error: postcondition not satisfied
+  --> mut_spec.rs:14:9
+   |
+14 |           b == (len >= L0_DMA_MIN),
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+19 | /     len >= L0_DMA_MIN && match start.checked_add(len) {
+20 | |         Some(end) => end <= (1 << 32),
+21 | |         None => false,
+22 | |     }
+   | |_____- at the end of the function body
+
+verification results:: 2 verified, 1 errors
+error: aborting due to 1 previous error
+

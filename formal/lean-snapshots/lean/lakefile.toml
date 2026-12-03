@@ -1,0 +1,7 @@
+name = "ZeroCopy"
+version = "0.1.0"
+defaultTargets = ["ZeroCopy"]
+
+[[lean_lib]]
+name = "ZeroCopy"
+globs = ["ZeroCopy", "ZeroCopy.Ordering", "ZeroCopy.Regression", "ZeroCopy.Limits"]

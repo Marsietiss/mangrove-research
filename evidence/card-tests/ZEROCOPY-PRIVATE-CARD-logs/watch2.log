@@ -1,0 +1,492 @@
+﻿=== host::inplace_land::private::card_private_watch run 1 2026-12-01T01:59:27.0331571+02:00
+   Compiling victory-gpu v0.1.0 (W\build-zerocopy-private\crates\victory-gpu)
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4350:61
+     |
+4350 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4399:61
+     |
+4399 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5511:46
+     |
+5511 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18177:17
+      |
+18177 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+System.Management.Automation.RemoteException
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+System.Management.Automation.RemoteException
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+System.Management.Automation.RemoteException
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+System.Management.Automation.RemoteException
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+System.Management.Automation.RemoteException
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+System.Management.Automation.RemoteException
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:742:5
+    |
+736 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+742 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+System.Management.Automation.RemoteException
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1271:15
+     |
+1271 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+System.Management.Automation.RemoteException
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+System.Management.Automation.RemoteException
+warning: `victory-gpu` (lib test) generated 28 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.94s
+     Running unittests src\lib.rs (target\debug\deps\victory_gpu-62ea375a44473e41.exe)
+
+running 1 test
+card: NVIDIA GeForce RTX 5080; no victory.exe running
+ROW3 | not watched | asking: Err("REFUSED 87") (error code) |
+System.Management.Automation.RemoteException
+## watched, read-write (the host's today)
+ROW3 | watched, read-write (the host's today) | fresh: Ok(0) pages named; every page written: Ok(326912) of 326912; after a reset: Ok(0) |
+ROW3 | watched, read-write (the host's today) | no part open | first store into a page after a reset 417 ns, without 9 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.613 ms (nothing written) / 0.843 ms (4,096 pages written); 16 threads busy 0.669 / 4.889 ms |
+ROW3 | watched, read-write (the host's today) | 20 parts opened: pages named by opening alone Ok(326912) |
+ROW3 | watched, read-write (the host's today) | CPU stores into 4,096 pages with parts open: named 4096, missed 0, named not written 0 |
+ROW3 | watched, read-write (the host's today) | card shader stores into 256 pages: named 0; the CPU reads the card's bytes in 256 of 256; the CPU then stores into them: named 256 (all of them true) |
+ROW3 | watched, read-write (the host's today) | 4,096 pages stored, then ResetWriteWatch (returned 0): named after Ok(0) |
+ROW3 | watched, read-write (the host's today) | 20 parts open | first store into a page after a reset 439 ns, without 16 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.605 ms (nothing written) / 0.834 ms (4,096 pages written); 16 threads busy 0.677 / 5.513 ms |
+ROW3 | watched, read-write (the host's today) | one at a time: a 64 MiB part closed: named Ok(0); a 2 MiB part opened: named 512 (all inside it: true); it closed: named Ok(0); the whole by its base opened (true): named Ok(326912); it closed: named Ok(0) |
+System.Management.Automation.RemoteException
+## watched, read-write, write-combined
+ROW3 | watched, read-write, write-combined | fresh: Ok(0) pages named; every page written: Ok(326912) of 326912; after a reset: Ok(0) |
+ROW3 | watched, read-write, write-combined | no part open | first store into a page after a reset 451 ns, without 7 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.600 ms (nothing written) / 0.820 ms (4,096 pages written); 16 threads busy 0.724 / 5.828 ms |
+ROW3 | watched, read-write, write-combined | 20 parts opened: pages named by opening alone Ok(326912) |
+ROW3 | watched, read-write, write-combined | CPU stores into 4,096 pages with parts open: named 4096, missed 0, named not written 0 |
+ROW3 | watched, read-write, write-combined | card shader stores into 256 pages: named 0; the CPU reads the card's bytes in 256 of 256; the CPU then stores into them: named 256 (all of them true) |
+ROW3 | watched, read-write, write-combined | 4,096 pages stored, then ResetWriteWatch (returned 0): named after Ok(0) |
+ROW3 | watched, read-write, write-combined | 20 parts open | first store into a page after a reset 517 ns, without 14 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 1.262 ms (nothing written) / 1.543 ms (4,096 pages written); 16 threads busy 1.493 / 7.246 ms |
+ROW3 | watched, read-write, write-combined | one at a time: a 64 MiB part closed: named Ok(0); a 2 MiB part opened: named 512 (all inside it: true); it closed: named Ok(0); the whole by its base opened (true): named Ok(326912); it closed: named Ok(0) |
+after: no victory.exe running
+test host::inplace_land::private::card_private_watch_with_parts_open ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1091 filtered out; finished in 4.42s
+
+=== end 2026-12-01T01:59:45.8351959+02:00
+=== host::inplace_land::private::card_private_watch run 2 2026-12-01T01:59:45.8351959+02:00
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4350:61
+     |
+4350 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4399:61
+     |
+4399 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5511:46
+     |
+5511 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18177:17
+      |
+18177 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+System.Management.Automation.RemoteException
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+System.Management.Automation.RemoteException
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+System.Management.Automation.RemoteException
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+System.Management.Automation.RemoteException
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+System.Management.Automation.RemoteException
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+System.Management.Automation.RemoteException
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:742:5
+    |
+736 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+742 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+System.Management.Automation.RemoteException
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1271:15
+     |
+1271 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+System.Management.Automation.RemoteException
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+System.Management.Automation.RemoteException
+warning: `victory-gpu` (lib test) generated 28 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src\lib.rs (target\debug\deps\victory_gpu-62ea375a44473e41.exe)
+
+running 1 test
+card: NVIDIA GeForce RTX 5080; no victory.exe running
+ROW3 | not watched | asking: Err("REFUSED 87") (error code) |
+System.Management.Automation.RemoteException
+## watched, read-write (the host's today)
+ROW3 | watched, read-write (the host's today) | fresh: Ok(0) pages named; every page written: Ok(326912) of 326912; after a reset: Ok(0) |
+ROW3 | watched, read-write (the host's today) | no part open | first store into a page after a reset 384 ns, without 9 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.597 ms (nothing written) / 0.818 ms (4,096 pages written); 16 threads busy 0.696 / 5.620 ms |
+ROW3 | watched, read-write (the host's today) | 20 parts opened: pages named by opening alone Ok(326912) |
+ROW3 | watched, read-write (the host's today) | CPU stores into 4,096 pages with parts open: named 4096, missed 0, named not written 0 |
+ROW3 | watched, read-write (the host's today) | card shader stores into 256 pages: named 0; the CPU reads the card's bytes in 256 of 256; the CPU then stores into them: named 256 (all of them true) |
+ROW3 | watched, read-write (the host's today) | 4,096 pages stored, then ResetWriteWatch (returned 0): named after Ok(0) |
+ROW3 | watched, read-write (the host's today) | 20 parts open | first store into a page after a reset 471 ns, without 16 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.601 ms (nothing written) / 0.825 ms (4,096 pages written); 16 threads busy 0.673 / 5.421 ms |
+ROW3 | watched, read-write (the host's today) | one at a time: a 64 MiB part closed: named Ok(0); a 2 MiB part opened: named 512 (all inside it: true); it closed: named Ok(0); the whole by its base opened (true): named Ok(326912); it closed: named Ok(0) |
+System.Management.Automation.RemoteException
+## watched, read-write, write-combined
+ROW3 | watched, read-write, write-combined | fresh: Ok(0) pages named; every page written: Ok(326912) of 326912; after a reset: Ok(0) |
+ROW3 | watched, read-write, write-combined | no part open | first store into a page after a reset 451 ns, without 8 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 0.599 ms (nothing written) / 0.812 ms (4,096 pages written); 16 threads busy 0.658 / 5.093 ms |
+ROW3 | watched, read-write, write-combined | 20 parts opened: pages named by opening alone Ok(326912) |
+ROW3 | watched, read-write, write-combined | CPU stores into 4,096 pages with parts open: named 4096, missed 0, named not written 0 |
+ROW3 | watched, read-write, write-combined | card shader stores into 256 pages: named 0; the CPU reads the card's bytes in 256 of 256; the CPU then stores into them: named 256 (all of them true) |
+ROW3 | watched, read-write, write-combined | 4,096 pages stored, then ResetWriteWatch (returned 0): named after Ok(0) |
+ROW3 | watched, read-write, write-combined | 20 parts open | first store into a page after a reset 521 ns, without 14 ns (16,384 pages, median of 5) | asking all 1277 MiB with reset: idle 1.251 ms (nothing written) / 1.525 ms (4,096 pages written); 16 threads busy 1.407 / 6.029 ms |
+ROW3 | watched, read-write, write-combined | one at a time: a 64 MiB part closed: named Ok(0); a 2 MiB part opened: named 512 (all inside it: true); it closed: named Ok(0); the whole by its base opened (true): named Ok(326912); it closed: named Ok(0) |
+after: no victory.exe running
+test host::inplace_land::private::card_private_watch_with_parts_open ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1091 filtered out; finished in 4.04s
+
+=== end 2026-12-01T01:59:50.0520219+02:00
+DONE

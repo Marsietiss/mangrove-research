@@ -1,0 +1,17 @@
+
+running 1 test
+test zerocopy_merge::tests::max_scratch::max_card_race_masked_pass_measured ... dxc: Some("C:\\Program Files (x86)\\Windows Kits\\10\\bin\\10.0.26100.0\\x64\\dxc.exe")
+| pass, pattern | run | rounds | CPU stores | CPU stores lost | lost % | card bytes missing | dwords written | CAS misses | dwords given up | rounds with unlanded bit | ms/round (wall) |
+on NVIDIA GeForce RTX 5080
+| masked stores, card owns a 16-bit half per dword | 0 | 2000 | 380332704 | 0 | 0.000000 % | 0 | 32760000 | 0 | 0 | 0 | 3.04 |
+on NVIDIA GeForce RTX 5080
+| masked stores, card owns a 16-bit half per dword | 1 | 2000 | 356570104 | 0 | 0.000000 % | 0 | 32760000 | 0 | 0 | 0 | 3.37 |
+on NVIDIA GeForce RTX 5080
+| masked stores, card owns a 16-bit half per dword | 2 | 2000 | 351948688 | 0 | 0.000000 % | 0 | 32760000 | 0 | 0 | 0 | 3.39 |
+on NVIDIA GeForce RTX 5080
+| masked stores, alternate bytes (all lone bytes: the CPU's) | 0 | 2000 | 241340372 | 0 | 0.000000 % | 65296659 | 0 | 0 | 32649326 | 1993 | 2.46 |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 26.19s
+
+rc 0 wall 26264 ms game-lock-at-end no

@@ -1,0 +1,18 @@
+# GPL material
+
+Everything in this folder is, or is derived from, **VIctory** (upstream Marvisak/VIctory and its contributors), which is
+licensed **GPL-3.0-or-later**. The licence text is in [COPYING](COPYING). It stays under that licence with its authors'
+copyright. The Mangrove Research License does not apply to it and adds no restriction to it.
+
+| path | what it is | attribution |
+|---|---|---|
+| `patches/MAX-WAVE1-masked-scratch.rs` | scratch test/fix source from the check of a contributor's merge code | VIctory; code under test by lxcky77; scratch changes by this project (agent-written) |
+| `patches/MAX-WAVE1-logs/scratch-tracked-files.patch` | tracked-file diff from the same check | same |
+| `verus/spike`, `verus/pb14-verify`, `verus/pb14-review` | Verus harnesses for the L0 span gate (a function inside VIctory) and their outputs | VIctory; harness and proof by this project (agent-written) |
+
+Source files carry an `SPDX-License-Identifier: GPL-3.0-or-later` line added when they were copied. Corresponding full
+source is referenced by commit in [../refs/KEY-COMMITS.md](../refs/KEY-COMMITS.md); it is not copied here. Notes outside
+this folder may quote short VIctory code excerpts; those excerpts are GPL-3.0-or-later too.
+
+Confidentiality: this archive is kept private. That does not limit anyone's GPL rights in code they already received
+under the GPL.

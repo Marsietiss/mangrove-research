@@ -1,0 +1,18 @@
+
+running 1 test
+test inplace::tests::rtx5080_part_heap_no_commit_leak_after_exit ... part commit none: 32760 -> 32679 MB (-82 MB)
+part commit parts: 32679 -> 32925 MB (+246 MB)
+
+thread 'inplace::tests::rtx5080_part_heap_no_commit_leak_after_exit' (17464) panicked at crates\victory-gpu\src\inplace.rs:3112:9:
+2 MiB From::Part heaps leaked 327 MB of system commit after exit
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    inplace::tests::rtx5080_part_heap_no_commit_leak_after_exit
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 3.40s
+
+rc 101 wall 3452 ms game-lock-at-end no

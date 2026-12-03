@@ -1,0 +1,21 @@
+error: assertion failed
+  --> probe_shift.rs:10:12
+   |
+10 |     assert((1u64 << 32) == 0x1_0000_0000u64);
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+error: assertion failed
+  --> probe_shift.rs:15:12
+   |
+15 |     assert(g.ensures((0x1_0000_0000u64,), true));
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+error: assertion failed
+  --> probe_shift.rs:16:12
+   |
+16 |     assert(!g.ensures((0x1_0000_0001u64,), true));
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+verification results:: 0 verified, 2 errors
+error: aborting due to 3 previous errors
+

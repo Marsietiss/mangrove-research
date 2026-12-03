@@ -1,0 +1,137 @@
+{
+  "name": "s5-timing-0b51433a7",
+  "claim": "speed",
+  "question": "FIRST BEHAVIOUR (timing) A/B: ms/frame at MATCHED DRAWS at the shop-front load-in still view, exe texcam2 (build-texcam 0b51433a7, SHA256 524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5). CLAIM IS ms/frame, NOT a count: every arm is kind timing, counts off. Three configs, each a fresh eye run folder under rel045-dev2-check copied from cause-texcheck (texcam2 launcher/exe), save fresh from cause-off pristine data-9376, launcher args s fastcopy = VICTORY_UNIFIED_BACK=1 + UNIFIED_KEEP_STORES=0 + 256 lists (the shipping behaviour config). split = CONTROL (cause-split settings: CONTROL/CONTROL_WRITE/PREP_SPLIT, no lever). bar = control + VICTORY_WINDOWS_BAR_MB=3072 (BAR-WINDOWS-CHECK-1 verdict SAFE TO A/B: windows are GPU-RO loose copies, CPU only WRITES the refresh, no per-frame CPU read, so the WC-VRAM read penalty MEM-A26 is not paid; frees ~2.0-2.4 GB host RAM; expect neutral to a small win). gen1 = control + VICTORY_TEXTURE_GEN=1 (the guarded hash turn is passed over when the journal saw no write; TEXGEN-FIX-2.md / s2 gen1). CONFOUNDERS PINNED OFF ON EVERY ARM: VICTORY_WC_BAR=0, VICTORY_WINDOWS_OWN=0, VICTORY_REPLAN_COUNT=0, VICTORY_REFRESH_CHECK=0 (the last two read self.data on a window: shadow.rs stale_against_title :7345 / refresh_check :8245). VICTORY_READ_CENSUS is pinned OFF via FORBID, not =0: bench refuses the READ_CENSUS key in a TIMING arm at ANY value (is_count_switch keys on the name, COUNT_SWITCHES), and the launcher never sets it, so absent = 0 = off; this is the schema-honouring equivalent of READ_CENSUS=0 and matches s1/s2/s3/s4. OBSERVATION (non-vacuous zero): the VICTORY_LOG filter on EVERY arm names victory_gpu::shadow=info (plus host/frame/ringbook as cause-split), because the release-config launcher filter omits shadow and filters back_line out (BAR-WINDOWS-CHECK-1 sec 1: cause-off 124021 / texcam 170200 had 0 shadow lines = no observation, not zero events). NUANCE: back_line (shadow.rs:4161) returns early when ALL BACK_CLASS counters are 0 (:4163), so with the shadow target NAMED, an absent back_line is a TRUE zero, not no-observation; MAX must confirm the target is armed (at least one victory_gpu::shadow line in the log) before reading window-read silence as zero, and read the window-read zero ('0 ranges of windows outside buffers') when present. back_line is therefore NOT a hard expect_line (it would VOID a legitimate all-zero run); the prep-split line is. RECORDER: KEEP the bar arm (rec.py keep <run-id> after the run) for the user's T-pose / black-texture / missing-building eye check (BAR-WINDOWS-CHECK-1 sec 5: the AMD bundle break was never isolated to WINDOWS_BAR; our dev.20 sample and Vice-Tay's 55-min run were clean). Hard picture goals (skinning faces, RT flicker) still apply. GATE: gen1 runs ONLY after the s3-texroute-0b51433a7 plant arm says CAUGHT (expect_fail positive control fired: 'missed writers: K among N', K>0 from a texture file write) AND the s3 check arm is clean ('0 among N', N>0, hook reached). bench has NO cross-recipe gate enforcement, so the gen1 'requires' field is an advisory note MAX honours: run split, bar, then WAIT for the s3 CAUGHT gate before gen1, then the closing split. ORDER: split, bar, gen1, split (control first and last = bracketed A/B/A/A; bench-valid, no adjacent timing repeats; the two split runs give the launch-to-launch A/A spread). Fixture as s2/s4: STILL shop front (-2029.14,-5326.99,5.98, heading 0), noon clock via mod-addresses.local.txt, keepalive ON (W 1500 ms before each re-pin, re-pins capped at 20 s) so the idle cinematic camera never starts; warm-up 120 s, window 240 s, band [6500,8500] (RUN-PRIORITY 2026-12-03: corrected from run 20261203-182843, where this still spot with the camera pinned gave a STABLE 6965-7807 draws, median 7423 at 37 ms; the old [3300,4300] was inherited from s2 whose arms swung with the idle camera. .bak kept). A vehicle-seated variant (idle cam does not start in a vehicle) is NOT buildable with the current tools: the control port has no seat/spawn command, so it would need code or a captured in-vehicle save; reported at hand-back, not built.",
+  "fixture": {
+    "kind": "still",
+    "spot": {
+      "x": -2029.14,
+      "y": -5326.99,
+      "z": 5.98,
+      "heading": 0
+    },
+    "hold_frames": 600,
+    "repin_s": 12,
+    "pos_tol_m": 2.0,
+    "camera": null,
+    "camera_required": false,
+    "cam_tol_deg": 3.0,
+    "clock": "12:00",
+    "clock_required": true,
+    "clock_tol_min": 30,
+    "keepalive": true,
+    "keepalive_ms": 1500,
+    "keepalive_max_gap_s": 20
+  },
+  "draw_band": [6500, 8500],
+  "min_admitted": 0.9,
+  "draws_match_pct": 5,
+  "warmup_s": 120,
+  "window_s": 240,
+  "ram_min_free_gb": 12,
+  "free_mb_floor": 128,
+  "gate_min": 25,
+  "base": "split",
+  "arms": {
+    "split": {
+      "kind": "timing",
+      "eye_test": "cause-s5-split",
+      "commit": "0b51433a7",
+      "worktree": "build-texcam",
+      "exe_sha256": "524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5",
+      "settings": [
+        "VICTORY_CONTROL=1",
+        "VICTORY_CONTROL_WRITE=1",
+        "VICTORY_PREP_SPLIT=1",
+        "VICTORY_WC_BAR=0",
+        "VICTORY_WINDOWS_OWN=0",
+        "VICTORY_REPLAN_COUNT=0",
+        "VICTORY_REFRESH_CHECK=0",
+        "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+      ],
+      "forbid": [
+        "VICTORY_READ_CENSUS",
+        "VICTORY_READER_CLASS",
+        "VICTORY_HOST_POOL_COUNT",
+        "VICTORY_COZ",
+        "VICTORY_TEXTURE_GEN",
+        "VICTORY_WINDOWS_BAR_MB"
+      ],
+      "forbid_lines": [
+        "read census per frame",
+        "causal profiling per frame"
+      ],
+      "expect_lines": [
+        "; copies split (COPY-TIME"
+      ]
+    },
+    "bar": {
+      "kind": "timing",
+      "eye_test": "cause-s5-bar",
+      "commit": "0b51433a7",
+      "worktree": "build-texcam",
+      "exe_sha256": "524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5",
+      "settings": [
+        "VICTORY_CONTROL=1",
+        "VICTORY_CONTROL_WRITE=1",
+        "VICTORY_PREP_SPLIT=1",
+        "VICTORY_WINDOWS_BAR_MB=3072",
+        "VICTORY_WC_BAR=0",
+        "VICTORY_WINDOWS_OWN=0",
+        "VICTORY_REPLAN_COUNT=0",
+        "VICTORY_REFRESH_CHECK=0",
+        "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+      ],
+      "forbid": [
+        "VICTORY_READ_CENSUS",
+        "VICTORY_READER_CLASS",
+        "VICTORY_HOST_POOL_COUNT",
+        "VICTORY_COZ",
+        "VICTORY_TEXTURE_GEN"
+      ],
+      "forbid_lines": [
+        "read census per frame",
+        "causal profiling per frame"
+      ],
+      "expect_lines": [
+        "; copies split (COPY-TIME"
+      ],
+      "record_keep": true,
+      "keep_reason": "User eye check for T-poses / black textures / missing buildings (BAR-WINDOWS-CHECK-1 sec 5). MAX: run rec.py keep <run-id> after this arm so the footage is never pruned."
+    },
+    "gen1": {
+      "kind": "timing",
+      "eye_test": "cause-s5-gen1",
+      "commit": "0b51433a7",
+      "worktree": "build-texcam",
+      "exe_sha256": "524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5",
+      "settings": [
+        "VICTORY_CONTROL=1",
+        "VICTORY_CONTROL_WRITE=1",
+        "VICTORY_PREP_SPLIT=1",
+        "VICTORY_TEXTURE_GEN=1",
+        "VICTORY_WC_BAR=0",
+        "VICTORY_WINDOWS_OWN=0",
+        "VICTORY_REPLAN_COUNT=0",
+        "VICTORY_REFRESH_CHECK=0",
+        "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+      ],
+      "forbid": [
+        "VICTORY_READ_CENSUS",
+        "VICTORY_READER_CLASS",
+        "VICTORY_HOST_POOL_COUNT",
+        "VICTORY_COZ",
+        "VICTORY_WINDOWS_BAR_MB"
+      ],
+      "forbid_lines": [
+        "read census per frame",
+        "causal profiling per frame"
+      ],
+      "expect_lines": [
+        "; copies split (COPY-TIME"
+      ],
+      "requires": "GATE (advisory; bench has no cross-recipe enforcement, MAX honours it): run ONLY after s3-texroute-0b51433a7 plant = CAUGHT (expect_fail fired, 'missed writers: K among N', K>0 from a texture file write) AND s3 check clean ('0 among N', N>0, hook reached). Until then run split, bar and WAIT; do not launch gen1. See TEXGEN-FIX-2.md and the s3 recipe."
+    }
+  },
+  "order": ["split", "bar", "gen1", "split"]
+}

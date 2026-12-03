@@ -1,0 +1,239 @@
+lock: QUEUED test for MAX at 17:40:29: position 3 of 3, waits: behind check:build-texwait (FIFO) (tools\lock status shows the queue)
+lock: GRANTED test slot 2 (3/3 used, IDLE) to MAX at 17:41:55 after 1m26s wait
+   Compiling victory-gpu v0.1.0 (W\build-c1\crates\victory-gpu)
+warning: unused import: `AtomicU64`
+  --> crates\victory-gpu\src\host\inplace_land\condrace.rs:27:47
+   |
+27 | use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+   |                                               ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4389:61
+     |
+4389 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4438:61
+     |
+4438 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5550:46
+     |
+5550 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18413:17
+      |
+18413 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:758:5
+    |
+752 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+758 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1289:15
+     |
+1289 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: `victory-gpu` (lib test) generated 29 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 6 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 10s
+     Running unittests src\lib.rs (target\release\deps\victory_gpu-01b655a4c9b33819.exe)
+
+running 1 test
+test host::inplace_land::c1::card_c1_safety ... card: NVIDIA GeForce RTX 5080; no victory.exe running
+C1 SAFETY | NVIDIA GeForce RTX 5080 | looks ON | AVX true
+| case | memory | CPU stores | looks | looks while a dispatch was in flight | undone | undone in flight | card bytes checked | card bytes missing/wrong | title bytes wrong at end | stray bytes changed | rounds | s | verdict |
+| exact pass | watched, read-write (the host's today) | 400091136 | 400134144 | 361507015 | 0 | 0 | 465303552 | 0 | 0 | 0 | 7329 | 5.6 | ok |
+| plant=whole (control) | watched, read-write (the host's today) | 1951744 | 1994752 | 584836 | 167663 | 128808 | 1269760 | 0 | 0 | 0 | 20 | 0.0 | caught (as it must be) |
+| plant=wide (control) | watched, read-write (the host's today) | 2328576 | 2371584 | 865895 | 400996 | 337134 | 1269760 | 195915 | 0 | 0 | 20 | 0.0 | caught (as it must be) |
+| plant=omit (control) | watched, read-write (the host's today) | 1955840 | 1998848 | 684073 | 0 | 0 | 1269760 | 163840 | 0 | 0 | 20 | 0.0 | caught (as it must be) |
+| plain CPU piece copy (control) | watched, read-write (the host's today) | 2213888 | 2256896 | 901675 | 573 | 257 | 1269760 | 322 | 0 | 0 | 20 | 0.0 | caught (as it must be) |
+| exact pass | not watched, read-write, write-combined | 400097280 | 400140288 | 28159135 | 0 | 0 | 307980288 | 0 | 0 | 0 | 4851 | 35.9 | ok |
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1229 filtered out; finished in 42.59s
+
+lock: released test at 17:43:48 after 1m53s; exit 0

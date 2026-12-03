@@ -1,0 +1,22 @@
+﻿verus.exe : error: the `verus_builtin` crate was not imported but it is necessary to run Verus; you likely need to add 
+`use vstd::prelude::*;` at the top of a lib.rs or main.rs file
+At line:1 char:516
++ ... y"; "=== probe_cfg (driver cfg?) ==="; & $v probe_cfg.rs 2>&1 | Tee-O ...
++                                            ~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (error: the `ver...or main.rs file:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  --> probe_cfg.rs:4:1
+   |
+ 4 | / #[cfg(verus)]
+ 5 | | use vstd::prelude::*;
+ 6 | |
+ 7 | | #[cfg(verus)]
+...  |
+14 | | fn main() {}
+   | |____________^
+   |
+   = help: for getting started with Verus, see: https://verus-lang.github.io/verus/guide/getting_started.html
+
+error: aborting due to 1 previous error
+

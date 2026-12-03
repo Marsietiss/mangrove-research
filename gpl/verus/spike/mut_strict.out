@@ -1,0 +1,15 @@
+error: postcondition not satisfied
+  --> mut_strict.rs:17:9
+   |
+17 |           b == span_ok_math(start as int, len as int),
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+23 | /     len >= L0_DMA_MIN && match start.checked_add(len) {
+24 | |         Some(end) => end < (1 << 32),
+25 | |         None => false,
+26 | |     }
+   | |_____- at the end of the function body
+
+verification results:: 3 verified, 1 errors
+error: aborting due to 1 previous error
+

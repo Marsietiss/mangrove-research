@@ -1,0 +1,58 @@
+# BASELINE: the one record of what "baseline" means. Kept by MAX (regression gate step 7); nobody else edits it.
+# Written 2026-11-30 15:15 PC clock by the structure migration (M2) from the ledger rows of run 123918 and the launcher.
+
+id = "batch9d"
+date = "2026-11-30"
+judged_by = "MAX"                 # route numbers by log; the picture verdict below is the state known today, not a fresh judgement
+previous = "batch9b (exp/max-batch9b c136650bb69dd57acd61b5dbaac159b150ade473)"
+
+[exe]
+name = "victory-batch9d.exe"
+sha256 = "77662bfaf8806926cec2d61c9e1f41ce94074ad7d8004a7a9d16c6af8fc9598e"
+size = 13728768
+path = "freezerun-20261129-213123\\Mangrove-0.3.0-dev.1\\play-coolfox\\victory-batch9d.exe"   # relative to W
+profile = "lean (inferred from the pdb size; not recorded at build time)"
+
+[source]
+branch = "exp/max-batch9d"
+commit = "453b55735a1283ac881c6593053ff7f7be5c1acc"
+pushed = "chezzuss friend/max-batch9d"
+worktree = "build-max-batch9d"
+
+[launch]
+launcher = "Play-max-batch9d.cmd"   # same folder as the exe; arguments: s (Series S)
+mode = "s"
+launch_set = "0900adafd97c"         # full switch set: ledger\launchsets.jsonl, this hash
+# the switches a baseline run must have at launch (rest: the launch set above)
+late_wait_lists = "32"              # cap 32 at launch, raised live
+late_wait_lists_unlock = "1"
+own_cpus = "auto"
+framegen = "0"
+alias_protect_unlocked = "1"
+written_at = "1"
+wrote_parts = "1"
+fence_narrow = "1"
+show_new_only = "0"
+
+[live]                              # set after world entry, for the route and the stretch judge
+lists = "256"
+table_same = "1"
+time = "12"
+
+[golden]                            # heavy spot, cap 256, FG off; medians of the ~5 s frame lines
+run = "20261130-123918-max-batch9d-series-s-play"
+phases = ["p3", "p5", "p7", "p9"]      # the phases with every new 9d switch at 0; lists below in this order
+route_ms = [37.4, 35.9, 37.5, 38.7]
+us_per_draw = [6.11, 6.25, 6.10, 6.23]
+draws = [6099, 6000, 6134, 5808]
+prep_ms = [24.2, 23.7, 24.8, 24.5]
+copies_ms = [11.5, 11.3, 11.7, 11.6]
+copyback_ms = [9.9, 9.5, 9.6, 9.5]
+p95_ms = "not recorded (no per-frame data in the logs yet)"
+frames_over_50 = "not recorded"
+route_spread_note = "session to session 35-40 ms: draws differ per launch, so judge by us/draw at matched draws"
+
+[picture]
+npc_stretch = "open: seen above 32 lists in the air (64/256); only full gates clean it"
+sky = "open: sky/cloud blocks"
+other = "not re-judged for 9d in the ledger (far trees, faces, water, textures): take the picture checklist at the next golden run"

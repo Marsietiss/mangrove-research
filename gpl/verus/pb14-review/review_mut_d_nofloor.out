@@ -1,0 +1,15 @@
+error: postcondition not satisfied
+  --> W/l5-pb14-verify/mut_d_nofloor.rs:21:13
+   |
+21 |       ensures b == span_ok_math(start as int, len as int),
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+28 | /     match start.checked_add(len) {
+29 | |         Some(end) => end <= (1 << 32),
+30 | |         None => false,
+31 | |     }
+   | |_____- at the end of the function body
+
+verification results:: 3 verified, 1 errors
+error: aborting due to 1 previous error
+

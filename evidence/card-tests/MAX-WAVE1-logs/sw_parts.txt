@@ -1,0 +1,26 @@
+
+running 21 tests
+test host::flight::tests::parts_come_from_their_slot_or_the_live_side_in_order ... ok
+test host::zerocopy::plan::tests::parts_that_share_a_block_are_in_separate_waves ... ok
+test host::zerocopy::plan::tests::the_scope_is_read_and_filters_whole_parts ... ok
+test inplace::parts_logic::tests::atomic_budget_reservation_never_exceeds_cap ... ok
+test inplace::parts_logic::tests::budget_env_parsing_and_pressure_policy ... ok
+test inplace::parts_logic::tests::cache_private_lookup_and_freeing_invalidation ... ok
+test inplace::parts_logic::tests::cache_section_lifecycle_generation_and_negative_cache ... ok
+test inplace::parts_logic::tests::idle_eviction_and_lru_pressure_trimming_respect_active_refs_and_recency ... ok
+test inplace::parts_logic::tests::oom_hresult_classification ... ok
+test inplace::parts_logic::tests::part_stats_default_and_fields ... ok
+test inplace::parts_logic::tests::resolve_private_part_clamps_to_committed_region ... ok
+test inplace::parts_logic::tests::resolve_section_range_unifies_aliases_and_rejects_cross_boundary ... ok
+test inplace::parts_logic::tests::section_part_bounds_validates_alignment_and_clamps_tail ... ok
+test land::tests::a_piece_lands_what_the_card_wrote_in_its_parts ... ok
+test lazy::tests::parts_are_cut_around_pages_left_behind ... ok
+test shadow::parts_tests::runs_are_cut_to_the_parts_written ... ok
+test tile_lists::tests::owned_parts_are_cut_and_taken_out_of_busy ... ok
+test watch::parts_tests::a_partial_note_keeps_earlier_parts_due ... ok
+test watch::parts_tests::a_write_of_ours_meets_only_its_parts ... ok
+test watch::parts_tests::every_byte_a_write_of_ours_touched_is_in_a_named_part ... ok
+test watch::parts_tests::the_parts_of_a_page_written_since_it_was_taken ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 1027 filtered out; finished in 0.20s
+

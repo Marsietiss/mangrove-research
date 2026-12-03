@@ -1,0 +1,108 @@
+{
+ "name": "s5d-arch2-11119e449",
+ "claim": "speed",
+ "question": "ARCH-2 writer-aware 4 KiB guard parts ON once (exp/arch2-writer-aware 11119e449, texcam base), on top of kept BAR, canary 1/64 default; vs BAR 34.0 ms @ ~7350 (190517). Exploratory, USER 19:3x.",
+ "fixture": {
+  "kind": "still",
+  "spot": {
+   "x": -2029.14,
+   "y": -5326.99,
+   "z": 5.98,
+   "heading": 0
+  },
+  "hold_frames": 600,
+  "repin_s": 12,
+  "pos_tol_m": 2.0,
+  "camera": null,
+  "camera_required": false,
+  "cam_tol_deg": 3.0,
+  "clock": "12:00",
+  "clock_required": true,
+  "clock_tol_min": 30,
+  "keepalive": true,
+  "keepalive_ms": 1500,
+  "keepalive_max_gap_s": 20
+ },
+ "draw_band": [
+  6500,
+  8500
+ ],
+ "min_admitted": 0.9,
+ "draws_match_pct": 5,
+ "warmup_s": 120,
+ "window_s": 240,
+ "ram_min_free_gb": 12,
+ "free_mb_floor": 128,
+ "gate_min": 25,
+ "base": "split",
+ "arms": {
+  "arch2": {
+   "kind": "timing",
+   "eye_test": "cause-s5-arch2",
+   "commit": "f46c3199f09fdf62971a6b9c0e57bf3971a5f92c",
+   "worktree": "build-arch2",
+   "exe_sha256": "FC5ECD900B7999937B3CD364BEE02CC21151148A8D1377B8C922C66EF1954527",
+   "settings": [
+    "VICTORY_CONTROL=1",
+    "VICTORY_CONTROL_WRITE=1",
+    "VICTORY_PREP_SPLIT=1",
+    "VICTORY_WINDOWS_BAR_MB=3072",
+    "VICTORY_WC_BAR=0",
+    "VICTORY_WINDOWS_OWN=0",
+    "VICTORY_REPLAN_COUNT=0",
+    "VICTORY_REFRESH_CHECK=0",
+    "VICTORY_ARCH2_PARTS=1", "VICTORY_ARCH2_CANARY=0",
+    "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+   ],
+   "forbid": [
+    "VICTORY_READ_CENSUS",
+    "VICTORY_READER_CLASS",
+    "VICTORY_HOST_POOL_COUNT",
+    "VICTORY_COZ",
+    "VICTORY_TEXTURE_GEN"
+   ],
+   "forbid_lines": [
+    "read census per frame",
+    "causal profiling per frame"
+   ],
+   "expect_lines": [],
+   "record_keep": false
+  },
+  "split": {
+   "kind": "timing",
+   "eye_test": "cause-s5-split",
+   "commit": "0b51433a7",
+   "worktree": "build-texcam",
+   "exe_sha256": "524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5",
+   "settings": [
+    "VICTORY_CONTROL=1",
+    "VICTORY_CONTROL_WRITE=1",
+    "VICTORY_PREP_SPLIT=1",
+    "VICTORY_WC_BAR=0",
+    "VICTORY_WINDOWS_OWN=0",
+    "VICTORY_REPLAN_COUNT=0",
+    "VICTORY_REFRESH_CHECK=0",
+    "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+   ],
+   "forbid": [
+    "VICTORY_READ_CENSUS",
+    "VICTORY_READER_CLASS",
+    "VICTORY_HOST_POOL_COUNT",
+    "VICTORY_COZ",
+    "VICTORY_TEXTURE_GEN",
+    "VICTORY_WINDOWS_BAR_MB"
+   ],
+   "forbid_lines": [
+    "read census per frame",
+    "causal profiling per frame"
+   ],
+   "expect_lines": [
+    "; copies split (COPY-TIME"
+   ]
+  }
+ },
+ "order": [
+  "arch2",
+  "split"
+ ]
+}

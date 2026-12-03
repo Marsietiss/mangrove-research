@@ -1,0 +1,90 @@
+
+running 29 tests
+test inplace::parts_logic::tests::atomic_budget_reservation_never_exceeds_cap ... ok
+test inplace::parts_logic::tests::budget_env_parsing_and_pressure_policy ... ok
+test inplace::parts_logic::tests::cache_private_lookup_and_freeing_invalidation ... ok
+test inplace::parts_logic::tests::cache_section_lifecycle_generation_and_negative_cache ... ok
+test inplace::parts_logic::tests::idle_eviction_and_lru_pressure_trimming_respect_active_refs_and_recency ... ok
+test inplace::parts_logic::tests::oom_hresult_classification ... ok
+test inplace::parts_logic::tests::part_stats_default_and_fields ... ok
+test inplace::parts_logic::tests::resolve_private_part_clamps_to_committed_region ... ok
+test inplace::parts_logic::tests::resolve_section_range_unifies_aliases_and_rejects_cross_boundary ... ok
+test inplace::parts_logic::tests::section_part_bounds_validates_alignment_and_clamps_tail ... ok
+test inplace::tests::census_tells_private_memory_from_views ... ok
+test inplace::tests::only_private_memory_committed_whole_is_a_part ... ok
+test inplace::tests::remapped_memory_forgets_its_views ... ok
+test inplace::tests::rtx5080_part_heap_commit_child ... ignored, runs on RTX 5080 / hardware D3D12 adapter
+test inplace::tests::rtx5080_part_heap_no_commit_leak_after_exit ... ignored, runs on RTX 5080 / hardware D3D12 adapter
+test inplace::tests::rtx5080_part_heap_uav_cas_aliases_refute3_and_residency ... ignored, runs on RTX 5080 / hardware D3D12 adapter
+test inplace::tests::section_heap_commit_after_the_process_ends ... ignored, opens the card in child processes; on the section itself it may leave 256 MB of commit until restart
+test inplace::tests::section_heap_commit_child ... ignored, the child of section_heap_commit_after_the_process_ends
+test inplace::tests::the_views_say_how_much_of_a_range_is_there ... ok
+test inplace::tests::views_gone_empty_range_leaves_existing_views_alone ... ok
+test inplace::tests::views_say_what_one_placed_buffer_could_show ... ok
+test inplace::tests::warp_a_section_heap_on_a_view_shows_what_one_on_the_section_shows ... by view false: a section made reserved, as the page pool is today (OpenExistingHeapFromFileMapping): REFUSED 0x80070057 (The parameter is incorrect.)
+by view false: a section made committed (OpenExistingHeapFromFileMapping): ok
+by view false:   heap of 2048 KiB: type 4 (4 = custom), CPU pages 3 (3 = write-back), pool 1 (1 = the PC's memory), alignment 65536, flags 0x421 (0x1 shared, 0x20 cross-adapter, 0x200 write watch, 0x400 shader atomics)
+by view false:   a buffer placed at the section's offset of a view's pages: ok
+by view false:   the GPU reads the view's bytes true; the CPU reads through the view what the GPU wrote true; the view made read-only under the heap true, and the GPU writes it all the same true; the view unmapped under the heap true, the GPU's write then shows in a view mapped afterwards true
+by view true: a section made reserved, as the page pool is today (OpenExistingHeapFromAddress on a view of the whole section): REFUSED 0x80070057 (The parameter is incorrect.)
+by view true: a section made committed (OpenExistingHeapFromAddress on a view of the whole section): ok
+by view true:   heap of 2048 KiB: type 4 (4 = custom), CPU pages 3 (3 = write-back), pool 1 (1 = the PC's memory), alignment 65536, flags 0x421 (0x1 shared, 0x20 cross-adapter, 0x200 write watch, 0x400 shader atomics)
+by view true:   a buffer placed at the section's offset of a view's pages: ok
+by view true:   the GPU reads the view's bytes true; the CPU reads through the view what the GPU wrote true; the view made read-only under the heap true, and the GPU writes it all the same true; the view unmapped under the heap true, the GPU's write then shows in a view mapped afterwards true
+ok
+test inplace::tests::warp_a_title_buffer_in_place_shows_its_bytes_at_its_offset ... ok
+test inplace::tests::warp_part_budget_cap_eviction_and_section_gone_cleanup ... 
+thread 'inplace::tests::warp_part_budget_cap_eviction_and_section_gone_cleanup' (12212) panicked at crates\victory-gpu\src\inplace.rs:2843:13:
+assertion `left == right` failed
+  left: 4194304
+ right: 2097152
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test inplace::tests::warp_part_of_and_gpu_of_unify_aliased_views_and_cas ... 
+thread 'inplace::tests::warp_part_of_and_gpu_of_unify_aliased_views_and_cas' (24848) panicked at crates\victory-gpu\src\inplace.rs:2654:13:
+assertion `left == right` failed
+  left: 7340032
+ right: 4194304
+FAILED
+test inplace::tests::warp_private_memory_gpu_of_and_freeing_invalidation ... 
+thread 'inplace::tests::warp_private_memory_gpu_of_and_freeing_invalidation' (10800) panicked at crates\victory-gpu\src\inplace.rs:2890:56:
+private committed part
+FAILED
+test inplace::tests::warp_probe_opens_title_like_memory_and_the_gpu_sees_its_bytes ... in place probe: the device: ID3D12Device3 true, ID3D12Device13 true (parts of an allocation); cross-adapter row-major textures true; heap tier 2
+in place probe: private memory, the whole allocation (OpenExistingHeapFromAddress): ok
+in place probe: private memory, a part of it (OpenExistingHeapFromAddress1): ok
+in place probe:   heap of 1024 KiB: type 4 (4 = custom), CPU pages 3 (3 = write-back), pool 1 (1 = the PC's memory), alignment 65536, flags 0x421 (0x1 shared, 0x20 cross-adapter, 0x200 write watch, 0x400 shader atomics)
+in place probe:   a buffer placed in it (cross-adapter, unordered access): ok
+in place probe:   the GPU reads the memory's bytes: true; and those the CPU wrote afterwards, with no call in between: true
+in place probe:   the CPU reads at the memory's address what the GPU wrote: by a copy true; by a shader through unordered access true (ok); write watching saw 16 of the copy's 16 pages
+in place probe:   with the heap standing, the title's own calls: read-only inside the part false, decommit inside false, decommit outside true (false inside means the heap must go before the title frees or guards those pages)
+in place probe:   released after the heap went: true
+in place probe: a section made reserved, as the page pool is today (OpenExistingHeapFromAddress on a view of the whole section): REFUSED 0x80070057 (The parameter is incorrect.)
+in place probe: a section made committed (OpenExistingHeapFromAddress on a view of the whole section): ok
+in place probe:   heap of 2048 KiB: type 4 (4 = custom), CPU pages 3 (3 = write-back), pool 1 (1 = the PC's memory), alignment 65536, flags 0x421 (0x1 shared, 0x20 cross-adapter, 0x200 write watch, 0x400 shader atomics)
+in place probe:   a buffer placed at the section's offset of a view's pages: ok
+in place probe:   the GPU reads the view's bytes true; the CPU reads through the view what the GPU wrote true; the view made read-only under the heap true, and the GPU writes it all the same true; the view unmapped under the heap true, the GPU's write then shows in a view mapped afterwards true
+in place probe: cost, 4 MB of private memory never touched: ok; opened in 1.2 ms; working set 36 -> 44 MB; shared with the card 0 -> 0 MB; the card copies it out in 1.0 ms
+in place probe: cost, 4 MB of a committed section never touched: ok; opened in 0.9 ms; working set 40 -> 44 -> after the card read all of it 44 MB; shared with the card 0 -> 0 -> 0 MB; the card copies it out in 1.0 ms
+in place probe: cost, for comparison: the card copies 4 MB out of a shared buffer of today's kind in 1.0 ms
+in place probe: VERDICT: private memory in place: reads true, writes true; the page pool's section in place: reads true, writes true, whatever the views do true; a reserved section is refused true (the pool must be made committed to be opened)
+in place probe: heaps on sections since the start: 3 on a view of the section (8 MB), 1 on the section itself (2 MB; their commit outlives the process, VICTORY_SECTION_BY_VIEW=0)
+ok
+test inplace::tests::warp_refute3_title_view_protect_unmap_remap_while_part_open ... 
+thread 'inplace::tests::warp_refute3_title_view_protect_unmap_remap_while_part_open' (42584) panicked at crates\victory-gpu\src\inplace.rs:2756:13:
+assertion `left == right` failed
+  left: 9437184
+ right: 7340032
+FAILED
+test inplace::tests::warp_reserved_section_returns_none_and_counts_not_openable ... ok
+
+failures:
+
+failures:
+    inplace::tests::warp_part_budget_cap_eviction_and_section_gone_cleanup
+    inplace::tests::warp_part_of_and_gpu_of_unify_aliased_views_and_cas
+    inplace::tests::warp_private_memory_gpu_of_and_freeing_invalidation
+    inplace::tests::warp_refute3_title_view_protect_unmap_remap_while_part_open
+
+test result: FAILED. 20 passed; 4 failed; 5 ignored; 0 measured; 1019 filtered out; finished in 0.10s
+

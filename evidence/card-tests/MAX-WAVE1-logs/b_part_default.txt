@@ -1,0 +1,18 @@
+
+running 1 test
+test inplace::tests::rtx5080_part_heap_uav_cas_aliases_refute3_and_residency ... 
+thread 'inplace::tests::rtx5080_part_heap_uav_cas_aliases_refute3_and_residency' (49780) panicked at crates\victory-gpu\src\inplace.rs:3034:13:
+assertion `left == right` failed
+  left: 2097152
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    inplace::tests::rtx5080_part_heap_uav_cas_aliases_refute3_and_residency
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 0.19s
+
+rc 101 wall 288 ms game-lock-at-end no

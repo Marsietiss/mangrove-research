@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zero-Copy Current Path</title>
+<style>
+  .zc{color:var(--foreground);font-family:var(--font-sans);font-size:13px;line-height:1.45}
+  .zc h1{font-size:19px;margin:0 0 4px}
+  .zc .sub{color:var(--foreground);opacity:.72;font-size:12px;margin:0 0 12px}
+  .zc .legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px;font-size:11.5px}
+  .zc .chip{border:1px solid var(--border);border-radius:6px;padding:3px 7px;background:var(--card)}
+  .zc .live{color:var(--success)} .zc .held{color:var(--warning)} .zc .bad{color:var(--destructive)} .zc .theirs{color:var(--info)}
+  .zc .stage{border:1px solid var(--border);border-radius:var(--radius);background:var(--card);padding:16px;margin:0 0 10px}
+  .zc .stage h2{font-size:12px;margin:0 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .zc .node{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--secondary)}
+  .zc .node b{display:block;font-size:12.5px}
+  .zc .node small{display:block;color:var(--foreground);opacity:.78;font-size:11px;margin-top:3px}
+  .zc .n-live{border-color:var(--success)} .zc .n-held{border-color:var(--warning)}
+  .zc .n-bad{border-color:var(--destructive)} .zc .n-theirs{border-color:var(--info)}
+  .zc .arrow{text-align:center;color:var(--muted);font-size:13px;padding:4px 0}
+  .zc .arrow span{font-size:11px;margin-left:6px}
+  .zc .row{display:flex;gap:8px;flex-wrap:wrap}
+  .zc .row .node{flex:1 1 190px}
+  .zc code{font-family:var(--font-mono);font-size:11px;color:var(--info)}
+  .zc table{width:100%;border-collapse:collapse;font-size:11.5px}
+  .zc th,.zc td{border:1px solid var(--border);padding:5px 7px;text-align:left;vertical-align:top}
+  .zc th{color:var(--muted);font-weight:600}
+  .zc .note{color:var(--foreground);opacity:.72;font-size:11.5px;margin-top:8px}
+  .zc .stage h2{color:var(--foreground);opacity:.6}
+  .zc th{color:var(--foreground);opacity:.7}
+  .zc .arrow{color:var(--foreground);opacity:.55}
+</style>
+</head>
+<body>
+<div class="zc">
+<h1>Zero-copy: the path as it actually runs today</h1>
+<p class="sub">Our tree at <code>92670e84d</code> (zero-copy line). Green = live and measured. Amber = designed, held. Red = confirmed hazard. Blue = the contributor's line, not ours.</p>
+<div class="legend">
+  <span class="chip live">live / measured</span>
+  <span class="chip held">designed, held</span>
+  <span class="chip bad">confirmed hazard</span>
+  <span class="chip theirs">contributor's, not ours</span>
+</div>
+
+<div class="stage"><h2>1 &middot; Title allocation</h2>
+  <div class="node"><b>XMemVirtualAlloc</b><small>site + flags + size + address window. A 32-bit request (flags &amp; 4) must be answered below 4 GiB (G-12).</small></div>
+  <div class="arrow">&#9660;<span>reservation shape decides the home</span></div>
+  <div class="row">
+    <div class="node"><b>64 KiB placeholder &rarr; upload pool</b><small>~174 MiB in 5 pieces; ring = 27 MiB write-combined piece at +0xb00000</small></div>
+    <div class="node"><b>committed private region</b><small>coherent / cpu-only classes by protection</small></div>
+  </div>
+  <div class="arrow">&#9660;</div>
+  <div class="node n-bad"><b>No owner registry</b><small><code>private_whole</code> is a bare VirtualQuery. The buffer path tries onion before inplace; the window path tries inplace before onion. Opposite orders, no canonical owner.</small></div>
+</div>
+
+<div class="stage"><h2>2 &middot; Placement homes</h2>
+  <div class="row">
+    <div class="node n-live"><b>LOWPRIVATE</b><small>write-watched private runs + MEM_WRITE_WATCH. Live.</small></div>
+    <div class="node n-live"><b>ONION host-opened</b><small>OpenExistingHeapFromAddress + cross-adapter buffer; card reads title PC memory in place.</small></div>
+    <div class="node n-live"><b>GARLIC rebar-at-VA</b><small>GPU_UPLOAD CPU mapping at the title VA, census-gated.</small></div>
+    <div class="node n-held"><b>HOST POOL (allocation-time)</b><small>One committed allocation answers the whole reservation; split / protect / map become no-ops. OP-9, HELD. The contributor has it working.</small></div>
+  </div>
+  <div class="note">Only one home may own a reservation. Today nothing enforces that, and <code>try_open_low_l0_dma</code> can open a second heap on a range that fell back to copy.</div>
+</div>
+
+<div class="stage"><h2>3 &middot; The frame path (what costs time)</h2>
+  <div class="node n-live"><b>ASK the write watch</b><small>coalesced per reservation per flush (ASK_FLUSH, banked). ~2 ms/frame ours; the texture block spends ~10 ms asking about ~2 MB.</small></div>
+  <div class="arrow">&#9660;</div>
+  <div class="node"><b>Refresh plan &rarr; copy up</b><small>CPU copies changed runs. Refresh is ~40.9 of 48.3 MB/frame and ~23.4 of 23.7 ms summed thread.</small></div>
+  <div class="arrow">&#9660;<span>GPU-read-only runs may take the direct route instead</span></div>
+  <div class="row">
+    <div class="node n-live"><b>L0 DMA</b><small>per-run heap on the largest GPU-RO run; <code>CopyBufferRegion</code> of dirty runs, ~0 MB CPU copy. Span gate <code>l0_span_allowed</code> is machine-verified (L5).</small></div>
+    <div class="node"><b>CPU copy up</b><small>everything else: cached, shader-written, aliased, over cap.</small></div>
+  </div>
+  <div class="arrow">&#9660;</div>
+  <div class="node n-bad"><b>Card executes, reads LIVE title memory</b><small>a queued copy is not a snapshot. Completion told before consumption lets the title reuse early (read-too-early).</small></div>
+  <div class="arrow">&#9660;</div>
+  <div class="node n-bad"><b>Landing / copy-back &rarr; merge</b><small>~10 ms/frame, mostly waiting on the card (8-9 ms) not moving bytes (0.2-0.4 ms). A late landing writes stale bytes over newer title writes (write-too-late). <code>safecopy::merge</code> is compare-then-store, not atomic.</small></div>
+</div>
+
+<div class="stage"><h2>4 &middot; Where the time actually is (measured, per block)</h2>
+  <table>
+    <tr><th>block</th><th>ms/frame</th><th>MB/frame</th><th>what the time is</th></tr>
+    <tr><td><code>1e1d4db</code> 1.3 GB</td><td>11.9-12.7</td><td>30</td><td>refreshing many buffers</td></tr>
+    <tr><td><code>1e1d03e</code> textures</td><td>8.5-11.7</td><td>1.9-2.5</td><td>asking, moving almost nothing</td></tr>
+    <tr><td><code>1e8649f</code> 185 MB</td><td>7.6-8.0</td><td>no real copy</td><td>the game's own small copies + placed pieces</td></tr>
+    <tr><td>copy-back</td><td>10.2-10.9</td><td>&mdash;</td><td>8-9 ms card wait, 0.2-0.4 ms moving</td></tr>
+  </table>
+  <div class="note">Contributor figures (their rig/scene). Our shop bar: the L0 copy route lands ~1-2 ms OVER the ~42.4 ms no-placement baseline. Their direct-read host pool: 35 &rarr; 25 ms. Not yet reproduced on a combined baseline.</div>
+</div>
+
+<div class="stage"><h2>5 &middot; The target: placement follows access behaviour</h2>
+  <div class="row">
+    <div class="node n-theirs"><b>SHARED home</b><small>one memory both use. Nothing copied, watched or guarded by construction. PC memory the card reads, or card memory the CPU writes.</small></div>
+    <div class="node"><b>COPIED home</b><small>a PC copy and a card copy. Tracking is the cost, so shrink it only after the shared move.</small></div>
+  </div>
+  <div class="arrow">&#9660;</div>
+  <table>
+    <tr><th>block</th><th>target home</th><th>status</th></tr>
+    <tr><td>185 MB ring + pieces</td><td>PC memory, card reads directly</td><td class="held">held (OP-9)</td></tr>
+    <tr><td><code>5eb1fc2</code> 1.8 GB</td><td>card memory the CPU writes</td><td class="held">pick by measurement</td></tr>
+    <tr><td><code>1e1d4db</code> 1.3 GB</td><td>card memory + PC copy, changed runs told</td><td class="held">count first</td></tr>
+    <tr><td>textures</td><td>card copy, converted once per generation</td><td class="held">quiet after first fill</td></tr>
+    <tr><td>unknown / mixed</td><td>conservative: guards, watch, explicit sync</td><td class="live">today's path</td></tr>
+  </table>
+</div>
+
+<div class="stage"><h2>6 &middot; What blocks the live move</h2>
+  <div class="row">
+    <div class="node n-bad"><b>Exclusive ownership</b><small>every mapping, lookup, fallback and retirement must recognize one owner per generation.</small></div>
+    <div class="node n-bad"><b>Copy-out fallback</b><small><code>lowprivate::back</code> has the sequence; the port wiring omits it. Refusal after substitution loses live bytes.</small></div>
+    <div class="node n-bad"><b>PB-18 admission</b><small>absent: ringbook is retrospective, <code>declare_l0_stable</code> is dead code. Needs prospective admission + a GPU-side witness.</small></div>
+    <div class="node n-bad"><b>No-op semantics</b><small>physical map / scatter must not drop the new pages' bytes; an early return skips eight registrations.</small></div>
+  </div>
+  <div class="note">All four confirmed at code level. Count batch building now; live placement held until the port carries them. PB-13 (a DMA write sets no CPU dirty bit) is the only proven hardware limit.</div>
+</div>
+</div>
+</body>
+</html>

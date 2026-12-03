@@ -1,0 +1,118 @@
+{
+ "name": "s5c-arch1-6ca32e5f4",
+ "claim": "speed",
+ "question": "ARCH-1 canonical backing ON once (exp/arch1-canonical 56ccff1a4 = ARCH1-FIX-5 on FIX-4 6bf276c59: FIX-4's run 214922 was stopped at load by a FALSE-ALARM failed-free warning -- MEASURED 0 L0 heaps open then, the error 87 was the title's own MEM_RELEASE semantics, not a heap. FIX-5: a global rounded-span L0 heap registry so l0_dma_let_go finds every standing heap even after the buffer is unregistered (no 256 cap, rounded overlap); gone marked first; fence-VALUE confirmation; on a bounded-wait timeout the heap is KEPT and the free BLOCKED+counted+warned (never silent); every free/decommit outcome counted per frame (FREE_OK/FAIL/BLOCKED); the 32-bit XMemFreeDefault path lets go first; the warning is gated on the experiment AND a heap actually standing over the range, last-error saved/restored. FIX-4: the ~18 MB/frame hot whole-send population is the ub_left runs of the ~133 copies whose WHOLE title span refuses private_whole (a reserved pool with committed sub-ranges, a span over several allocations, or a view); run 210324 measured ARCH1 SKIPPED 17.8-18.1 MB, 126 runs, ALL no-opened-heap, the old per-run fallback opened nothing (runs_in empty with LOW_PRIVATE_WATCH off + a 16 MiB floor). FIX-4: l0_candidates opens a per-run heap on the largest committed private RW sub-region found by a VirtualQuery walk (floor L0_RUN_MIN, the same open the ring uses, same L0InLayout/let-go/fence-value lifetime); GPU-RO ranges kept OFF the arch1 route (review P1); not-private refusal CLASS counters (mapped/reserve/protect/region/query) + per-run opens + by-address never-tried counters printed on the ARCH1 lines; counted VirtualFree error-87 warning. On top of FIX-3 89835ff77 / FIX-2 5babc9abc) on top of kept BAR, canary switches SET (VICTORY_L0_PROMPT=1 + VICTORY_L0_PROMPT_CANARY=1); vs BAR 34.0 ms @ ~7350 (190517) and baseline 36.5 @ 6877. Canary stalls the submitter: this arm's ms is NOT creditable (divergence arm). RUN MUST SHOW nonzero ARCH1 direct MB/frame AND CANARY_RUNS>0 before any ms reading; the eligibility line names the not-private class of whatever the walk could not open (a MEM_MAPPED view needs the section substrate, not built). Expected direct: up to ~17-18 MB/frame if the hot copies are private with committed sub-regions; the mapped share stays CPU until B1. Read lease (PB-23 protect-at-execution) NOT built: VirtualProtect on pages under an open heap fails error 87 (MEASURED, I_Lim). Exploratory, USER 19:1x.",
+ "fixture": {
+  "kind": "still",
+  "spot": {
+   "x": -2029.14,
+   "y": -5326.99,
+   "z": 5.98,
+   "heading": 0
+  },
+  "hold_frames": 600,
+  "repin_s": 12,
+  "pos_tol_m": 2.0,
+  "camera": null,
+  "camera_required": false,
+  "cam_tol_deg": 3.0,
+  "clock": "12:00",
+  "clock_required": true,
+  "clock_tol_min": 30,
+  "keepalive": true,
+  "keepalive_ms": 1500,
+  "keepalive_max_gap_s": 20
+ },
+ "draw_band": [
+  6500,
+  8500
+ ],
+ "min_admitted": 0.9,
+ "draws_match_pct": 5,
+ "warmup_s": 120,
+ "window_s": 240,
+ "ram_min_free_gb": 12,
+ "free_mb_floor": 128,
+ "gate_min": 25,
+ "base": "split",
+ "arms": {
+  "arch1": {
+   "kind": "timing",
+   "eye_test": "cause-s5-arch1",
+   "commit": "56ccff1a4",
+   "worktree": "build-arch1",
+   "exe_sha256": "EE08D2A5DD3A8E492C3668BB25403C6CF75635F2C9BE997A19315B21727A6C2A",
+   "settings": [
+    "VICTORY_CONTROL=1",
+    "VICTORY_CONTROL_WRITE=1",
+    "VICTORY_PREP_SPLIT=1",
+    "VICTORY_WINDOWS_BAR_MB=3072",
+    "VICTORY_WC_BAR=0",
+    "VICTORY_WINDOWS_OWN=0",
+    "VICTORY_REPLAN_COUNT=0",
+    "VICTORY_REFRESH_CHECK=0",
+    "VICTORY_LOW_L0_DMA=1",
+    "VICTORY_ARCH1_DIRECT=1",
+    "VICTORY_REFRESH_FROM_WRITERS=1",
+    "VICTORY_L0_PROMPT=1",
+    "VICTORY_L0_PROMPT_CANARY=1",
+    "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+   ],
+   "forbid": [
+    "VICTORY_READ_CENSUS",
+    "VICTORY_READER_CLASS",
+    "VICTORY_HOST_POOL_COUNT",
+    "VICTORY_COZ",
+    "VICTORY_TEXTURE_GEN"
+   ],
+   "forbid_lines": [
+    "read census per frame",
+    "causal profiling per frame"
+   ],
+   "expect_lines": [
+    "L0 prompt per frame (VICTORY_L0_PROMPT=1)",
+    "ARCH1 whole-send direct per frame (VICTORY_ARCH1_DIRECT=1)",
+    "ARCH1 whole-send SKIPPED per frame",
+    "ARCH1 open eligibility since the start (ARCH1-FIX-4)",
+    "ARCH1 title free/decommit per frame (ARCH1-FIX-5)"
+   ],
+   "record_keep": false
+  },
+  "split": {
+   "kind": "timing",
+   "eye_test": "cause-s5-split",
+   "commit": "0b51433a7",
+   "worktree": "build-texcam",
+   "exe_sha256": "524E1AA596AF62CE97ECEF46E0D3C014B9C9D56581DEBC743AED1AC88B41DEE5",
+   "settings": [
+    "VICTORY_CONTROL=1",
+    "VICTORY_CONTROL_WRITE=1",
+    "VICTORY_PREP_SPLIT=1",
+    "VICTORY_WC_BAR=0",
+    "VICTORY_WINDOWS_OWN=0",
+    "VICTORY_REPLAN_COUNT=0",
+    "VICTORY_REFRESH_CHECK=0",
+    "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::frame=info,victory_gpu::ringbook=info,victory_gpu::shadow=info"
+   ],
+   "forbid": [
+    "VICTORY_READ_CENSUS",
+    "VICTORY_READER_CLASS",
+    "VICTORY_HOST_POOL_COUNT",
+    "VICTORY_COZ",
+    "VICTORY_TEXTURE_GEN",
+    "VICTORY_WINDOWS_BAR_MB"
+   ],
+   "forbid_lines": [
+    "read census per frame",
+    "causal profiling per frame"
+   ],
+   "expect_lines": [
+    "; copies split (COPY-TIME"
+   ]
+  }
+ },
+ "order": [
+  "arch1",
+  "split"
+ ]
+}

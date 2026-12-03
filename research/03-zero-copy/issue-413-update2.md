@@ -1,0 +1,13 @@
+Update after canaries, refutes and a contract pass. Credit @procotos-art for the eligibility seam, ask-once-per-reservation, and the recovered first-draw snapshot discipline.
+
+1) Per-run L0 works mechanically on the 5080: whole-buffer open refused (host refuses a span over two allocations), per-run heap on the 27 MiB GPU-RO run opens, byte-exact (offset bias+a-off verified every byte), ~2.4-3.9 MB / 112-128 runs direct per frame.
+
+2) But deferred live-read breaks source-epoch (our PB-23), and that is the wrong-texture / patchy-road class. Card canary: record an L0 copy, rewrite the source ring before execution, submit -> destination holds the rewrite's bytes; two flights on one slot cross-contaminate; the prepare-time upload-snapshot control holds its own epoch. Impossibility confirmed from both sides: nothing lets the title overwrite a live ring while a DELAYED GPU copy reads the previous contents; generic native direct imports assumed a serialized flight. Your recovered first-draw hybrid (exact flight-private snapshot, retain to consuming fence, recheck before submit / refuse+rebuild, never refresh while active) is the correct fallback for mutable memory.
+
+3) The "delete GPU-write machinery" trim is subsumed by the shipped unified_back default: leaves(ReadOnly, GPU_RO)=true keeps GPU-RO pieces on the card (no fetch/land/put-back). The ~2 ms we measured came from running UNIFIED_BACK=0, a non-default that re-declares them. Trim parked.
+
+4) Route now being built to make LIVE zero-copy epoch-correct without a CPU snapshot: prompt-L0, executing the direct copies same-frame (own list + immediate submit + fence on the copy queue) so the live source read lands before the title's next ring write. Verifying road-clean + fps with L0 live. Fallbacks if the latency bound is unreliable: copy-on-write ring rename (fault-intercepted, guarantees the old epoch) or the flight-private snapshot.
+
+5) Synthesis: an adaptive per-region/per-flight policy choosing the cheapest correctness-preserving strategy (leave-on-card / live-L0 for provably-immutable / prompt-L0 / COW ring rename / epoch-frozen snapshot / full copy-back), promoting on positive evidence and demoting on any epoch mismatch. Zero-copy becomes one option the layer picks, not a global mode.
+
+6) Ready safe config measured at the road spot: unified_back=1 + epoch class + asking loop = 22.5 fps / 44.5 ms at 10518 draws (4.23 us/draw) vs unified_back=0 baseline 20.3 fps / 49 ms at 9150 draws (5.36 us/draw); copy-back 7.7 -> 3.0 ms. Contract written as docs/contracts/zero-copy.md (PB-1..22, each labelled and with a must-fail).

@@ -1,0 +1,15 @@
+
+running 10 tests
+test copyback_split::account::tests::a_copy_back_is_in_a_line_only_once_it_has_ended ... ok
+test copyback_split::account::tests::a_timer_runs_while_armed_and_measures ... ok
+test copyback_split::account::tests::guards_get_their_share_of_a_parallel_merge ... ok
+test copyback_split::account::tests::off_records_nothing_and_says_nothing ... ok
+test copyback_split::account::tests::texture_read_backs_are_beside_the_total ... ok
+test copyback_split::account::tests::the_line_says_each_part_per_frame ... ok
+test copyback_split::account::tests::the_parts_and_the_rest_add_up_to_the_total ... ok
+test copyback_split::account::tests::the_rest_never_goes_below_zero ... ok
+test copyback_split::account::tests::threads_add_up_and_each_line_starts_from_zero ... ok
+test copyback_split::tests::the_switch_is_registered_and_off_by_default ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 992 filtered out; finished in 0.01s
+

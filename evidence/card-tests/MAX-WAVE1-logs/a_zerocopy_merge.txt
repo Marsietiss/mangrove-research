@@ -1,0 +1,32 @@
+
+running 22 tests
+test zerocopy_merge::model::tests::a_desc_binds_only_what_the_card_can_land ... ok
+test zerocopy_merge::model::tests::a_dword_given_up_is_marked_and_left_for_the_cpu ... ok
+test zerocopy_merge::model::tests::a_store_before_the_put_no_put_and_an_evicted_stamp_give_the_card ... ok
+test zerocopy_merge::model::tests::a_store_between_read_and_write_is_kept_by_the_swap_and_lost_by_a_plain_store ... ok
+test zerocopy_merge::model::tests::an_alias_blocks_stamp_counts ... ok
+test zerocopy_merge::model::tests::cpu_byte_stores_into_the_same_dwords_are_never_lost ... byte race: 3000 rounds, 3634 swaps missed, no CPU store lost
+ok
+test zerocopy_merge::model::tests::random_interleavings_match_the_cpu_landing_byte_for_byte ... random interleavings: 600 cases, 1474 landings each way, old path differs in 491, bytes kept 1116
+ok
+test zerocopy_merge::model::tests::reproducer_the_titles_newer_byte_stays_only_with_title_wins ... ok
+test zerocopy_merge::model::tests::stamps_are_titlewins_stamps_and_compare_right_in_two_dwords ... ok
+test zerocopy_merge::model::tests::the_byte_masks_are_per_byte ... ok
+test zerocopy_merge::model::tests::the_shader_has_the_models_numbers ... ok
+test zerocopy_merge::model::tests::unaligned_spans_land_as_the_cpu_and_touch_nothing_outside ... unaligned spans: 128 cases
+ok
+test zerocopy_merge::tests::card_cpu_byte_stores_during_the_pass_are_never_lost ... ignored, runs on hardware GPU (RTX 5080)
+test zerocopy_merge::tests::the_stamps_agree_with_titlewins ... ok
+test zerocopy_merge::tests::warp_an_alias_blocks_stamp_counts_and_the_land_lands_once ... ok
+test zerocopy_merge::tests::warp_cpu_byte_stores_during_the_pass_are_never_lost ... software adapter: 194 swaps missed, no CPU store lost
+ok
+test zerocopy_merge::tests::warp_pieces_the_card_cannot_land_are_left_to_the_caller ... ok
+test zerocopy_merge::tests::warp_random_interleavings_match_the_cpu_landing ... software adapter: 500 cases, 1266 landings each way, old path differs in 414, bytes kept 953
+ok
+test zerocopy_merge::tests::warp_reproducer_the_titles_newer_byte_stays_only_with_title_wins ... ok
+test zerocopy_merge::tests::warp_the_bitmap_names_only_the_pieces_that_changed ... ok
+test zerocopy_merge::tests::warp_the_pass_compiles_narrow_and_wide ... ok
+test zerocopy_merge::tests::warp_unaligned_spans_land_as_the_cpu_and_touch_nothing_outside ... ok
+
+test result: ok. 21 passed; 0 failed; 1 ignored; 0 measured; 1026 filtered out; finished in 3.05s
+

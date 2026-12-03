@@ -1,0 +1,142 @@
+﻿{
+    "name":  "countlaunch-shop",
+    "folder":  "W\\rel045-dev2-check\\substrate\\play-coolfox",
+    "launcher":  "Play-mangrove.cmd",
+    "exe":  "victory-countlaunch.exe",
+    "branch":  "max/count-launch",
+    "game_dir":  "[game folder]",
+    "launch_args":  [
+                        "s",
+                        "-",
+                        "-",
+                        "auto"
+                    ],
+    "launch":  {
+                   "VICTORY_LATE_WAIT_LISTS":  "256",
+                   "VICTORY_WC_NO_BACK":  "2",
+                   "VICTORY_WC_NO_BACK_MIN_KB":  "256",
+                   "VICTORY_UNIFIED_BACK":  "0",
+                   "VICTORY_CARD_STEPS":  "2",
+                   "VICTORY_FRAMEGEN":  "0",
+                   "VICTORY_MOD_ADDRESSES":  "W\\mod-addresses.local.txt",
+                   "VICTORY_GUARD_SHARDED":  "1",
+                   "VICTORY_LOCK_TRIM":  "1",
+                   "VICTORY_STEPS_FAST":  "1",
+                   "VICTORY_SOFT_FAST":  "1",
+                   "VICTORY_PRELUDE_SHARED_ALLOC":  "1",
+                   "VICTORY_COPY_BESIDE":  "1",
+                   "VICTORY_STORE_BESIDE":  "1",
+                   "VICTORY_LOW_PRIVATE_WATCH":  "1",
+                   "VICTORY_LOW_L0_DMA":  "1",
+                   "VICTORY_WC_BAR":  "3",
+                   "VICTORY_ASK_FLUSH":  "1",
+                   "VICTORY_L0_RING_COUNT":  "1",
+                   "VICTORY_GPU_RO_LEAVES":  "1",
+                   "VICTORY_PACE_COUNT":  "1",
+                   "VICTORY_PRESENT_GATE_FRAMES":  "2"
+               },
+    "spot":  [
+                 -2029.14,
+                 -5326.99,
+                 5.98,
+                 0
+             ],
+    "clock":  12,
+    "on_foot":  true,
+    "camera":  "gameplay",
+    "skip_cutscene":  1,
+    "background":  false,
+    "pinned_save":  "",
+    "warmup_s":  20,
+    "discard_s":  5,
+    "teleport_each_phase":  true,
+    "walk_ms":  500,
+    "phases":  [
+                   {
+                       "name":  "throttle-flip",
+                       "switches":  {
+                                        "frame_throttle":  "flip",
+                                        "present_drain":  "0"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "throttle-gate",
+                       "switches":  {
+                                        "frame_throttle":  "gate",
+                                        "present_drain":  "0"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "A0-1",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "0"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "D2-1",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "2"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "A0-2",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "0"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "D2-2",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "2"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "A0-3",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "0"
+                                    },
+                       "seconds":  30
+                   },
+                   {
+                       "name":  "D2-3",
+                       "switches":  {
+                                        "frame_throttle":  "0",
+                                        "present_drain":  "2"
+                                    },
+                       "seconds":  30
+                   }
+               ],
+    "repeat":  1,
+    "metrics":  [
+                    "ms_per_frame",
+                    "draws_per_frame",
+                    "us_per_draw",
+                    "preparing_ms",
+                    "copy_back_ms",
+                    "prep_copies_ms",
+                    "gpu_wait_ms"
+                ],
+    "stop":  {
+                 "max_minutes":  10,
+                 "start_timeout_s":  420,
+                 "on_cutscene":  "mark",
+                 "on_gave_up":  "abort",
+                 "min_draws":  1000,
+                 "max_sample_ms":  2000,
+                 "min_samples":  20,
+                 "close":  true
+             },
+    "notes":  "COUNT launch (exe victory-countlaunch.exe C0C90CE7 = max/count-launch 0f59631f1: GPURO-FIX 32b6f0f8f + PACE_COUNT). All-on UNIFIED_BACK=0 + L0 + GPU_RO_LEAVES=1 + L0_RING_COUNT=1 + PACE_COUNT=1, VICTORY_PRESENT_GATE_FRAMES=2 (PRESENTX-HOLD-REFUTE-A P1-1: the faithful hold targets T-(P-1); the tighter depth bounds the cost from above). Phases: flip, gate, then interleaved A0/D2 x3 (frame_throttle 0; present_drain 0 vs 2) per PRESENTX-HOLD-REFUTE-B. Reads: (a) L0_RING put-back 0.00, kept bytes at land, fetch ~8-\u003e~0 MB; (b) pace count per phase: valid only if relay true, unmatched presents 0, looks skipped \u003c 5 %, P=3 asked; read hold_us_sum/frames + open-hold age + dropped + skipped (NOT the closed mean alone: under-reads); early tokens S_OK/S_FALSE split, depth 4+, L0 window; (c) HOLD COST = ms/frame D2 vs A0, pairwise, draws within 5 % or void; a 1 ms threshold sits on the 0.5-1.2 ms noise floor, so a difference under ~1.2 ms is unresolved, not zero. Count overhead is in both arms. present_drain=1 excluded (user 12-01: heavy lag, no fix). No perf verdict beyond the paired D2-A0 figure.",
+    "record":  false
+}

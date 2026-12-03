@@ -1,0 +1,19 @@
+
+running 13 tests
+test titlewins::tests::a_title_store_before_the_put_is_not_taken_for_a_later_one ... ok
+test titlewins::tests::keep_bytes_keeps_only_bytes_both_changed ... ok
+test titlewins::tests::landing_yield_never_lets_the_title_write_before_the_landing ... ok
+test titlewins::tests::landing_yield_waits_only_for_older_writers_and_is_bounded ... ok
+test titlewins::tests::latest_put_takes_the_newest_flight_that_meets_the_span ... ok
+test titlewins::tests::random_interleavings_end_as_on_the_console ... random interleavings: 500 cases, old path differs in 102, bytes kept 134
+ok
+test titlewins::tests::reproducer_a_landing_of_an_older_flight_keeps_the_titles_newer_store ... ok
+test titlewins::tests::stamps_tell_blocks_in_one_slot_apart ... ok
+test titlewins::tests::the_stamp_table_is_committed_whole_and_aligned ... ok
+test titlewins::tests::the_switches_are_registered_and_off_by_default ... ok
+test titlewins::tests::warp_the_stamp_table_opens_on_the_card_once ... ok
+test zerocopy_merge::model::tests::stamps_are_titlewins_stamps_and_compare_right_in_two_dwords ... ok
+test zerocopy_merge::tests::the_stamps_agree_with_titlewins ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 1035 filtered out; finished in 0.14s
+

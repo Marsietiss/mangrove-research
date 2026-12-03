@@ -1,0 +1,21 @@
+note: function body check: not all errors may have been reported; rerun with a higher value for --multiple-errors to find other potential errors in this function
+ --> probe_closure.rs:9:7
+  |
+9 | proof fn probe_eq() {
+  |       ^^^^^^^^^^^^^
+
+error: assertion failed
+  --> probe_closure.rs:12:12
+   |
+12 |     assert(f.ensures((0x1_0000_0000u64,), true));
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+error: assertion failed
+  --> probe_closure.rs:13:12
+   |
+13 |     assert(!f.ensures((0x1_0000_0001u64,), true));
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed
+
+verification results:: 0 verified, 1 errors
+error: aborting due to 2 previous errors
+

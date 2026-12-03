@@ -1,0 +1,19 @@
+
+running 1 test
+test zerocopy_merge::tests::card_cpu_byte_stores_during_the_pass_are_never_lost ... on NVIDIA GeForce RTX 5080
+
+thread 'zerocopy_merge::tests::card_cpu_byte_stores_during_the_pass_are_never_lost' (34276) panicked at crates\victory-gpu\src\zerocopy_merge\tests.rs:910:5:
+assertion `left == right` failed: stores of the CPU's undone
+  left: 84878
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    zerocopy_merge::tests::card_cpu_byte_stores_during_the_pass_are_never_lost
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 5.81s
+
+rc 101 wall 5905 ms game-lock-at-end no

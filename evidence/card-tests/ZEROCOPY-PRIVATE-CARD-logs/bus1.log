@@ -1,0 +1,260 @@
+﻿=== host::inplace_land::mix::card_private_parts_bus run 1 2026-12-01T02:13:50.9381070+02:00
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4350:61
+     |
+4350 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4399:61
+     |
+4399 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5511:46
+     |
+5511 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18177:17
+      |
+18177 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+System.Management.Automation.RemoteException
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+System.Management.Automation.RemoteException
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+System.Management.Automation.RemoteException
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+System.Management.Automation.RemoteException
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+System.Management.Automation.RemoteException
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+System.Management.Automation.RemoteException
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:742:5
+    |
+736 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+742 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+System.Management.Automation.RemoteException
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1271:15
+     |
+1271 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+System.Management.Automation.RemoteException
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+System.Management.Automation.RemoteException
+warning: `victory-gpu` (lib test) generated 28 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src\lib.rs (target\debug\deps\victory_gpu-62ea375a44473e41.exe)
+
+running 1 test
+card: NVIDIA GeForce RTX 5080; no victory.exe running
+binding (b) UAV table over the parts, slot in the record
+| Q | title memory | layout | way | binding | records | listed pieces | dispatches | ExecuteIndirect calls | GPU ms median (min-max, n) | ns per listed line | x one run | submit to fence ms | CPU record ms | left unstored a landing: dwords (pieces) | stored right | others untouched | counts as the layout | card-built records |
+| P5 | 32 x 2 MiB section | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.759 (2.641-3.145, n=20) | 2.63 | 1.00 | 2.848 | 0.013 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 34.685 (22.045-51.553, n=20) | 33.08 | 12.57 | 34.826 | 0.070 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.619 (5.504-5.713, n=20) | 5.36 | 2.04 | 5.701 | 0.022 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 362.433 (355.384-375.857, n=20) | 345.64 | 131.35 | 362.650 | 0.055 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 20.331 (20.154-21.313, n=20) | 19.39 | 7.37 | 20.422 | 0.047 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.681 (2.632-2.719, n=20) | 2.56 | 1.00 | 2.757 | 0.031 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 26.784 (21.183-42.122, n=20) | 25.54 | 9.99 | 26.916 | 0.053 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.589 (5.494-6.639, n=20) | 5.33 | 2.08 | 5.722 | 0.037 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 430.389 (393.379-468.149, n=20) | 410.45 | 160.52 | 430.590 | 0.073 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 20.706 (20.355-21.409, n=20) | 19.75 | 7.72 | 20.830 | 0.092 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.776 (2.634-3.085, n=20) | 2.65 | 1.00 | 2.859 | 0.045 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 21.560 (21.535-21.892, n=20) | 20.56 | 7.77 | 21.692 | 0.082 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.571 (5.497-6.184, n=20) | 5.31 | 2.01 | 5.676 | 0.043 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 355.638 (337.634-414.325, n=20) | 339.16 | 128.10 | 355.789 | 0.054 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 19.662 (19.534-20.707, n=20) | 18.75 | 7.08 | 19.763 | 0.029 | 0 (0) | true | true | true | - |
+after: no victory.exe running
+System.Management.Automation.RemoteException
+All rows again:
+| Q | title memory | layout | way | binding | records | listed pieces | dispatches | ExecuteIndirect calls | GPU ms median (min-max, n) | ns per listed line | x one run | submit to fence ms | CPU record ms | left unstored a landing: dwords (pieces) | stored right | others untouched | counts as the layout | card-built records |
+| P5 | 32 x 2 MiB section | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.759 (2.641-3.145, n=20) | 2.63 | 1.00 | 2.848 | 0.013 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 34.685 (22.045-51.553, n=20) | 33.08 | 12.57 | 34.826 | 0.070 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.619 (5.504-5.713, n=20) | 5.36 | 2.04 | 5.701 | 0.022 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 362.433 (355.384-375.857, n=20) | 345.64 | 131.35 | 362.650 | 0.055 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB section | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 20.331 (20.154-21.313, n=20) | 19.39 | 7.37 | 20.422 | 0.047 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.681 (2.632-2.719, n=20) | 2.56 | 1.00 | 2.757 | 0.031 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 26.784 (21.183-42.122, n=20) | 25.54 | 9.99 | 26.916 | 0.053 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.589 (5.494-6.639, n=20) | 5.33 | 2.08 | 5.722 | 0.037 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 430.389 (393.379-468.149, n=20) | 410.45 | 160.52 | 430.590 | 0.073 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 20.706 (20.355-21.409, n=20) | 19.75 | 7.72 | 20.830 | 0.092 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0 (1 run) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 2.776 (2.634-3.085, n=20) | 2.65 | 1.00 | 2.859 | 0.045 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0-1,3-15 (2 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 21.560 (21.535-21.892, n=20) | 20.56 | 7.77 | 21.692 | 0.082 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | dwords 0-1,3-15 (2 runs) | G2 k=2 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 3 | 3 | 5.571 (5.497-6.184, n=20) | 5.31 | 2.01 | 5.676 | 0.043 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | every other dword (8 runs) | one pass (every run in one dispatch) | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 1 | 1 | 355.638 (337.634-414.325, n=20) | 339.16 | 128.10 | 355.789 | 0.054 | 0 (0) | true | true | true | - |
+| P5 | 32 x 2 MiB private ww+wc | every other dword (8 runs) | G2 k=8 | (b) UAV table over the parts, slot in the record | CPU-built, by title address | 1024 | 9 | 9 | 19.662 (19.534-20.707, n=20) | 18.75 | 7.08 | 19.763 | 0.029 | 0 (0) | true | true | true | - |
+test host::inplace_land::mix::card_private_parts_bus_one_pass_and_g2 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1092 filtered out; finished in 50.53s
+
+=== end 2026-12-01T02:14:41.6634143+02:00
+DONE

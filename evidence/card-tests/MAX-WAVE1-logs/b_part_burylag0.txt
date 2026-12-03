@@ -1,0 +1,7 @@
+
+running 1 test
+test inplace::tests::rtx5080_part_heap_uav_cas_aliases_refute3_and_residency ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1051 filtered out; finished in 0.19s
+
+rc 0 wall 243 ms game-lock-at-end no

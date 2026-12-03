@@ -1,0 +1,70 @@
+diff --git a/crates/victory-gpu/src/inplace.rs b/crates/victory-gpu/src/inplace.rs
+index 21b8effcc..c80aab440 100644
+--- a/crates/victory-gpu/src/inplace.rs
++++ b/crates/victory-gpu/src/inplace.rs
+@@ -881,6 +881,8 @@ fn private_gpu_of(device: &ID3D12Device, va: usize, len: usize) -> Option<GpuTar
+                 });
+             }
+             parts_logic::PrivateCacheLookup::RefusedCached => {
++                #[cfg(test)]
++                eprintln!("MAXDBG private_gpu_of: refused (cached) va {va:#x}");
+                 PART_STATS[2].fetch_add(1, Ordering::Relaxed);
+                 return None;
+             }
+@@ -901,10 +903,14 @@ fn private_gpu_of(device: &ID3D12Device, va: usize, len: usize) -> Option<GpuTar
+         || info.Type != mem::MEM_PRIVATE
+         || info.Protect != mem::PAGE_READWRITE
+     {
++        #[cfg(test)]
++        eprintln!("MAXDBG private_gpu_of: VirtualQuery {queried} state {:#x} type {:#x} protect {:#x}", info.State, info.Type, info.Protect);
+         PART_STATS[2].fetch_add(1, Ordering::Relaxed);
+         return None;
+     }
+     let Some(bounds) = parts_logic::resolve_private_part(va, len, info.BaseAddress as usize, info.RegionSize) else {
++        #[cfg(test)]
++        eprintln!("MAXDBG private_gpu_of: no bounds va {va:#x} len {len:#x} region {:#x}+{:#x}", info.BaseAddress as usize, info.RegionSize);
+         PART_STATS[2].fetch_add(1, Ordering::Relaxed);
+         return None;
+     };
+@@ -913,6 +919,8 @@ fn private_gpu_of(device: &ID3D12Device, va: usize, len: usize) -> Option<GpuTar
+ 
+     let cap = zero_copy_budget();
+     if !parts_logic::try_reserve_budget(&PART_STATS[1], part_bytes, cap) {
++        #[cfg(test)]
++        eprintln!("MAXDBG private_gpu_of: over budget: part {part_bytes:#x} cap {cap:#x} locked {:#x}", PART_STATS[1].load(Ordering::Relaxed));
+         PART_STATS[4].fetch_add(1, Ordering::Relaxed);
+         return None;
+     }
+@@ -923,6 +931,8 @@ fn private_gpu_of(device: &ID3D12Device, va: usize, len: usize) -> Option<GpuTar
+         Ok(pair) => pair,
+         Err(error) => {
+             parts_logic::release_budget(&PART_STATS[1], part_bytes);
++            #[cfg(test)]
++            eprintln!("MAXDBG private_gpu_of: open refused {:#x}+{part_bytes:#x}: {error}", bounds.start);
+             let oom = note_host_refusal("private part", bounds.start, part_bytes, &error);
+             let retry_at = if oom { now_ms.saturating_add(parts_logic::OOM_RETRY_MS) } else { u64::MAX };
+             let mut parts = parts_write();
+diff --git a/crates/victory-gpu/src/shadow.rs b/crates/victory-gpu/src/shadow.rs
+index ff834f403..86b5b926f 100644
+--- a/crates/victory-gpu/src/shadow.rs
++++ b/crates/victory-gpu/src/shadow.rs
+@@ -6745,6 +6745,8 @@ impl Shadow {
+             size: len.next_multiple_of(PIECE as u64),
+         });
+         shadow.watched = AtomicU8::new(1);
++        // MAXFIX (scratch): `lazy::on()` is true in test builds; 1 = lands as before.
++        shadow.lazy = std::sync::atomic::AtomicUsize::new(1);
+         let shadow = Arc::new(shadow);
+         std::mem::forget(shadow.clone());
+         shadow
+diff --git a/crates/victory-gpu/src/zerocopy_merge/tests.rs b/crates/victory-gpu/src/zerocopy_merge/tests.rs
+index db2faf3c9..e0391483b 100644
+--- a/crates/victory-gpu/src/zerocopy_merge/tests.rs
++++ b/crates/victory-gpu/src/zerocopy_merge/tests.rs
+@@ -942,3 +942,6 @@ fn card_cpu_byte_stores_during_the_pass_are_never_lost() {
+     eprintln!("on the card: {misses} swaps missed, no CPU store lost");
+     assert!(misses > 0, "the card and the CPU never met in a dword");
+ }
++
++// MAX scratch (not for the branch).
++mod max_scratch;

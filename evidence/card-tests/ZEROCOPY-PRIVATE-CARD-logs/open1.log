@@ -1,0 +1,364 @@
+﻿=== host::inplace_land::private::card_private_open run 1 2026-12-01T01:41:30.1603156+02:00
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4350:61
+     |
+4350 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4399:61
+     |
+4399 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5511:46
+     |
+5511 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18177:17
+      |
+18177 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+System.Management.Automation.RemoteException
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+System.Management.Automation.RemoteException
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+System.Management.Automation.RemoteException
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+System.Management.Automation.RemoteException
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+System.Management.Automation.RemoteException
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+System.Management.Automation.RemoteException
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+System.Management.Automation.RemoteException
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+System.Management.Automation.RemoteException
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:742:5
+    |
+736 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+742 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+System.Management.Automation.RemoteException
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1271:15
+     |
+1271 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+System.Management.Automation.RemoteException
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+System.Management.Automation.RemoteException
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+System.Management.Automation.RemoteException
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+System.Management.Automation.RemoteException
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+System.Management.Automation.RemoteException
+warning: `victory-gpu` (lib test) generated 28 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src\lib.rs (target\debug\deps\victory_gpu-62ea375a44473e41.exe)
+
+running 1 test
+card: NVIDIA GeForce RTX 5080; no victory.exe running
+System.Management.Automation.RemoteException
+## watched, read-write (the host's today) (1277 MiB)
+ROW1 | watched, read-write (the host's today) | allocated at 0x100000000: committed, type 0x20000, protection 0x4, 1307648 KiB alike |
+ROW6 | watched, read-write (the host's today) | no part open | CPU write of all 1277 MiB by 1 MiB memcpys 626 MB/s | 1 MiB memcpy out 39347 MB/s (min 4333, max 47233, n 32) | single 4-byte read 21 ns |
+ROW1a | first 64 KiB | offset 0x0, 0x10000 bytes | ok, heap 64 KiB; the card's byte 0 is the title's byte at the part's address | 19.31 ms |
+ROW1a | start 4 KiB in, 64 KiB long | offset 0x1000, 0x10000 bytes | opened; place REFUSED 0x80070057 (The parameter is incorrect.) | 16.99 ms |
+ROW1a | start 32 KiB in, 32 KiB long | offset 0x8000, 0x8000 bytes | opened; place REFUSED 0x80070057 (The parameter is incorrect.) | 12.70 ms |
+ROW1a | start 64 KiB in, 4 KiB long | offset 0x10000, 0x1000 bytes | ok, heap 4 KiB; the card's byte 0 is the title's byte at the part's address | 9.81 ms |
+ROW1a | start 64 KiB in, 68 KiB long | offset 0x10000, 0x11000 bytes | ok, heap 68 KiB; the card's byte 0 is the title's byte at the part's address | 9.07 ms |
+ROW1a | start 60 KiB in, 8 KiB long (across a 64 KiB edge) | offset 0xf000, 0x2000 bytes | opened; place REFUSED 0x80070057 (The parameter is incorrect.) | 7.85 ms |
+ROW1a | 1 MiB from 1 MiB | offset 0x100000, 0x100000 bytes | ok, heap 1024 KiB; the card's byte 0 is the title's byte at the part's address | 11.43 ms |
+ROW1a | 128 KiB across the 2 MiB edge | offset 0x1f0000, 0x20000 bytes | ok, heap 128 KiB; the card's byte 0 is the title's byte at the part's address | 11.01 ms |
+ROW1a | 64 MiB from 100 MiB + 4 KiB | offset 0x6401000, 0x4000000 bytes | opened; place REFUSED 0x80070057 (The parameter is incorrect.) | 10.23 ms |
+ROW1a | 2 MiB from 700 MiB (inside) | offset 0x2bc00000, 0x200000 bytes | ok, heap 2048 KiB; the card's byte 0 is the title's byte at the part's address | 3.31 ms |
+ROW1a | the last 64 KiB (ends at the end) | offset 0x4fcf0000, 0x10000 bytes | ok, heap 64 KiB; the card's byte 0 is the title's byte at the part's address | 0.18 ms |
+ROW1a | the last 64 KiB and 64 KiB past the end | offset 0x4fcf0000, 0x20000 bytes | open REFUSED 0x80070057 (The parameter is incorrect.) | 0.06 ms |
+ROW1a | 4 KiB past the end | offset 0x4fcf0000, 0x11000 bytes | open REFUSED 0x80070057 (The parameter is incorrect.) | 0.01 ms |
+ROW1 | watched, read-write (the host's today) | 64 MiB parts: 20 of 20 opened at once | open + place ms: median 4.47, min 2.38, max 13.41, all 115.9 | working set 1416 -> 1417 MB | heap 65536 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW6 | watched, read-write (the host's today) | 20 parts open | - | 1 MiB memcpy out 51150 MB/s (min 6164, max 57932, n 32) | single 4-byte read 16 ns |
+ROW2 | watched, read-write (the host's today) | part 0 at 0 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (4839 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 1 at 64 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.4 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9278 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 2 at 128 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (7860 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 3 at 192 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (7731 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 4 at 256 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9142 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 5 at 320 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9383 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 6 at 384 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9111 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 7 at 448 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9165 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 8 at 512 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (8847 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 9 at 576 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (10315 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 10 at 640 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9851 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 11 at 704 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9019 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 12 at 768 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (8958 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 13 at 832 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9628 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 14 at 896 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (8991 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 15 at 960 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (8957 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 16 at 1024 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9786 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 17 at 1088 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9048 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 18 at 1152 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9205 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | part 19 at 1216 MiB, 61 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (10318 MB/s CPU read) |
+ROW2 | watched, read-write (the host's today) | all 20 parts, 1277 MiB | wrong dwords CPU -> card 0, card -> CPU 0 | card copy out 25.3 GB/s, CPU read 8750 MB/s |
+ROW1 | watched, read-write (the host's today) | beside the 64 MiB parts: the whole allocation as one part (OpenExistingHeapFromAddress1) | ok, 70.3 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | watched, read-write (the host's today) | beside the 64 MiB parts: the whole allocation by its base (OpenExistingHeapFromAddress) | ok, 69.2 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x621 |
+ROW1 | watched, read-write (the host's today) | beside the 64 MiB parts: a 64 MiB part over two open parts (from 32 MiB) | ok, 14.2 ms; heap 65536 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | watched, read-write (the host's today) | parts closed in 29.1 ms; released true in 60.8 ms (first refusal 0) |
+ROW1b | 2048 KiB parts over 1277 MiB | 638 of 638 open at once | open + place ms: median 4.157, all 2.67 s | working set 1417 -> 1422 MB | closing all 70 ms | the last part reads the title's bytes: true |
+ROW1b | 64 KiB parts over 1277 MiB | 20432 of 20432 open at once | open + place ms: median 2.840, all 77.18 s | working set 1419 -> 1577 MB | closing all 4421 ms | the last part reads the title's bytes: true |
+System.Management.Automation.RemoteException
+## watched, read-write, write-combined (1277 MiB)
+ROW1 | watched, read-write, write-combined | allocated at 0x100000000: committed, type 0x20000, protection 0x404, 1307648 KiB alike |
+ROW6 | watched, read-write, write-combined | no part open | CPU write of all 1277 MiB by 1 MiB memcpys 463 MB/s | 1 MiB memcpy out 599 MB/s (min 549, max 604, n 32) | single 4-byte read 117 ns |
+ROW1 | watched, read-write, write-combined | 64 MiB parts: 20 of 20 opened at once | open + place ms: median 9.29, min 5.08, max 17.15, all 189.8 | working set 1468 -> 1468 MB | heap 65536 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW6 | watched, read-write, write-combined | 20 parts open | - | 1 MiB memcpy out 595 MB/s (min 538, max 600, n 32) | single 4-byte read 118 ns |
+ROW2 | watched, read-write, write-combined | part 0 at 0 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (450 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 1 at 64 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.4 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 2 at 128 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (454 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 3 at 192 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (22.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 4 at 256 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (456 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 5 at 320 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.3 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (440 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 6 at 384 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (442 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 7 at 448 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (463 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 8 at 512 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.4 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (455 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 9 at 576 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (460 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 10 at 640 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (463 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 11 at 704 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (465 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 12 at 768 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (457 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 13 at 832 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 14 at 896 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.3 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (452 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 15 at 960 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 16 at 1024 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 17 at 1088 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (457 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 18 at 1152 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (440 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | part 19 at 1216 MiB, 61 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (463 MB/s CPU read) |
+ROW2 | watched, read-write, write-combined | all 20 parts, 1277 MiB | wrong dwords CPU -> card 0, card -> CPU 0 | card copy out 25.1 GB/s, CPU read 457 MB/s |
+ROW1 | watched, read-write, write-combined | beside the 64 MiB parts: the whole allocation as one part (OpenExistingHeapFromAddress1) | ok, 180.7 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | watched, read-write, write-combined | beside the 64 MiB parts: the whole allocation by its base (OpenExistingHeapFromAddress) | ok, 177.7 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x621 |
+ROW1 | watched, read-write, write-combined | beside the 64 MiB parts: a 64 MiB part over two open parts (from 32 MiB) | ok, 13.9 ms; heap 65536 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | watched, read-write, write-combined | parts closed in 20.6 ms; released true in 75.1 ms (first refusal 0) |
+System.Management.Automation.RemoteException
+## not watched, read-write (1277 MiB)
+ROW1 | not watched, read-write | allocated at 0x100000000: committed, type 0x20000, protection 0x4, 1307648 KiB alike |
+ROW6 | not watched, read-write | no part open | CPU write of all 1277 MiB by 1 MiB memcpys 662 MB/s | 1 MiB memcpy out 39794 MB/s (min 6818, max 43330, n 32) | single 4-byte read 22 ns |
+ROW1 | not watched, read-write | 64 MiB parts: 20 of 20 opened at once | open + place ms: median 7.04, min 2.70, max 13.84, all 143.5 | working set 1468 -> 1468 MB | heap 65536 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW6 | not watched, read-write | 20 parts open | - | 1 MiB memcpy out 33186 MB/s (min 6201, max 41121, n 32) | single 4-byte read 24 ns |
+ROW2 | not watched, read-write | part 0 at 0 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (5670 MB/s CPU read) |
+ROW2 | not watched, read-write | part 1 at 64 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (7885 MB/s CPU read) |
+ROW2 | not watched, read-write | part 2 at 128 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (7324 MB/s CPU read) |
+ROW2 | not watched, read-write | part 3 at 192 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9130 MB/s CPU read) |
+ROW2 | not watched, read-write | part 4 at 256 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9650 MB/s CPU read) |
+ROW2 | not watched, read-write | part 5 at 320 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9781 MB/s CPU read) |
+ROW2 | not watched, read-write | part 6 at 384 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9398 MB/s CPU read) |
+ROW2 | not watched, read-write | part 7 at 448 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9723 MB/s CPU read) |
+ROW2 | not watched, read-write | part 8 at 512 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9563 MB/s CPU read) |
+ROW2 | not watched, read-write | part 9 at 576 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9765 MB/s CPU read) |
+ROW2 | not watched, read-write | part 10 at 640 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9600 MB/s CPU read) |
+ROW2 | not watched, read-write | part 11 at 704 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9808 MB/s CPU read) |
+ROW2 | not watched, read-write | part 12 at 768 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9992 MB/s CPU read) |
+ROW2 | not watched, read-write | part 13 at 832 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9509 MB/s CPU read) |
+ROW2 | not watched, read-write | part 14 at 896 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9460 MB/s CPU read) |
+ROW2 | not watched, read-write | part 15 at 960 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.4 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9485 MB/s CPU read) |
+ROW2 | not watched, read-write | part 16 at 1024 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9448 MB/s CPU read) |
+ROW2 | not watched, read-write | part 17 at 1088 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.4 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9647 MB/s CPU read) |
+ROW2 | not watched, read-write | part 18 at 1152 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9534 MB/s CPU read) |
+ROW2 | not watched, read-write | part 19 at 1216 MiB, 61 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.1 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (9650 MB/s CPU read) |
+ROW2 | not watched, read-write | all 20 parts, 1277 MiB | wrong dwords CPU -> card 0, card -> CPU 0 | card copy out 25.3 GB/s, CPU read 9041 MB/s |
+ROW1 | not watched, read-write | beside the 64 MiB parts: the whole allocation as one part (OpenExistingHeapFromAddress1) | ok, 56.0 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write | beside the 64 MiB parts: the whole allocation by its base (OpenExistingHeapFromAddress) | ok, 50.9 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write | beside the 64 MiB parts: a 64 MiB part over two open parts (from 32 MiB) | ok, 9.7 ms; heap 65536 KiB: type 4 (4 custom), CPU pages 3 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write | parts closed in 19.9 ms; released true in 34.7 ms (first refusal 0) |
+System.Management.Automation.RemoteException
+## not watched, read-write, write-combined (1277 MiB)
+ROW1 | not watched, read-write, write-combined | allocated at 0x100000000: committed, type 0x20000, protection 0x404, 1307648 KiB alike |
+ROW6 | not watched, read-write, write-combined | no part open | CPU write of all 1277 MiB by 1 MiB memcpys 644 MB/s | 1 MiB memcpy out 585 MB/s (min 552, max 592, n 32) | single 4-byte read 122 ns |
+ROW1 | not watched, read-write, write-combined | 64 MiB parts: 20 of 20 opened at once | open + place ms: median 11.99, min 5.34, max 19.51, all 227.0 | working set 1419 -> 1419 MB | heap 65536 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW6 | not watched, read-write, write-combined | 20 parts open | - | 1 MiB memcpy out 580 MB/s (min 535, max 592, n 32) | single 4-byte read 120 ns |
+ROW2 | not watched, read-write, write-combined | part 0 at 0 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 1 at 64 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.2 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (460 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 2 at 128 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (465 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 3 at 192 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (466 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 4 at 256 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (24.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (463 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 5 at 320 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.3 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (463 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 6 at 384 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 7 at 448 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (23.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (453 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 8 at 512 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 9 at 576 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.3 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (457 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 10 at 640 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (467 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 11 at 704 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.9 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 12 at 768 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.7 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 13 at 832 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (466 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 14 at 896 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.3 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (458 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 15 at 960 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.8 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (462 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 16 at 1024 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (26.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (453 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 17 at 1088 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.0 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 18 at 1152 MiB, 64 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.6 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (464 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | part 19 at 1216 MiB, 61 MiB | CPU bytes from before the open, read by the card: 0 wrong dwords | CPU stores with the part open, read by the card: 0 wrong (25.5 GB/s card copy out, submit to fence) | card stores read by the CPU: 0 wrong (467 MB/s CPU read) |
+ROW2 | not watched, read-write, write-combined | all 20 parts, 1277 MiB | wrong dwords CPU -> card 0, card -> CPU 0 | card copy out 25.5 GB/s, CPU read 462 MB/s |
+ROW1 | not watched, read-write, write-combined | beside the 64 MiB parts: the whole allocation as one part (OpenExistingHeapFromAddress1) | ok, 176.1 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write, write-combined | beside the 64 MiB parts: the whole allocation by its base (OpenExistingHeapFromAddress) | ok, 179.3 ms; heap 1307648 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write, write-combined | beside the 64 MiB parts: a 64 MiB part over two open parts (from 32 MiB) | ok, 12.6 ms; heap 65536 KiB: type 4 (4 custom), CPU pages 2 (2 write-combine, 3 write-back), pool 1 (1 the PC's memory), alignment 4194304, flags 0x421 |
+ROW1 | not watched, read-write, write-combined | parts closed in 18.6 ms; released true in 32.7 ms (first refusal 0) |
+after: no victory.exe running
+test host::inplace_land::private::card_private_open_parts_coherence_and_reads ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1091 filtered out; finished in 152.57s
+
+=== end 2026-12-01T01:44:02.9404190+02:00
+DONE

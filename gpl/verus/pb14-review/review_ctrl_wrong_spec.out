@@ -1,0 +1,15 @@
+error: postcondition not satisfied
+  --> W/l5-pb14-verify/ctrl_wrong_spec.rs:23:13
+   |
+23 |       ensures b == span_ok_math(start as int, len as int),
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ failed this postcondition
+...
+30 | /     len >= L0_DMA_MIN && match start.checked_add(len) {
+31 | |         Some(end) => end <= (1 << 32),
+32 | |         None => false,
+33 | |     }
+   | |_____- at the end of the function body
+
+verification results:: 3 verified, 1 errors
+error: aborting due to 1 previous error
+

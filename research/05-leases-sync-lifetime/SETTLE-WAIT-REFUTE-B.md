@@ -1,0 +1,32 @@
+# SETTLE-WAIT-REFUTE-B (lens B: cost, evidence, can the tests fail) 12-02, docs only
+Sources: code graph skipped (target lines read directly in build-count-launch host.rs 5419/7048/11409, shadow.rs 7047; graph snapshot is behind); kit graph and Exa skipped (nothing outside our host decides cost). Logs stripped of ANSI: 190231 (UB=0) and 095849 (UB=1).
+
+## Verdict: BUILD THE COUNT ONLY (a', b stay unbuilt until the count AND a frame-time proof exist)
+The count is cheap and answers real questions. Nothing in the design proves the 10 ms buys frame time, and the GUESS for the cause is partly contradicted by the log.
+
+## P0 (the prize is not shown to be on the critical path)
+1. The only evidence that the wait costs frame time is arithmetic: "22.3 preparing" + 10.3 wait = 32.6, but the frame is 39.8 ms (`25.1 fps, 39.8 ms/frame (22.3 preparing ... 9.8 on the GPU; 4.6 copying back)`). No log line says the title thread blocks on the submit thread. Section 5 of the design says "at most ~6 ms" yet the sentence is built on "submit thread = 22 + 10"; whether `preparing` already contains the wait is not shown (relay_wait adds to SUBMISSION_US, host.rs 7068-7072).
+2. Natural experiment against it: UB=1 has NO writer wait (0.0106 waits, 0.019 ms a frame) and its frames are 43.1-43.7 ms with `23.8-25.3 preparing`, not faster than 40 ms. Scenes differ (8155 vs 5526 draws), so it is not proof either way, but it is the one data point and it points the wrong way.
+Smallest fix: before a' or b, one paired UB=0 A/B that removes the wait without correctness (e.g. count-run with the wait shortened is not possible; instead use the existing REPLAN_TAKE arm: waits 0.31 -> 0.14 per board 2097; read what frame ms did on that A/B). If 0.17 fewer waits (~1.7 ms) gave no frame ms, the whole prize is void. Add this as T0 to section 4.
+
+## P1 (the cause GUESS "writer already copied back" conflicts with the wait length)
+Log, refreshes line: `waited for the writers: 1.00 waits, 10.30 ms; per wait 7.6 flights in the air, the last writer 5.8 of them in (needed landed), 7.6 landed`. A wait is entered only when some writer is still in `line` (writers_landed false, host.rs 5419/11437) and it lasts ~10 ms, i.e. a card run of 5-6 flights. A U2 piece (writer already out of pending) belongs to a writer that is NOT holding the wait. That is possible (Unknown piece from a writer that landed between plan and check; the 0.62-0.88 "plans made again" shows it happens) but the design's 70-95% share (section 5) is assumed, not measured; the data fits the other reading too: Unknown piece's W still in the air, i.e. U3/U4, where a' saves nothing and a'' saves only 10 ms minus that writer's time (likely most of it, a writer 5.8 of 7.6 deep).
+Also `0.68 the title wrote the writer's bytes` of 1.00 only: a' can at most remove 0.68 of the waits, and 0.32 "landed after the plan, again" wait remains unless (b) is built. The cost model credits a' with 0.81; 0.68 / 1.00 is what the log says for 190231 (0.64 in the 10-ms note). Scale: 0.68 x 10.3 = 7.0 ms gross at 100% U2, not 5.7-7.7 at 70-95%.
+Smallest fix: C2 must add class U6 "W still in the air (pending covers, but the check's snapshot is older)" and report the share of waits where EVERY non-holding piece is U2 AND no Moved. The decision threshold must be on waits, not on pieces.
+
+## P1 (net ms model)
+Gross a' at 100%: 0.68 x 10.3 = 7.0 ms (waits) ; at the design's 70% gate: 4.9 ms. Costs the design lists as ~0.1 ms per re-ask (GUESS, 0.8/frame = 0.1 ms) are too low: log `write watch ... 90.1 askings made run by run, 4.65 ms in them` = 0.052 ms per asking mean, but a re-ask after a drop is a LineMoved-safe ask plus the CPU refresh of the landed bytes: pieces `5.2 could not tell (58.3 KB compared)`, `(113.0 KB compared)` per frame (two samples: 58 vs 113 KB, so the refresh volume is not even stable). 113 KB memcpy is ~0.02 ms, small. So the CPU side is cheap; the real unpaid cost is the ask1 line the design itself cites: +0.47 ms (CI -0.05..0.92) to +1.04 ms per frame, and a' needs the ask on. Net a' = 7.0 - 1.0 - 0.1 = ~5.9 ms at best, ~3.8 at the 70% gate, ~0 if U3/U4 dominate. b: 0.32 x 10.3 = 3.3 ms gross, minus 0.5-1.0 = 2.3-2.8, NOT the design's 0.5-1.4 (it used 0.19 from a sparse early sample; the later frame lines show 0.14 only after REPLAN_TAKE, 0.32 without). Either way these are frame-line gains only if P0 holds.
+
+## P2
+- "4.14 could not tell" is a whole-run mean over 385 lines. The play-time lines read 5.21, 5.67, 5.44 a frame. Per piece in `per writer` counts, not per wait; 6.0 refreshes in 2.0 submissions, 1.00 refusals a frame, so ~5 pieces per refused plan (not 4.14). Quote the play-phase figure.
+- UB=0 is not shipped (PROJECT.md line 20: defaults `unified_back 1`; UB=0 only for rt/copyall launchers and BVH_BUILDER=1; batch 11 judged `unified_back 1` a win; the user's NPC-stretch eye test saw UB=1 hide it). WORKBOARD 19:20 says "The settle lever is UB=0 only." Nobody wrote the path from UB=0 to shipping. Name the user config the prize applies to (head-fix config UB=0 + LOW_L0_DMA, board 09:4x) or state "no prize on shipped default".
+- T6 positive control is by planted counts only; add one where the count must read ZERO U2 on a plan whose writer is in the air (the exact P1 confusion).
+- Count run is one scene (shop front), one driver, ~3 minutes; the thresholds (70%, 30%, 50%) are chosen without any prior and can only fail on that scene. Say so, or run two scenes (shop and road).
+
+## Tests: can they fail? (section 6)
+T1 (planted serve-Bytes) fails correctly. T2 (re-ask removed) fails correctly. T3, T4 fail by construction. T5 is meaningful only if the random lines include a Unknown piece (2000 lines of random pieces mostly Untouched will not); require >= 100 with Unknown. T7 `contract_cp_25_write_before_submit` already exists and does not reach the a' path unless wired to it; as written it can pass vacuously. T6 ok. No test exercises a title write DURING the wait/landing (the race a' opens: between check and refresh), only before the asking.
+
+## Tried, could not break
+- Section 0 corrections: reproduced (UB=1 waits 0.0106/0.019 ms; settles are upload fills); the 0.00 "its bytes" is true in all play samples (0.00 every line I read). The wait is one relay_wait(WHY_READ) per frame on the submitting thread: confirmed in host.rs 7048-7075 and the drain line `settles inside the frame 1.00 waiting 10.25 ms`.
+- Count is read-only and OnceLock-gated: no risk found.
+- Option (c) parked: reasoning sound.

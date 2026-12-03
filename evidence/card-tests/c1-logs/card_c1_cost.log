@@ -1,0 +1,293 @@
+lock: QUEUED test for MAX at 17:38:42: position 2 of 2, waits: behind check:build-texwait (FIFO) (tools\lock status shows the queue)
+lock: GRANTED test slot 3 (3/3 used, IDLE) to MAX at 17:38:48 after 6s wait
+warning: unused import: `AtomicU64`
+  --> crates\victory-gpu\src\host\inplace_land\condrace.rs:27:47
+   |
+27 | use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+   |                                               ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4389:61
+     |
+4389 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+
+warning: unused import: `PAGE_READWRITE`
+    --> crates\victory-gpu\src\watch.rs:4438:61
+     |
+4438 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                                             ^^^^^^^^^^^^^^
+
+warning: unused import: `PAGE_READONLY`
+    --> crates\victory-gpu\src\watch.rs:5550:46
+     |
+5550 |     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+     |                                              ^^^^^^^^^^^^^
+
+warning: unused variable: `unordered`
+    --> crates\victory-gpu\src\descriptor.rs:2248:14
+     |
+2248 |         for (unordered, create) in [
+     |              ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_unordered`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+     --> crates\victory-gpu\src\host.rs:18413:17
+      |
+18413 |             let mut step = |what: &str, take: bool| {
+      |                 ----^^^^
+      |                 |
+      |                 help: remove this `mut`
+      |
+      = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `slot` is never read
+    --> crates\victory-gpu\src\list\thin.rs:1057:9
+     |
+1057 |         slot[1] = 99;
+     |         ^^^^^^^^^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `BACK_KIND` is never used
+   --> crates\victory-gpu\src\allocclass.rs:330:8
+    |
+330 | static BACK_KIND: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `count_back_kind` is never used
+   --> crates\victory-gpu\src\allocclass.rs:336:15
+    |
+336 | pub(crate) fn count_back_kind(address: usize, bytes: u64) {
+    |               ^^^^^^^^^^^^^^^
+
+warning: static `BYTES` is never used
+   --> crates\victory-gpu\src\allocclass.rs:408:8
+    |
+408 | static BYTES: Mutex<Option<HashMap<Option<Attrs>, [u64; 2]>>> = Mutex::new(None);
+    |        ^^^^^
+
+warning: function `count` is never used
+   --> crates\victory-gpu\src\allocclass.rs:415:15
+    |
+415 | pub(crate) fn count(way: usize, address: u64, bytes: u64) {
+    |               ^^^^^
+
+warning: function `take` is never used
+   --> crates\victory-gpu\src\allocclass.rs:426:4
+    |
+426 | fn take(frames: f64) -> Vec<(String, f64, f64)> {
+    |    ^^^^
+
+warning: function `line` is never used
+   --> crates\victory-gpu\src\allocclass.rs:437:15
+    |
+437 | pub(crate) fn line(frames: f64) {
+    |               ^^^^
+
+warning: static `LAST_TOTAL` is never used
+   --> crates\victory-gpu\src\probe\class.rs:237:8
+    |
+237 | static LAST_TOTAL: AtomicU64 = AtomicU64::new(0);
+    |        ^^^^^^^^^^
+
+warning: function `roll` is never used
+   --> crates\victory-gpu\src\probe\class.rs:241:15
+    |
+241 | pub(crate) fn roll(frames: f64) {
+    |               ^^^^
+
+warning: function `brief_tail` is never used
+   --> crates\victory-gpu\src\oomrec.rs:577:15
+    |
+577 | pub(crate) fn brief_tail() -> String {
+    |               ^^^^^^^^^^
+
+warning: fields `rtvs` and `dsvs` are never read
+  --> crates\victory-gpu\src\host.rs:46:5
+   |
+39 | pub(crate) struct Host {
+   |                   ---- fields in this struct
+...
+46 |     rtvs: ID3D12DescriptorHeap,
+   |     ^^^^
+...
+50 |     dsvs: ID3D12DescriptorHeap,
+   |     ^^^^
+
+warning: type alias `Shared` is never used
+  --> crates\victory-gpu\src\host\indirects.rs:42:17
+   |
+42 | pub(crate) type Shared = Arc<Mutex<Indirects>>;
+   |                 ^^^^^^
+
+warning: field `1` is never read
+   --> crates\victory-gpu\src\host\modmenu\memory.rs:699:27
+    |
+699 |     struct Pages(*mut u8, usize);
+    |            -----          ^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+
+warning: function `hold_back` is never used
+   --> crates\victory-gpu\src\host\lazy.rs:177:15
+    |
+177 | pub(super) fn hold_back(shadow: &Shadow, runs: Vec<CardSpan>) -> Vec<CardSpan> {
+    |               ^^^^^^^^^
+
+warning: field `depth_written` is never read
+    --> crates\victory-gpu\src\indirect.rs:4604:9
+     |
+4584 |     struct Rig {
+     |            --- field in this struct
+...
+4604 |         depth_written: D3D12_CPU_DESCRIPTOR_HANDLE,
+     |         ^^^^^^^^^^^^^
+
+warning: variant `CopyMapped` is never constructed
+   --> crates\victory-gpu\src\lazy.rs:758:5
+    |
+752 | pub(crate) enum Who {
+    |                 --- variant in this enum
+...
+758 |     CopyMapped,
+    |     ^^^^^^^^^^
+    |
+    = note: `Who` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: function `guard_lock_split` is never used
+    --> crates\victory-gpu\src\perf.rs:1289:15
+     |
+1289 | pub(crate) fn guard_lock_split() -> bool {
+     |               ^^^^^^^^^^^^^^^^
+
+warning: function `made_by` is never used
+   --> crates\victory-gpu\src\shared.rs:123:15
+    |
+123 | pub(crate) fn made_by() -> [u64; 6] {
+    |               ^^^^^^^
+
+warning: static `SNAP` is never used
+   --> crates\victory-gpu\src\shared.rs:273:8
+    |
+273 | static SNAP: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+    |        ^^^^
+
+warning: function `churn_line` is never used
+   --> crates\victory-gpu\src\shared.rs:276:15
+    |
+276 | pub(crate) fn churn_line(frame: u64) -> String {
+    |               ^^^^^^^^^^
+
+warning: method `include` is never used
+  --> crates\victory-gpu\src\watch\mapping.rs:61:19
+   |
+36 | impl MappingRanges {
+   | ------------------ method in this implementation
+...
+61 |     pub(super) fn include(&mut self, other: Self) {
+   |                   ^^^^^^^
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+  --> crates\victory-gpu\src\pipeline\known.rs:64:48
+   |
+64 |             walk_shaders(&dir, |_, hash, _, _| drop(shaders.insert(hash))),
+   |                                                ^^^^^--------------------^
+   |                                                     |
+   |                                                     argument has type `bool`
+   |
+   = note: use `let _ = ...` to ignore the expression or result
+   = note: `#[warn(dropping_copy_types)]` on by default
+
+warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+   --> crates\victory-gpu\src\pipeline\known.rs:254:46
+    |
+254 |     walk_shaders(dir, |stage, hash, at, len| drop(places.insert(hash, (stage, at, len))));
+    |                                              ^^^^^-------------------------------------^
+    |                                                   |
+    |                                                   argument has type `Option<(u8, u64, u32)>`
+    |
+    = note: use `let _ = ...` to ignore the expression or result
+
+warning: `victory-gpu` (lib test) generated 29 warnings (run `cargo fix --lib -p victory-gpu --tests` to apply 6 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.11s
+     Running unittests src\lib.rs (target\release\deps\victory_gpu-01b655a4c9b33819.exe)
+
+running 1 test
+test host::inplace_land::c1::card_c1_cost ... card: NVIDIA GeForce RTX 5080; no victory.exe running
+C1 COST | NVIDIA GeForce RTX 5080 | memory: watched, read-write (the host's today) | part 10 MiB opened, typed R8 view over all of it | 220 repeats a row (+10 warm-up)
+| blocks | layout | form | bus | pass median ms | pass p95 ms | pass+refresh median ms | pass+refresh p95 ms | whole | partly | bytes of partly | runs a line | wrong dwords |
+| 1 | scattered | one pass | idle | 0.1929 | 0.2265 | 0.1944 | 0.2280 | 3894 | 3192 | 8344 | 4.31 | 0 |
+| 1 | scattered | one pass | busy | 0.3119 | 0.3684 | 0.3257 | 0.3847 | 3894 | 3192 | 8344 | 4.31 | 0 | (bus: 264 loops of 64 MiB in 0.1 s)
+| 1 | scattered | 8 dispatches | idle | 0.0319 | 0.0343 | 0.0334 | 0.0357 | 3894 | 3192 | 8344 | 4.31 | 0 |
+| 1 | scattered | 8 dispatches | busy | 0.0484 | 0.0551 | 0.0627 | 0.0733 | 3894 | 3192 | 8344 | 4.31 | 0 | (bus: 261 loops of 64 MiB in 0.1 s)
+| 1 | 2-run lines | one pass | idle | 0.1316 | 0.1419 | 0.1331 | 0.1434 | 3894 | 3192 | 8364 | 2.00 | 0 |
+| 1 | 2-run lines | one pass | busy | 0.2380 | 0.2590 | 0.2525 | 0.2756 | 3894 | 3192 | 8364 | 2.00 | 0 | (bus: 264 loops of 64 MiB in 0.1 s)
+| 1 | 2-run lines | 8 dispatches | idle | 0.0561 | 0.0590 | 0.0576 | 0.0604 | 3894 | 3192 | 8364 | 2.00 | 0 |
+| 1 | 2-run lines | 8 dispatches | busy | 0.0860 | 0.0920 | 0.1005 | 0.1086 | 3894 | 3192 | 8364 | 2.00 | 0 | (bus: 259 loops of 64 MiB in 0.1 s)
+| 1 | 7-8-run lines | one pass | idle | 0.2900 | 0.3500 | 0.2915 | 0.3531 | 3894 | 3192 | 8370 | 6.92 | 0 |
+| 1 | 7-8-run lines | one pass | busy | 0.4059 | 0.5042 | 0.4211 | 0.5206 | 3894 | 3192 | 8370 | 6.92 | 0 | (bus: 259 loops of 64 MiB in 0.1 s)
+| 1 | 7-8-run lines | 8 dispatches | idle | 0.0195 | 0.0247 | 0.0210 | 0.0262 | 3894 | 3192 | 8370 | 6.92 | 0 |
+| 1 | 7-8-run lines | 8 dispatches | busy | 0.0352 | 0.0442 | 0.0496 | 0.0633 | 3894 | 3192 | 8370 | 6.92 | 0 | (bus: 257 loops of 64 MiB in 0.1 s)
+| 8 | scattered | one pass | idle | 2.3706 | 2.5422 | 2.3736 | 2.6822 | 31152 | 25536 | 67001 | 4.36 | 0 |
+| 8 | scattered | one pass | busy | 2.4718 | 2.7510 | 2.5188 | 2.8463 | 31152 | 25536 | 67001 | 4.36 | 0 | (bus: 271 loops of 64 MiB in 0.7 s)
+| 8 | scattered | 8 dispatches | idle | 0.3021 | 0.3216 | 0.3044 | 0.3239 | 31152 | 25536 | 67001 | 4.36 | 0 |
+| 8 | scattered | 8 dispatches | busy | 0.3146 | 0.3583 | 0.3169 | 0.3606 | 31152 | 25536 | 67001 | 4.36 | 0 | (bus: 262 loops of 64 MiB in 0.1 s)
+| 8 | 2-run lines | one pass | idle | 1.6924 | 1.8037 | 1.6947 | 1.8239 | 31152 | 25536 | 66931 | 2.00 | 0 |
+| 8 | 2-run lines | one pass | busy | 1.9328 | 2.0894 | 1.9848 | 2.2527 | 31152 | 25536 | 66931 | 2.00 | 0 | (bus: 268 loops of 64 MiB in 0.6 s)
+| 8 | 2-run lines | 8 dispatches | idle | 0.5964 | 0.6115 | 0.5986 | 0.6138 | 31152 | 25536 | 66931 | 2.00 | 0 |
+| 8 | 2-run lines | 8 dispatches | busy | 0.5874 | 0.6119 | 0.5897 | 0.6142 | 31152 | 25536 | 66931 | 2.00 | 0 | (bus: 255 loops of 64 MiB in 0.2 s)
+| 8 | 7-8-run lines | one pass | idle | 3.1349 | 3.9787 | 3.1696 | 3.9834 | 31152 | 25536 | 66965 | 6.92 | 0 |
+| 8 | 7-8-run lines | one pass | busy | 2.8221 | 3.0949 | 2.8710 | 3.2828 | 31152 | 25536 | 66965 | 6.92 | 0 | (bus: 281 loops of 64 MiB in 0.7 s)
+| 8 | 7-8-run lines | 8 dispatches | idle | 0.1667 | 0.1884 | 0.1690 | 0.1907 | 31152 | 25536 | 66965 | 6.92 | 0 |
+| 8 | 7-8-run lines | 8 dispatches | busy | 0.2135 | 0.2577 | 0.2157 | 0.2600 | 31152 | 25536 | 66965 | 6.92 | 0 | (bus: 274 loops of 64 MiB in 0.1 s)
+| 32 | scattered | one pass | idle | 9.2366 | 10.2263 | 9.2438 | 10.2848 | 124608 | 102144 | 267646 | 4.35 | 0 |
+| 32 | scattered | one pass | busy | 9.4584 | 10.8364 | 9.4948 | 10.8956 | 124608 | 102144 | 267646 | 4.35 | 0 | (bus: 335 loops of 64 MiB in 2.3 s)
+| 32 | scattered | 8 dispatches | idle | 1.2276 | 1.2897 | 1.2305 | 1.2926 | 124608 | 102144 | 267646 | 4.35 | 0 |
+| 32 | scattered | 8 dispatches | busy | 1.2830 | 1.4072 | 1.2859 | 1.4101 | 124608 | 102144 | 267646 | 4.35 | 0 | (bus: 307 loops of 64 MiB in 0.4 s)
+| 32 | 2-run lines | one pass | idle | 7.1562 | 7.9024 | 7.1819 | 7.9763 | 124608 | 102144 | 267399 | 2.00 | 0 |
+| 32 | 2-run lines | one pass | busy | 7.2766 | 8.0598 | 7.2908 | 8.1887 | 124608 | 102144 | 267399 | 2.00 | 0 | (bus: 329 loops of 64 MiB in 1.8 s)
+| 32 | 2-run lines | 8 dispatches | idle | 2.4516 | 2.6697 | 2.4545 | 2.6727 | 124608 | 102144 | 267399 | 2.00 | 0 |
+| 32 | 2-run lines | 8 dispatches | busy | 2.4148 | 2.6713 | 2.4177 | 2.6743 | 124608 | 102144 | 267399 | 2.00 | 0 | (bus: 296 loops of 64 MiB in 0.6 s)
+| 32 | 7-8-run lines | one pass | idle | 12.0041 | 13.1036 | 12.0228 | 13.2273 | 124608 | 102144 | 267678 | 6.92 | 0 |
+| 32 | 7-8-run lines | one pass | busy | 12.2335 | 13.7722 | 12.2522 | 13.8604 | 124608 | 102144 | 267678 | 6.92 | 0 | (bus: 340 loops of 64 MiB in 3.0 s)
+| 32 | 7-8-run lines | 8 dispatches | idle | 0.7182 | 0.8081 | 0.7211 | 0.8110 | 124608 | 102144 | 267678 | 6.92 | 0 |
+| 32 | 7-8-run lines | 8 dispatches | busy | 0.9069 | 1.0532 | 0.9098 | 1.0563 | 124608 | 102144 | 267678 | 6.92 | 0 | (bus: 316 loops of 64 MiB in 0.3 s)
+| 140 | scattered | one pass | idle | 40.6562 | 44.8167 | 40.6712 | 44.8255 | 545160 | 446880 | 1171058 | 4.36 | 0 |
+| 140 | scattered | one pass | busy | 41.7876 | 47.4356 | 41.7967 | 47.4446 | 545160 | 446880 | 1171058 | 4.36 | 0 | (bus: 496 loops of 64 MiB in 9.9 s)
+| 140 | scattered | 8 dispatches | idle | 6.2850 | 7.3741 | 6.2937 | 7.3831 | 545160 | 446880 | 1171058 | 4.36 | 0 |
+| 140 | scattered | 8 dispatches | busy | 5.9100 | 7.7664 | 5.9189 | 7.7761 | 545160 | 446880 | 1171058 | 4.36 | 0 | (bus: 530 loops of 64 MiB in 1.6 s)
+| 140 | 2-run lines | one pass | idle | 30.4561 | 37.8418 | 30.4647 | 37.8563 | 545160 | 446880 | 1170529 | 2.00 | 0 |
+| 140 | 2-run lines | one pass | busy | 30.6086 | 32.5041 | 30.6273 | 32.5130 | 545160 | 446880 | 1170529 | 2.00 | 0 | (bus: 378 loops of 64 MiB in 7.3 s)
+| 140 | 2-run lines | 8 dispatches | idle | 11.3719 | 13.1851 | 11.3806 | 13.1945 | 545160 | 446880 | 1170529 | 2.00 | 0 |
+| 140 | 2-run lines | 8 dispatches | busy | 11.3443 | 14.2198 | 11.3532 | 14.2296 | 545160 | 446880 | 1170529 | 2.00 | 0 | (bus: 486 loops of 64 MiB in 2.9 s)
+| 140 | 7-8-run lines | one pass | idle | 49.5510 | 63.9891 | 49.5598 | 64.0047 | 545160 | 446880 | 1170733 | 6.92 | 0 |
+| 140 | 7-8-run lines | one pass | busy | 57.8488 | 73.3356 | 57.8579 | 73.3444 | 545160 | 446880 | 1170733 | 6.92 | 0 | (bus: 395 loops of 64 MiB in 13.5 s)
+| 140 | 7-8-run lines | 8 dispatches | idle | 3.7392 | 3.9833 | 3.7480 | 3.9923 | 545160 | 446880 | 1170733 | 6.92 | 0 |
+| 140 | 7-8-run lines | 8 dispatches | busy | 4.2104 | 4.7072 | 4.2195 | 4.7158 | 545160 | 446880 | 1170733 | 6.92 | 0 | (bus: 467 loops of 64 MiB in 1.1 s)
+C1 DECIDES (pass median / p95 ms; bar rows 8 and 140 blocks; best form of each layout):
+    8 blocks | scattered     | bus idle | 8 dispatches | 0.302 / 0.322 ms
+    8 blocks | scattered     | bus busy | 8 dispatches | 0.315 / 0.358 ms
+    8 blocks | 2-run lines   | bus idle | 8 dispatches | 0.596 / 0.611 ms
+    8 blocks | 2-run lines   | bus busy | 8 dispatches | 0.587 / 0.612 ms
+    8 blocks | 7-8-run lines | bus idle | 8 dispatches | 0.167 / 0.188 ms
+    8 blocks | 7-8-run lines | bus busy | 8 dispatches | 0.213 / 0.258 ms
+  140 blocks | scattered     | bus idle | 8 dispatches | 6.285 / 7.374 ms
+  140 blocks | scattered     | bus busy | 8 dispatches | 5.910 / 7.766 ms
+  140 blocks | 2-run lines   | bus idle | 8 dispatches | 11.372 / 13.185 ms
+  140 blocks | 2-run lines   | bus busy | 8 dispatches | 11.344 / 14.220 ms
+  140 blocks | 7-8-run lines | bus idle | 8 dispatches | 3.739 / 3.983 ms
+  140 blocks | 7-8-run lines | bus busy | 8 dispatches | 4.210 / 4.707 ms
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1229 filtered out; finished in 100.22s
+
+lock: released test at 17:40:28 after 1m40s; exit 0
