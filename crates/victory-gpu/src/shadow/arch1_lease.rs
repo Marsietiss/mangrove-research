@@ -419,13 +419,41 @@ fn fault(at: usize) -> bool {
     true
 }
 
+/// Whether the page at `addr` is committed, writable and not guarded now.
+fn writable_now(addr: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_READWRITE, PAGE_WRITECOPY,
+    };
+    // SAFETY: plain data filled by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(addr as *const _, &mut info, size_of_val(&info)) };
+    n != 0
+        && info.State == MEM_COMMIT
+        && info.Protect & PAGE_GUARD == 0
+        && info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+}
+
+/// A write fault at `at`: release a covering lease (waiting bounded), then
+/// report whether the store can simply retry. True when `at` is in an ARCH1
+/// section and the page is now writable: section title pages are usually not
+/// write-watched, so no later handler would resume the store (this also covers
+/// a lease another thread released between the fault and the lookup). False
+/// leaves a still-protected page to the write watch and other handlers.
+/// Lock-free here; `fault` takes none across its wait.
+fn resolve(at: usize) -> bool {
+    fault(at);
+    matches!(inplace::cover(at, 1), Cover::Run(..)) && writable_now(at)
+}
+
 /// The lease vectored handler, installed AHEAD of the write-watch handler. It
 /// only releases a lease covering the faulted page (waiting bounded for its
 /// fence), then chains: the write-watch handler lets the store proceed.
 pub(crate) fn install_handler() {
     use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+        EXCEPTION_POINTERS,
     };
     unsafe extern "system" fn on_lease(info: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
@@ -435,10 +463,12 @@ pub(crate) fn install_handler() {
             && r.NumberParameters >= 2
             && r.ExceptionInformation[0] == WRITE
         {
-            fault(r.ExceptionInformation[1]);
+            if resolve(r.ExceptionInformation[1]) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
         }
-        // Always chain: the write-watch handler (or the default) lets the store
-        // proceed once the lease is released. Never replaces it.
+        // Still protected (or not ours): the write-watch handler (or the
+        // default) owns it. Never replaces it.
         EXCEPTION_CONTINUE_SEARCH
     }
     // SAFETY: the handler only reads a fault record and our lease state.
@@ -595,6 +625,59 @@ mod tests {
         assert_eq!(unsafe { *(views.first as *const u8).add(64) }, 0x77, "the new bytes are visible through the other view");
         assert_eq!(ACTIVE.load(Relaxed), 0, "the lease is released");
         assert_eq!(BROKEN_LEASES.load(Relaxed), 0, "no break");
+        reset();
+    }
+
+    /// The real vectored handler on a leased section page with NO write watch:
+    /// the title-style store from another thread completes once the fence value
+    /// is reached. MUST FAIL (the process dies with 0xC0000005) if the handler
+    /// returns CONTINUE_SEARCH after releasing the lease.
+    #[test]
+    fn leased_section_store_without_write_watch_completes_after_the_fence() {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        install_handler();
+        let views = Views::new();
+        let id = acquire_test(views.handle as usize, PAGE as u64, 4096, 5, 0);
+        assert_ne!(id, 0);
+        let (tx, rx) = mpsc::channel();
+        let addr = views.second + 64;
+        let t = std::thread::spawn(move || {
+            // SAFETY: a store into the leased page; the handler resumes it.
+            unsafe { (addr as *mut u8).write_bytes(0x42, 16) };
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the store waits for the fence");
+        set_test_fence(Some(5));
+        rx.recv_timeout(Duration::from_secs(5)).expect("the store completes after the fence value");
+        t.join().unwrap();
+        // SAFETY: the other view of the same physical page.
+        assert_eq!(unsafe { *(views.first as *const u8).add(64) }, 0x42);
+        assert_eq!(ACTIVE.load(Relaxed), 0);
+        reset();
+    }
+
+    /// Race: the lease was released before the handler looked it up (`fault`
+    /// finds nothing) but the page is writable: retry. A still-read-only page
+    /// and an address outside any section are left to the other handlers.
+    #[test]
+    fn resolve_retries_a_released_page_and_leaves_protected_or_foreign_pages() {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        let views = Views::new();
+        let addr = views.second + 64;
+        assert!(resolve(addr), "MUST FAIL if a released (writable) section page is not retried");
+        // Read-only with no lease (write watch's page): not ours.
+        let mut old = 0;
+        // SAFETY: our own view.
+        unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READONLY, &mut old) };
+        assert!(!resolve(addr), "MUST FAIL if a still-protected page were resumed");
+        // SAFETY: restore.
+        unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READWRITE, &mut old) };
+        let local = 0u8;
+        assert!(!resolve(&local as *const u8 as usize), "an address outside any section is not ours");
         reset();
     }
 
