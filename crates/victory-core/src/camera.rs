@@ -37,6 +37,15 @@ const MAX_STRIKES: u8 = 2;
 /// Observations without growth after which the strikes are forgotten.
 const CALM_FORGIVES: u32 = 20;
 
+/// Consecutive judged observations with no error reduction after which the
+/// `set_camera` is dropped, whatever the block's gain. The sign learner and
+/// the growth guard both need the block to move more than half the asked
+/// delta, so a wrong-sign axis with a small block gain evades both and spins,
+/// and a loop gain of 2 oscillates at constant amplitude without ever firing
+/// the guard. This gain-independent backstop catches both (CAMFIX-REVIEW-1
+/// P1-1 / P1-1b). A single noisy observation or slow drift never reaches it.
+const STUCK_LIMIT: u32 = 4;
+
 /// Wraps an angle to -pi..=pi.
 pub fn wrap(a: f32) -> f32 {
     if !a.is_finite() {
@@ -125,6 +134,9 @@ struct Ctl {
     gain: f32,
     strikes: u8,
     calm: u32,
+    /// Consecutive judged observations with no error reduction (the
+    /// gain-independent backstop; see `STUCK_LIMIT`).
+    stuck: u32,
     reached: bool,
 }
 
@@ -139,6 +151,7 @@ impl Ctl {
             gain: 1.0,
             strikes: 0,
             calm: 0,
+            stuck: 0,
             reached: false,
         }
     }
@@ -149,7 +162,18 @@ impl Ctl {
         self.last = None;
         self.strikes = 0;
         self.calm = 0;
+        self.stuck = 0;
         self.reached = false;
+    }
+
+    /// Drop the hold and reset the learned state; the hook logs one WARN.
+    fn drop_hold(&mut self, before: f32, after: f32, target: (f32, f32)) -> Step {
+        let out = Abandon { before, after, sign_h: self.sign_h, sign_p: self.sign_p, gain: self.gain, target };
+        self.lock = None;
+        self.sign_h = 1.0;
+        self.sign_p = 1.0;
+        self.gain = 1.0;
+        Step::Abandoned(out)
     }
 
     fn step(&mut self, seq: u64, h: f32, p: f32, now_ms: u32) -> Step {
@@ -179,33 +203,47 @@ impl Ctl {
                 self.strikes += 1;
                 self.calm = 0;
                 if self.strikes >= MAX_STRIKES {
-                    let out = Abandon {
-                        before: l.err,
-                        after: err,
-                        sign_h: self.sign_h,
-                        sign_p: self.sign_p,
-                        gain: self.gain,
-                        target: (lock.heading, lock.pitch),
-                    };
-                    self.lock = None;
-                    self.sign_h = 1.0;
-                    self.sign_p = 1.0;
-                    self.gain = 1.0;
-                    return Step::Abandoned(out);
+                    return self.drop_hold(l.err, err, (lock.heading, lock.pitch));
                 }
                 if !learned {
                     if mh * l.eh + mp * l.ep > 0.0 {
                         // It turned the right way, too far: damp.
                         self.gain = (self.gain * 0.5).max(0.25);
                     } else {
-                        self.sign_h = -self.sign_h;
-                        self.sign_p = -self.sign_p;
+                        // Flip only the axis whose own movement was opposite to
+                        // what it was asked: a one-axis fault must not drop the
+                        // other axis's learned sign (CAMFIX-REVIEW-1 P2).
+                        if mh * l.eh < 0.0 {
+                            self.sign_h = -self.sign_h;
+                        }
+                        if mp * l.ep < 0.0 {
+                            self.sign_p = -self.sign_p;
+                        }
                     }
                 }
             } else {
                 self.calm += 1;
                 if self.calm >= CALM_FORGIVES {
                     self.strikes = 0;
+                }
+            }
+            // Gain-independent no-progress backstop (CAMFIX-REVIEW-1 P1-1 /
+            // P1-1b). The learner and the growth guard above both require the
+            // block to move more than half the asked delta, so a wrong-sign axis
+            // with a small block gain (<= 0.5) evades both and the error grows
+            // every observation; a loop gain of 2 gives err == l.err, a constant
+            // -amplitude oscillation the guard never fires on. Neither is a hold.
+            // Count consecutive judged observations with no reduction and drop
+            // it. Resets only on a real reduction, so the oscillation trips it
+            // too; slow drift (asked <= JUDGE_MIN) is never judged.
+            if asked > JUDGE_MIN {
+                if err >= l.err {
+                    self.stuck += 1;
+                } else {
+                    self.stuck = 0;
+                }
+                if self.stuck >= STUCK_LIMIT {
+                    return self.drop_hold(l.err, err, (lock.heading, lock.pitch));
                 }
             }
         }
@@ -219,6 +257,7 @@ impl Ctl {
         if reached {
             self.reached = true;
             self.strikes = 0;
+            self.stuck = 0;
         }
         if (reached || self.reached) && !holding || (!reached && !self.reached && !holding && lock.until_ms != 0) {
             // One shot done, or the hold has run out.
@@ -470,6 +509,45 @@ mod tests {
         plant.lag = 2;
         let r = run(&mut plant, (1.5, 0.3), 750, 0);
         assert!(r.abandoned.is_some() || r.final_err <= 0.05, "{}", r.final_err);
+    }
+
+    #[test]
+    fn a_wrong_sign_small_gain_block_is_dropped_not_spun() {
+        // Must fail without the gain-independent no-progress backstop: a wrong
+        // sign whose block moves only 0.3 of the asked delta is invisible to both
+        // the sign learner and the growth guard (each needs > 0.5), so the error
+        // grows every observation and the camera spins forever (CAMFIX-REVIEW-1
+        // P1-1). The backstop drops it after a few no-progress observations.
+        let mut plant = Plant::new(-1.0, -1.0, 0.3);
+        let r = run(&mut plant, (2.0, 0.4), 750, 0);
+        assert!(r.abandoned.is_some(), "a small-gain wrong sign must be dropped, not spun: {}", r.final_err);
+        assert!(r.final_err < 4.0, "dropped early, the error stays bounded: {}", r.final_err);
+    }
+
+    #[test]
+    fn a_constant_amplitude_oscillation_is_dropped() {
+        // Must fail without the backstop: a correct sign with loop gain 2 gives
+        // e -> -e, a constant-amplitude oscillation (err == previous err). The
+        // growth guard never fires (no growth) and `reached` is never true, so the
+        // "hold" moves the camera for its whole duration (CAMFIX-REVIEW-1 P1-1b).
+        // The backstop resets only on a real reduction, so the oscillation trips it.
+        let mut plant = Plant::new(1.0, 1.0, 2.0);
+        let r = run(&mut plant, (0.5, 0.0), 750, 0);
+        assert!(r.abandoned.is_some(), "a constant-amplitude oscillation is not a hold: {}", r.final_err);
+    }
+
+    #[test]
+    fn a_strike_flips_only_the_axis_that_moved_opposite() {
+        // Must fail when the strike flips both signs: here only heading moved
+        // opposite to its asked delta (and by less than half, so the learner stays
+        // silent), while pitch overshot in the asked direction. The combined error
+        // grew enough for a strike, but only heading's sign may flip (CAMFIX-REVIEW-1 P2).
+        let mut ctl = Ctl::new();
+        ctl.set(Lock { heading: 1.0, pitch: 0.05, until_ms: 0, frames: 100 });
+        let Step::Fix(..) = ctl.step(1, 0.0, 0.0, 0) else { panic!("first correction") };
+        let Step::Fix(..) = ctl.step(2, -0.085, 0.25, 0) else { panic!("a strike is answered, not dropped") };
+        assert_eq!(ctl.sign_h, -1.0, "the faulty heading axis flips");
+        assert_eq!(ctl.sign_p, 1.0, "pitch turned the right way: its sign must not flip");
     }
 
     #[test]
