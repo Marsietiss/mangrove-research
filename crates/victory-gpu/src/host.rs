@@ -7520,16 +7520,34 @@ fn late_line(frames: f64) {
             let not_private = ARCH1_STATS[a::REFUSED_NOT_PRIVATE].load(Ordering::Relaxed);
             let host_refused = ARCH1_STATS[a::REFUSED_HOST].load(Ordering::Relaxed);
             let gate_refused = ARCH1_STATS[a::REFUSED_GATE].load(Ordering::Relaxed);
+            // ARCH1-FIX-3: the per-frame skip split of the whole-send candidate
+            // runs the send gate refused (their bytes went the CPU way). Each is
+            // a run count; skip_mb is their bytes. A zero direct with a named
+            // skip is no longer a vacuous zero.
+            let f = frames.max(1.0);
+            let skip = |i: usize| ARCH1_STATS[i].swap(0, Ordering::Relaxed) as f64 / f;
+            let (no_heap, gone, epoch, changes_only, send_changed, span, class) = (
+                skip(a::SKIP_NO_HEAP), skip(a::SKIP_GONE), skip(a::SKIP_EPOCH),
+                skip(a::SKIP_CHANGES_ONLY), skip(a::SKIP_SEND_CHANGED), skip(a::SKIP_SPAN), skip(a::SKIP_CLASS),
+            );
+            let skip_mb = ARCH1_STATS[a::SKIP_BYTES].swap(0, Ordering::Relaxed) as f64 / (1 << 20) as f64 / f;
             tracing::info!(
                 "ARCH1 whole-send direct per frame (VICTORY_ARCH1_DIRECT=1): {:.2} MB in {:.0} runs of the whole-send \
                  population (ub_left card copies, keep_stores 0) sent straight from title memory, replacing the CPU \
                  upload half (mirror->upload copy + upload DMA); since the start a heap opened on {opened} whole-send \
                  candidates ({opened_mb:.1} MB), refused {not_private} not private committed whole (a view or a reserved \
-                 pool), {host_refused} by the host and {gate_refused} by the outer gate (a mixed buffer at >=4 GiB or a \
-                 span below the run floor). The title->mirror refresh is kept (the landing's before baseline). \
+                 pool), {host_refused} by the host and {gate_refused} by the outer gate (a pure GPU-RO buffer at >=4 GiB \
+                 or a span below the run floor). The title->mirror refresh is kept (the landing's before baseline). \
                  Divergence witness: VICTORY_L0_PROMPT_CANARY's CANARY_MISMATCH (the GPU-RO ring is the byte-exact control)",
                 bytes as f64 / (1 << 20) as f64 / frames.max(1.0),
                 runs as f64 / frames.max(1.0),
+            );
+            tracing::info!(
+                "ARCH1 whole-send SKIPPED per frame (the CPU way, send gate refused): {skip_mb:.2} MB; runs by reason: \
+                 {no_heap:.0} no opened heap, {gone:.0} heap let go, {epoch:.0} epoch class, {changes_only:.0} keeps stores, \
+                 {send_changed:.0} send changed, {span:.0} outside the opened span, {class:.0} class (a ub_left run should \
+                 never skip on class). no opened heap = the open never happened/was refused for that copy (ARCH1-FIX-3 \
+                 admits a mixed WC+GPU-RO whole-send buffer; a pure GPU-RO buffer keeps the old gates)",
             );
         }
         if crate::shadow::l0_ring_count() {

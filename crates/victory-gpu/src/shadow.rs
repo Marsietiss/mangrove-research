@@ -1259,15 +1259,52 @@ pub(crate) mod arch1_stat {
     pub(crate) const REFUSED_NOT_PRIVATE: usize = 4;
     pub(crate) const REFUSED_HOST: usize = 5;
     /// Card copies the OUTER open gate ([`l0_open_eligible`]) refused before any
-    /// open attempt: a mixed buffer (a GPU-RO part) at >=4 GiB, or a span below
-    /// [`L0_RUN_MIN`]. ARCH1-FIX-2: makes the silent refusal visible (the run
-    /// that opened 296 heaps and refused 134 hid ~3000 copies here). Since start.
+    /// open attempt: a PURE GPU-RO buffer at >=4 GiB / below 16 MiB (the ring
+    /// keeps the old gates), or a span below [`L0_RUN_MIN`]. ARCH1-FIX-2: makes
+    /// the silent refusal visible (the run that opened 296 heaps and refused 134
+    /// hid ~3000 copies here). Since start. (ARCH1-FIX-3: a MIXED whole-send
+    /// buffer is no longer refused here; it opens.)
     pub(crate) const REFUSED_GATE: usize = 6;
-    pub(crate) const COUNT: usize = 7;
+    /// ARCH1-FIX-3: per-frame SKIP reasons for a whole-send candidate run
+    /// (`ub_left`, not GPU-RO) the send gate ([`Shadow::card_l0_dma_allows`])
+    /// refused, so its bytes went the CPU way (mirror -> upload -> card). Each
+    /// counts RUNS; [`SKIP_BYTES`] counts their bytes. Before this, a refusal
+    /// left NO counter (the gate returned false silently), so "0.13 MB direct"
+    /// could not tell no-heap from a span/class refusal: a vacuous zero. These
+    /// tell each skip apart. Per frame line (swapped), like BYTES/RUNS.
+    /// The copy has NO opened heap (`card.l0_dma` None): the open never happened
+    /// or was refused (the dominant whole-send skip before ARCH1-FIX-3).
+    pub(crate) const SKIP_NO_HEAP: usize = 7;
+    /// The heap was let go (`gone`) between the open and this send.
+    pub(crate) const SKIP_GONE: usize = 8;
+    /// `VICTORY_L0_EPOCH_CLASS` fails the source closed (mutable, not declared).
+    pub(crate) const SKIP_EPOCH: usize = 9;
+    /// The copy keeps stores (`changes_only`): only changed dwords go up.
+    pub(crate) const SKIP_CHANGES_ONLY: usize = 10;
+    /// `VICTORY_SEND_CHANGED`: only changed dwords go up.
+    pub(crate) const SKIP_SEND_CHANGED: usize = 11;
+    /// The run lies outside the opened span (or past the copy's length).
+    pub(crate) const SKIP_SPAN: usize = 12;
+    /// The class condition refused (not GPU-RO, written, and not `ub_left`):
+    /// a catch-all that should not fire for a `ub_left` candidate.
+    pub(crate) const SKIP_CLASS: usize = 13;
+    /// Bytes of the refused whole-send candidate runs (all reasons), per frame.
+    pub(crate) const SKIP_BYTES: usize = 14;
+    pub(crate) const COUNT: usize = 15;
 }
 
-/// [`arch1_stat`] counters. BYTES/RUNS are per frame line; the rest since start.
+/// [`arch1_stat`] counters. BYTES/RUNS and the SKIP_* reasons are per frame line;
+/// OPENED/REFUSED_* are since start.
 pub(crate) static ARCH1_STATS: [AtomicU64; arch1_stat::COUNT] = [const { AtomicU64::new(0) }; arch1_stat::COUNT];
+
+/// ARCH1-FIX-3: count one refused whole-send candidate run by reason (its run
+/// in `slot`, its bytes in [`arch1_stat::SKIP_BYTES`]), so a per-frame zero
+/// direct is never a vacuous zero: the skip split names where the bytes went.
+#[inline]
+fn arch1_skip(slot: usize, bytes: usize) {
+    ARCH1_STATS[slot].fetch_add(1, Ordering::Relaxed);
+    ARCH1_STATS[arch1_stat::SKIP_BYTES].fetch_add(bytes as u64, Ordering::Relaxed);
+}
 
 /// `VICTORY_L0_RING_COUNT` (`VICTORY_LOW_L0_DMA` on, default off): the
 /// compare, fetch, copy-back and landing work that lies in an opened L0
@@ -1504,9 +1541,23 @@ fn l0_open_eligible(start: u64, len: u64, allow_uav: bool) -> bool {
     // refused; 0.12 MB/frame direct vs ~25.9 MB/frame whole-send). A pure
     // non-GPU-RO buffer's runs route direct either via the strict
     // `!allow_uav && !written` branch or via `arch1_whole`, so opening a heap on
-    // it is never for nothing under the experiment. Mixed buffers (a GPU-RO
-    // part) keep the old gates: the GPU-RO ring control is left exactly as it was.
-    if arch1_direct() && len >= L0_RUN_MIN as u64 && !buffer_has_gpu_ro(start, len) {
+    // it is never for nothing under the experiment.
+    //
+    // ARCH1-FIX-3: the candidate test is "has a NON-GPU-RO part"
+    // (`!buffer_all_gpu_ro`), NOT "has no GPU-RO part" (`!buffer_has_gpu_ro`).
+    // The whole-send population is MIXED: a WC vertex/index buffer the title
+    // also commits a read-only (GPU-RO) part of (`of_protection(0x1404)` =
+    // GPU_RO beside `0x2404` = WC). `buffer_has_gpu_ro` is true for it, so the
+    // old `!buffer_has_gpu_ro` test refused it here and the >=4 GiB floor below
+    // refused it again: no heap, and its whole-send runs went the CPU way
+    // (run 20261203-201516: 3154 pure heaps opened but only 0.13 MB/frame in 13
+    // runs direct; ~177 mixed copies counted REFUSED_GATE, ~20 MB/frame in ~190
+    // runs still "own sent up" the CPU way). A mixed buffer's whole-send (WC,
+    // `ub_left`) runs route direct via `arch1_whole` once a whole heap covers
+    // them, so opening it is never for nothing. A PURE GPU-RO buffer (every
+    // part GPU-RO, the ring control) is still excluded here and keeps the old
+    // gates exactly: the byte-exact GPU-RO ring is unchanged.
+    if arch1_direct() && len >= L0_RUN_MIN as u64 && !buffer_all_gpu_ro(start, len) {
         return true;
     }
     if start >= (1 << 32) || len < L0_DMA_MIN {
@@ -1533,10 +1584,12 @@ fn l0_open_eligible(start: u64, len: u64, allow_uav: bool) -> bool {
 /// per buffer, fail-closed (`None`) when there is no candidate or the chosen
 /// run changed.
 fn try_open_low_l0_dma_on(device: &ID3D12Device, start: u64, len: u64, allow_uav: bool) -> Option<L0Dma> {
-    // ARCH-1: a whole-send candidate (no GPU-RO part; the title resource need
-    // not be UAV -- the dominant WC population is non-UAV, ARCH1-FIX-2) opened
-    // only because the experiment is on; count its eligibility separately.
-    let arch1_ws = arch1_direct() && !buffer_has_gpu_ro(start, len);
+    // ARCH-1: a whole-send candidate (a NON-GPU-RO part; the title resource need
+    // not be UAV -- the dominant WC population is non-UAV, ARCH1-FIX-2 -- and it
+    // may ALSO carry a GPU-RO part, a mixed buffer, ARCH1-FIX-3) opened only
+    // because the experiment is on; count its eligibility separately. A pure
+    // GPU-RO buffer (the ring) is not a whole-send candidate and is not counted.
+    let arch1_ws = arch1_direct() && !buffer_all_gpu_ro(start, len);
     crate::watch::prepare_for_l0_dma(start, len);
     match crate::inplace::place_part(device, start, len) {
         Ok(placed) => {
@@ -1901,6 +1954,20 @@ fn range_is_gpu_readonly(start: u64, from: usize, to: usize) -> bool {
 /// the range into the PC's memory) would be for nothing.
 fn buffer_has_gpu_ro(start: u64, len: u64) -> bool {
     crate::memclass::pieces(start, len).iter().any(|&(_, _, class)| class == crate::memclass::GPU_RO)
+}
+
+/// Whether EVERY part of `[start, start + len)` is GPU read-only by the title's
+/// protection: a PURE GPU-RO buffer (the ring control). A buffer with any
+/// non-GPU-RO part (a WC whole-send piece, or unknown memory) is not all
+/// GPU-RO. ARCH1-FIX-3: the whole-send candidate test ([`l0_open_eligible`])
+/// admits a buffer that is not all GPU-RO, so a MIXED buffer (a WC whole-send
+/// part beside a GPU-RO part) opens a whole heap and its `ub_left` runs route
+/// direct, while a pure GPU-RO buffer keeps the old gates (the ring is
+/// unchanged). Empty pieces (nothing recorded) are not all GPU-RO, so unknown
+/// memory stays a candidate exactly as `!buffer_has_gpu_ro` treated it.
+fn buffer_all_gpu_ro(start: u64, len: u64) -> bool {
+    let pieces = crate::memclass::pieces(start, len);
+    !pieces.is_empty() && pieces.iter().all(|&(_, _, class)| class == crate::memclass::GPU_RO)
 }
 
 /// `VICTORY_LOW_PRIVATE_WATCH` + `VICTORY_LOW_L0_DMA`: the title memory
@@ -8559,7 +8626,19 @@ impl Shadow {
     ///   outside the span goes as pairs; refusing it is not a violation.
     #[inline]
     pub(crate) fn card_l0_dma_allows(&self, from: usize, to: usize) -> bool {
+        // ARCH-1: the whole-send population (a GPU-writable copy whose writes
+        // `unified_back` leaves on the card, refreshed whole) is admitted by
+        // the experiment even though it is not GPU-RO. `ub_left` is the flag
+        // `unified_pieces` sets for exactly that population. `arch1_direct()`
+        // first so OFF never loads `ub_left` here (byte-identical old work).
+        let arch1_whole = arch1_direct() && self.ub_left.load(Ordering::Relaxed);
         let Some(l0) = self.card.as_ref().and_then(|c| c.l0_dma.as_ref()) else {
+            // ARCH1-FIX-3: a whole-send candidate with NO opened heap goes the
+            // CPU way. Before this it returned false silently (a vacuous zero:
+            // "0.13 MB direct" could not tell no-heap from a gate refusal).
+            if arch1_whole {
+                arch1_skip(arch1_stat::SKIP_NO_HEAP, to.saturating_sub(from));
+            }
             return false;
         };
         // Let go ([`l0_dma_let_go`]) when the title memory goes back to views:
@@ -8570,24 +8649,22 @@ impl Shadow {
         // ordinary read-only buffer takes the `!allow_uav && !written` branch,
         // so the memclass record is not consulted for it (the common case).
         let gpu_ro = l0.allow_uav && range_is_gpu_readonly(self.start, from, to);
-        // ARCH-1: the whole-send population (a GPU-writable copy whose writes
-        // `unified_back` leaves on the card, refreshed whole) is admitted by
-        // the experiment even though it is not GPU-RO. `ub_left` is the flag
-        // `unified_pieces` sets for exactly that population.
-        let arch1_whole = arch1_direct() && self.ub_left.load(Ordering::Relaxed);
         // `VICTORY_L0_EPOCH_CLASS`: PB-23. A source the title may rewrite
         // between the layout and the flight's fence does not carry its
         // submission epoch, so it fails closed to the snapshot path; only an
         // explicit declaration ([`Shadow::declare_l0_stable`]) admits it.
         // Off: today's route, byte-identical.
         let epoch_ok = !l0_epoch_class() || l0_epoch_permits(l0.stable.load(Ordering::Relaxed));
+        let changes_only = self.changes_only.load(Ordering::Relaxed);
+        let send_changed = send_changed();
+        let written = self.written.load(Ordering::Relaxed);
         let allowed = epoch_ok
             && l0_run_allowed(
                 has_heap,
                 l0.allow_uav,
-                self.changes_only.load(Ordering::Relaxed),
-                send_changed(),
-                self.written.load(Ordering::Relaxed),
+                changes_only,
+                send_changed,
+                written,
                 gpu_ro,
                 arch1_whole,
                 from,
@@ -8601,6 +8678,29 @@ impl Shadow {
             // the CPU way (mirror -> upload -> card) under the strict gate.
             ARCH1_STATS[arch1_stat::BYTES].fetch_add((to - from) as u64, Ordering::Relaxed);
             ARCH1_STATS[arch1_stat::RUNS].fetch_add(1, Ordering::Relaxed);
+        } else if arch1_whole && !gpu_ro {
+            // ARCH1-FIX-3: a refused whole-send candidate run, counted by the
+            // FIRST reason that fails (the same order `l0_run_allowed` and the
+            // epoch gate check), so the per-frame skip split is never vacuous.
+            let bytes = to.saturating_sub(from);
+            let reason = if !has_heap {
+                arch1_stat::SKIP_GONE
+            } else if !epoch_ok {
+                arch1_stat::SKIP_EPOCH
+            } else if changes_only {
+                arch1_stat::SKIP_CHANGES_ONLY
+            } else if send_changed {
+                arch1_stat::SKIP_SEND_CHANGED
+            } else if from >= to
+                || (to as u64) > self.len
+                || (from as u64) < l0.off
+                || (to as u64) > l0.off.saturating_add(l0.span_len)
+            {
+                arch1_stat::SKIP_SPAN
+            } else {
+                arch1_stat::SKIP_CLASS
+            };
+            arch1_skip(reason, bytes);
         }
         allowed
     }
@@ -13859,6 +13959,167 @@ mod l0_dma_tests {
         ARCH1_IN_TEST.set(None);
         drop(shadow);
         drop(rig);
+        crate::title_memory_low_private_run(base, bytes, false);
+        let freed = (0..500).any(|_| {
+            // SAFETY: ours; the heap dropped with the card copy.
+            if unsafe { mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            false
+        });
+        assert!(freed, "the run went after its heap was dropped");
+    }
+
+    /// ARCH1-FIX-3: the whole-send population is MIXED -- a WC vertex/index
+    /// buffer the title also commits a read-only (GPU-RO) part of
+    /// (`of_protection(0x1404)` = GPU_RO beside `0x2404` = WC). 5babc9abc's
+    /// arch1 open branch required `!buffer_has_gpu_ro` (NO GPU-RO part), so a
+    /// mixed buffer was refused there and again at the >=4 GiB / <16 MiB
+    /// floors: no heap, and its `ub_left` whole-send runs went the CPU way
+    /// (run 20261203-201516: 3154 pure heaps opened, only 0.13 MB/frame in 13
+    /// runs direct, ~177 mixed copies REFUSED_GATE, ~20 MB/frame in ~190 runs
+    /// still "own sent up"). This drives the REAL outer predicate, the REAL
+    /// open and the REAL send gate on a MIXED non-UAV whole-send copy.
+    /// MUST FAIL on 5babc9abc: `l0_open_eligible(high_mixed, small, false)` is
+    /// false (the `!buffer_has_gpu_ro` requirement) and the real open does not
+    /// count the mixed candidate (OPENED unchanged). A PURE GPU-RO buffer (the
+    /// ring control) must STILL be refused by the arch1 branch (old gates).
+    #[test]
+    fn arch1_opens_the_mixed_whole_send_copy_the_gpu_ro_exclusion_hid() {
+        let small = MIB as u64; // 1 MiB < the 16 MiB L0_DMA_MIN floor.
+        let half = (small / 2) as usize;
+        let high_mixed = 0x9_A000_0000u64; // >= 4 GiB: the title's committed WC buffers.
+        let high_pure = 0x9_B000_0000u64; // a pure GPU-RO buffer (the ring control).
+        // A MIXED record: GPU-RO over the first half, WC over the second.
+        crate::memclass::title_memory_protection(high_mixed as usize, half, 0x1404, 0x283, true, false);
+        crate::memclass::title_memory_protection((high_mixed + small / 2) as usize, half, 0x2404, 0x283, true, false);
+        // A PURE GPU-RO record over the whole of the control buffer.
+        crate::memclass::title_memory_protection(high_pure as usize, small as usize, 0x1404, 0x283, true, false);
+        assert!(buffer_has_gpu_ro(high_mixed, small), "the mixed buffer has a GPU-RO part");
+        assert!(!buffer_all_gpu_ro(high_mixed, small), "the mixed buffer is NOT all GPU-RO (it has a WC part)");
+        assert!(buffer_all_gpu_ro(high_pure, small), "the control buffer is pure GPU-RO");
+
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !l0_open_eligible(high_mixed, small, false),
+            "MUST FAIL: OFF the <4 GiB / 16 MiB floors refuse a mixed non-UAV whole-send candidate (byte-identical old gate)"
+        );
+        ARCH1_IN_TEST.set(Some(true));
+        assert!(
+            l0_open_eligible(high_mixed, small, false),
+            "MUST FAIL on 5babc9abc: ARCH-1 must admit a MIXED whole-send copy at a 64-bit address (the !buffer_has_gpu_ro requirement hid it)"
+        );
+        assert!(
+            !l0_open_eligible(high_pure, small, false),
+            "a PURE GPU-RO buffer is not a whole-send candidate; the ring control keeps the old gates"
+        );
+        ARCH1_IN_TEST.set(None);
+        crate::memclass::title_memory_protection_freed(high_mixed as usize, small as usize, true);
+        crate::memclass::title_memory_protection_freed(high_pure as usize, small as usize, true);
+
+        let _turn = crate::indirect::tests::warp_turn();
+        let Some(device) = warp13() else { return };
+        let bytes = MIB; // 1 MiB: below the 16 MiB L0_DMA_MIN floor.
+        let base = one_run(bytes);
+        if base == 0 {
+            return;
+        }
+        let _on = On::set();
+        // The same MIXED record over the WARP run (WARP can only place below
+        // 4 GiB; the address floor is pinned by the pure assertions above).
+        crate::memclass::title_memory_protection(base, bytes / 2, 0x1404, 0x283, true, false);
+        crate::memclass::title_memory_protection(base + bytes / 2, bytes / 2, 0x2404, 0x283, true, false);
+        ARCH1_IN_TEST.set(Some(true));
+        assert!(
+            l0_open_eligible(base as u64, bytes as u64, false),
+            "MUST FAIL on 5babc9abc: the real outer gate admits the small MIXED non-UAV whole-send copy"
+        );
+        let opened_before = ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed);
+        let l0 = try_open_low_l0_dma_on(&device, base as u64, bytes as u64, false)
+            .expect("a small private MIXED non-UAV whole-send run opens once the outer gate admits it");
+        assert!(
+            ARCH1_STATS[arch1_stat::OPENED].load(Ordering::Relaxed) > opened_before,
+            "MUST FAIL on 5babc9abc: the MIXED whole-send open is counted (the !buffer_has_gpu_ro requirement skipped the counter)"
+        );
+        // A card copy over it: non-UAV, shader writes left (ub_left), whole
+        // refresh, a declared write. The REAL send gate admits the run via
+        // arch1_whole and counts the eliminated bytes (positive control).
+        let mut rig = crate::inplace::Rig::new(&device).expect("a rig of the test's own");
+        let staging = rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let mut shadow = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        shadow.card = Some(Card {
+            staging,
+            l0_dma: Some(l0),
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        shadow.ub_left.store(true, Ordering::Relaxed);
+        shadow.written.store(true, Ordering::Relaxed);
+        let shadow = Arc::new(shadow);
+        let bytes_before = ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed);
+        assert!(
+            shadow.card_l0_dma_allows(0, 4096),
+            "the real send gate admits the MIXED non-UAV whole-send run (arch1_whole)"
+        );
+        assert_eq!(
+            ARCH1_STATS[arch1_stat::BYTES].load(Ordering::Relaxed) - bytes_before,
+            4096,
+            "the eliminated upload bytes are counted for the MIXED copy"
+        );
+        // OFF: the strict send gate refuses the same run (written, non-GPU-RO).
+        ARCH1_IN_TEST.set(Some(false));
+        assert!(
+            !shadow.card_l0_dma_allows(0, 4096),
+            "MUST FAIL: OFF the strict gate refuses the MIXED whole-send run (byte-identical old path)"
+        );
+        // ARCH1-FIX-3: the skip is counted by reason, never a vacuous zero. OFF
+        // the gate is the strict one, so the counter is not touched (arch1 off).
+        ARCH1_IN_TEST.set(Some(true));
+        let no_heap_before = ARCH1_STATS[arch1_stat::SKIP_NO_HEAP].load(Ordering::Relaxed);
+        let mut heapless = Shadow::new(
+            rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            std::ptr::null_mut(),
+            0,
+            base as u64,
+            bytes as u64,
+        );
+        heapless.card = Some(Card {
+            staging: rig.committed(D3D12_HEAP_TYPE_DEFAULT, K64 as u64, D3D12_RESOURCE_STATE_COMMON).unwrap(),
+            l0_dma: None,
+            before: std::sync::OnceLock::new(),
+            before_lock: Mutex::default(),
+            dirty: Mutex::default(),
+            sent: Mutex::default(),
+            touched: AtomicBool::new(false),
+            me: std::sync::OnceLock::new(),
+            capture_until: AtomicU64::new(0),
+            size: bytes as u64,
+        });
+        heapless.ub_left.store(true, Ordering::Relaxed);
+        let heapless = Arc::new(heapless);
+        assert!(!heapless.card_l0_dma_allows(0, 4096), "a whole-send copy with no heap is refused");
+        assert!(
+            ARCH1_STATS[arch1_stat::SKIP_NO_HEAP].load(Ordering::Relaxed) > no_heap_before,
+            "MUST FAIL: the no-heap skip of a whole-send candidate is counted (not a silent false)"
+        );
+        ARCH1_IN_TEST.set(None);
+        drop(heapless);
+        drop(shadow);
+        drop(rig);
+        crate::memclass::title_memory_protection_freed(base, bytes, true);
         crate::title_memory_low_private_run(base, bytes, false);
         let freed = (0..500).any(|_| {
             // SAFETY: ours; the heap dropped with the card copy.
