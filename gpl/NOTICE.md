@@ -8,6 +8,7 @@ copyright. The Mangrove Research License does not apply to it and adds no restri
 |---|---|---|
 | `patches/MAX-WAVE1-masked-scratch.rs` | scratch test/fix source from the check of a contributor's merge code | VIctory; code under test by lxcky77; scratch changes by this project (agent-written) |
 | `patches/MAX-WAVE1-logs/scratch-tracked-files.patch` | tracked-file diff from the same check | same |
+| [`patches/611cbbe04-b1-protection-arbiter.patch`](patches/611cbbe04-b1-protection-arbiter.patch) | B1 protection arbiter and lease changes, exact delta against `2a1859b7b` | VIctory and its contributors. The patch preserves original commit attribution. |
 | `verus/spike`, `verus/pb14-verify`, `verus/pb14-review` | Verus harnesses for the L0 span gate (a function inside VIctory) and their outputs | VIctory; harness and proof by this project (agent-written) |
 
 Source files carry an `SPDX-License-Identifier: GPL-3.0-or-later` line added when they were copied. Corresponding full

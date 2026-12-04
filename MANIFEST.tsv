@@ -767,3 +767,10 @@ evidence/runs/20261204-003716.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bv
 evidence/runs/20261204-011645.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-011645-mangrove-series-s-play/victory.log	2026-12-04 04:16	8322	f72055f8996d31cfc67805cbdf4537f8e8a2a259b6697d38ebccd5342ac7abe8	personal=10
 evidence/runs/20261204-013632.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-013632-mangrove-series-s-play/victory.log	2026-12-04 04:16	7995	f53a29922309506ad343d016ea20016936d07a8b4960e88aeebe542d7a75c5cc	personal=10
 evidence/runs/20261204-014635.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-014635-mangrove-series-s-play/victory.log	2026-12-04 04:16	8496	4e65ab0a7f80af4d4a23f4cd5848cb3b7a76b53f4a00b698f0074cc519bf9649	personal=10
+research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md	CODEX-PROT-OWNER-HANDBACK-1.md	2026-12-04 09:10	3198	0c5a104e6c7c5a56a18df584ce88eea9aea921d6bb3e14eabe56f1a0ceaee42f	-
+research/07-arch-experiments/CODEX-B1-PROMPT-TIMING-1.md	CODEX-B1-PROMPT-TIMING-1.md	2026-12-04 09:11	1660	6d568078c5745a4096ab321bb43d7c4f30438b95185659aeb830b03e307f435d	-
+gpl/patches/611cbbe04-b1-protection-arbiter.patch	ext/VIctory commit 611cbbe045fecd270f4d02dff7994db1eddcb86d	2026-12-04 08:55	173064	e94f193c7d77f73cf7c3f164c9e8515035203b93f91ad04781d98e79e733f187	-
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-081502-mangrove-series-s-play/victory.log	2026-12-04 08:21	7874289	75887ad1f1b251969e663506a1d10f837202a46636607b4a25e7aeaceb3e5d5c	numeric summary only
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-082900-mangrove-series-s-play/victory.log	2026-12-04 08:33	6610347	883ce7e4544c4f36af96ce1d1f02790358d81b330128f9e13ec6c019396a96e5	numeric summary only
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-083408-mangrove-series-s-play/victory.log	2026-12-04 08:37	4908663	e93642ebb14f4e6139486626e289efc8fb97b760179ae39dc4f89abf1ff97965	numeric summary only
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-085021-mangrove-series-s-play/victory.log	2026-12-04 08:52	4376212	ec80af9a515100c422820bb685763c02c3ba5dccc6f2f4aa641226a7bae6102e	numeric summary only

@@ -124,6 +124,8 @@ stability by read lease; aliases as access paths.
     before lease acquisition; fixed by publishing leases before recording, `176eb3dc9`); per-sample attribution, alias
     coverage, identity lifetime and fail-closed submission remain open. [SYNC-2026-12-04.md](SYNC-2026-12-04.md)
     section 1; notes ARCH1-B1-*, ARCH1-LEASEFIX-1, ARCH1-LEASE-LOOKUP-REVIEW, CODEX-B1-* in research/07.
+  - The later `611cbbe04` arbiter produced clean all-section gameplay. The historical lease revision above remains a
+    separate baseline. [One arbiter handback](research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md)
   - PB-23 (ring slot reuse before an L0 read): likely cause is that frame events are clock ticks so the title runs ahead
     (CODE; not measured for this title). Pacing, PresentX hold, epoch classes and a ring book were designed; the reuse
     count was not built because its hook would have been blind (false zero).
@@ -155,12 +157,11 @@ Files: [research/07-arch-experiments](research/07-arch-experiments/INDEX.md), re
     9.3-12.9 MiB/frame direct, 176/1084 unleased canary divergences, ~+4 GB working set. The lease chain
     (`5d9b56142` -> `7dc3d010a` -> `eab28613d` -> `53b97effd` -> `2a1859b7b` -> `ca41eb564` -> `176eb3dc9`) fixed the
     SEC_RESERVE file-mapping refusal (address-API import), three crash causes and the canary-before-lease ordering.
-    Best measured run (014635): ~6.4 MiB/frame direct, judged 68/4, stalls/broken/orphans 0, then a lookup crash.
-    A clean judged gameplay run on `176eb3dc9` is owed; canary-on arms give no creditable ms.
-    [SYNC-2026-12-04.md](SYNC-2026-12-04.md) section 1.
-  - **HYPOTHESIS**: the section-backed route takes the bulk of that traffic direct (one 185 MiB section imports
-    ~6.4-9.3 MiB/frame of it; GPU-RO class exclusions and unselected sections stay copied). Judged canary coverage
-    arrived with the lease; rewrites before record were closed only by the `176eb3dc9` ordering fix, not yet re-measured.
+    The historical overlap run (014635) delivered ~6.4 MiB/frame direct, with 4 divergences in 68 judged samples and a lookup crash.
+  - **DEMONSTRATED (12-04, protection arbiter)**. The `611cbbe04` baseline keeps the all-section lease working in gameplay.
+    The recorded windows for runs 081502 and 082900 judged 5,956 and 4,945 samples with zero divergences or lease failures.
+    The lease still carries a frame-time cost, and lease linger was reverted after a correctness regression.
+    [One arbiter handback](research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md)
 - ARCH-2: see topic 4.
 - ARCH-PARKED-1 re-labels every item parked on 12-03 and names the smallest experiment that could change each verdict.
   The read-lease item moved on 12-04: built on section views (topic 5), where the error-87 blocker does not apply.

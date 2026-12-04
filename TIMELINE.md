@@ -66,3 +66,5 @@ time (some approximate, "22:3x", and not strictly in order), so trust commit has
 | 12-04 02:54 | VERFAST re-review: evaluator accepted 16 checks / 16 raced / 0 judged (vacuous pass) | N | CODEX-VERFAST-1 |
 | 12-04 03:34 | B1 revision: publish deferred leases BEFORE recording copies; root cause of the 4/68 signature (`176eb3dc9`, exp/codex-b1-rev) | H / CODE | CODEX-B1-REV-1 |
 | 12-04 03:40-03:46 | Gates clean (shadow 151/0; arch2 61/0); VERFAST correctness arm requires a positive judged count (`601b701b2`); mutation controls, byte-equivalence and a clean judged run still owed | H | board, SYNC-2026-12-04 |
+| 12-04 08:15-08:34 | All-section arbiter runs 081502 and 082900 yielded clean judged gameplay. Run 083408 was the lease-off control | D | CODEX-PROT-OWNER-HANDBACK-1 |
+| 12-04 08:50-09:11 | Lease linger was reverted after bypasses and no resolved speedup. The clean arbiter was committed as `611cbbe04`. The prompt timing diagnostic `ea55719cc` is staged with build and run pending | D / H | CODEX-PROT-OWNER-HANDBACK-1, CODEX-B1-PROMPT-TIMING-1 |

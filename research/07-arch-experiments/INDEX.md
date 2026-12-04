@@ -22,4 +22,9 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [CODEX-ARCH2-EXPLODE-2.md](CODEX-ARCH2-EXPLODE-2.md) | 2026-12-03 22:09 | ARCH2-EXPLODE round 2 | - |
 | [CODEX-B1-LEASE-1.md](CODEX-B1-LEASE-1.md) | 2026-12-04 02:54 | B1 lease follow-up | - |
 | [CODEX-B1-REV-1.md](CODEX-B1-REV-1.md) | 2026-12-04 03:35 | ARCH-1 B1 read-lease revision | - |
+| [CODEX-PROT-OWNER-HANDBACK-1.md](CODEX-PROT-OWNER-HANDBACK-1.md) | 2026-12-04 | One arbiter handback | - |
+| [CODEX-B1-PROMPT-TIMING-1.md](CODEX-B1-PROMPT-TIMING-1.md) | 2026-12-04 | B1 prompt timing | - |
 | [CODEX-VERFAST-1.md](CODEX-VERFAST-1.md) | 2026-12-04 02:53 | VERFAST follow-up review | - |
+
+The B1 arbiter handback links the gameplay windows. The [full-log numeric totals](../../evidence/runs/B1-ARBITER-2026-12-04.md)
+and the [GPL arbiter delta](../../gpl/patches/611cbbe04-b1-protection-arbiter.patch) are also in the archive.
