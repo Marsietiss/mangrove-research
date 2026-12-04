@@ -46,3 +46,23 @@ time (some approximate, "22:3x", and not strictly in order), so trust commit has
 | 12-03 ~22:2x-22:3x | ARCH-2 generation runs: 0.6 % divergence with canary (221000); canary off a net loss of about 26 ms (221247) | N | board |
 | 12-03 ~22:2x | ARCH-1 FIX-5 run 221730: hot traffic is mapped views | D | board |
 | 12-03 ~22:4x | Target set for an adaptive ARCH-2 strategy | H | board |
+| 12-03 22:55 | ARCH-1 B1: section-backed heap imports (`4a7a9d50a`); stage-1 run 225957: 9.3-12.9 MiB/frame direct, 176/1084 unleased canary divergences, ~+4 GB WS | D / N | ARCH1-B1-1, evidence/runs/20261203-225957 |
+| 12-03 23:48 | B1 read lease + commit-only-imported sections (`5d9b56142`); SEC_RESERVE creation | H | ARCH1-B1-LEASE-1 |
+| 12-04 00:26 | ARCH-2 BATCH: one guards take per refresh range (`081003c0e`) | H | board |
+| 12-04 ~00:3x | Lease-build runs 003459/003716: sections_opened=0; the file-mapping import refuses SEC_RESERVE-created sections even after commit (E_INVALIDARG) | N / D | ARCH1-LEASEFIX-1, evidence/runs |
+| 12-04 ~01:1x | **ALIAS extra-buffer A/B: measured win** (user-relayed): CPU copies -2.2 ms, frame -0.8 ms, card unchanged; ~20 MB/frame of pool view copies no longer copied | D | board, ALIAS-EXTRABUF-AB-1 |
+| 12-04 01:08 | LEASEFIX: address-API import on a committed whole view (`7dc3d010a`); protection under the section heap works | H / D | ARCH1-LEASEFIX-1 |
+| 12-04 ~01:2x | Run 011645: import works (185 MiB), crash on a store into a leased page (handler chains; section pages not write-watched) | N | board, evidence/runs/20261204-011645 |
+| 12-04 01:34 | Lease resume fix (`eab28613d`, CONTINUE_EXECUTION when writable after release) | H | board |
+| 12-04 01:39 | ARCH2 VERFAST v1: lock-free per-Key version check (`44c883992`) | H | ARCH2-VERSION-FASTPATH-1 |
+| 12-04 ~01:4x | Run 013632: lease works (6.17 MiB/frame, judged 9/0), then orphan-RO crash from overlapping leases | N / D | board, evidence/runs/20261204-013632 |
+| 12-04 01:45 | Refcounted overlap protection + orphan net (`53b97effd`) | H | board |
+| 12-04 ~01:5x | Overlap run 014635: direct ~6.4 MiB/frame, judged 68/4, stalls/broken/orphans 0; then a view-lookup crash | D / N | board, evidence/runs/20261204-014635 |
+| 12-04 02:09 | Per-view lease lookup, handler order, view_mapped protection, host-write waits (`2a1859b7b`) | H | board |
+| 12-04 02:16 | VERFAST review: RUN WITH CHANGES (still_closed ordering false at 3 sites; no correctness observer in any config) | H | ARCH2-VERFAST-REVIEW |
+| 12-04 02:25 | Lease-lookup review: RUN WITH CHANGES (kernel file reads fail silently; 64-round fault chase) | H | ARCH1-LEASE-LOOKUP-REVIEW |
+| 12-04 02:29 | VERFAST fix: still_closed always locks; canary keeps the fast path, 1-in-N re-check (`846c753e5`) | H | board |
+| 12-04 02:53 | B1 lease follow-up: writer holds, one fault deadline, lock-independent fence query (`ca41eb564`, exp/codex-b1-lease) | H | CODEX-B1-LEASE-1 |
+| 12-04 02:54 | VERFAST re-review: evaluator accepted 16 checks / 16 raced / 0 judged (vacuous pass) | N | CODEX-VERFAST-1 |
+| 12-04 03:34 | B1 revision: publish deferred leases BEFORE recording copies; root cause of the 4/68 signature (`176eb3dc9`, exp/codex-b1-rev) | H / CODE | CODEX-B1-REV-1 |
+| 12-04 03:40-03:46 | Gates clean (shadow 151/0; arch2 61/0); VERFAST correctness arm requires a positive judged count (`601b701b2`); mutation controls, byte-equivalence and a clean judged run still owed | H | board, SYNC-2026-12-04 |

@@ -59,6 +59,18 @@ that contain it at the snapshot. The full list of research refs is in [BRANCHES.
 | 12-03 21:30 | `6bf276c59` | Marsietiss | ARCH-1 FIX-4: per-run heap on the whole-send copies whose whole span is not one private allocation | ext/VIctory | exp/arch1-canonical |
 | 12-03 22:05 | `f46c3199f` | Marsietiss | Close backing exposure before taking shared pages | ext/VIctory | exp/arch2-writer-aware |
 | 12-03 22:09 | `56ccff1a4` | Marsietiss | ARCH-1 FIX-5: let go of every overlapping L0 heap before any title free; the failed-free warning was a false alarm | ext/VIctory | exp/arch1-canonical |
+| 12-03 22:55 | `4a7a9d50a` | Marsietiss | ARCH-1 B1: import the section-backed whole-send card copies as GPU heaps | ext/VIctory | exp/arch1-canonical |
+| 12-03 23:48 | `5d9b56142` | Marsietiss | ARCH-1 B1-LEASE: read lease over the section direct reads; commit only imported sections | ext/VIctory | exp/arch1-canonical |
+| 12-04 00:26 | `081003c0e` | Marsietiss | ARCH2: batch a refresh range's shared-block snapshots under one guards take (VICTORY_ARCH2_BATCH=1, off by default) | ext/VIctory | exp/arch2-writer-aware, exp/codex-arch2-vf2 |
+| 12-04 01:08 | `7dc3d010a` | Marsietiss | ARCH-1 LEASEFIX: import the pool's reserved sections on a committed view (address API) | ext/VIctory | exp/arch1-canonical |
+| 12-04 01:34 | `eab28613d` | Marsietiss | ARCH-1 LEASE: resume the faulting store when the page is writable after lease release | ext/VIctory | exp/arch1-canonical |
+| 12-04 01:39 | `44c883992` | Marsietiss | ARCH2: a clean shared block costs one lock-free version check (VICTORY_ARCH2_VERFAST=1, off by default) | ext/VIctory | exp/arch2-writer-aware, exp/codex-arch2-vf2 |
+| 12-04 01:45 | `53b97effd` | Marsietiss | ARCH-1 LEASE: reference-count page protection across overlapping leases; orphan safety net | ext/VIctory | exp/arch1-canonical |
+| 12-04 02:09 | `2a1859b7b` | Marsietiss | ARCH-1 LEASE: look up holders by view address; protect views mapped under a lease; host writes wait; stage judged samples under the lease | ext/VIctory | exp/arch1-canonical, exp/codex-b1-lease (+1 more) |
+| 12-04 02:29 | `846c753e5` | Marsietiss | ARCH2-VERFAST: still_closed always locks; the canary keeps the fast path on and re-checks 1 in N hits | ext/VIctory | exp/arch2-writer-aware, exp/codex-arch2-vf2 |
+| 12-04 02:53 | `ca41eb564` | Marsietiss | Keep host writes exclusive with section read leases | ext/VIctory | exp/codex-b1-lease, exp/codex-b1-rev |
+| 12-04 03:34 | `176eb3dc9` | Marsietiss | Publish deferred read leases before recording copies | ext/VIctory | exp/codex-b1-rev |
+| 12-04 03:46 | `601b701b2` | Marsietiss | ARCH2-VERFAST: correctness arm requires a positive judged count | ext/VIctory | exp/codex-arch2-vf2 |
 
 Not resolvable locally:
 - `c7a5bb0`, head of `codex/zero-copy-op1-op8-followup`: preserved in the private remote as `archive/public-mangrove/*`.

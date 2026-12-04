@@ -19,6 +19,19 @@ and the redaction counts.
 Why: kit files and text are not ours to copy and project rules keep them out of notes and commits; credentials and
 personal details have no research value.
 
+## 2026-12-04 sync
+Nine note copies (research/07: ARCH1-B1-1, ARCH1-B1-LEASE-1, ARCH1-LEASEFIX-1, ARCH1-LEASE-LOOKUP-REVIEW,
+CODEX-B1-LEASE-1, CODEX-B1-REV-1, ARCH2-VERSION-FASTPATH-1, ARCH2-VERFAST-REVIEW, CODEX-VERFAST-1) were scanned for
+local user paths, e-mails, tokens and kit paths/text: 0 redactions needed (they already use the `W` marker and
+rule-id paraphrase; kit name/version mentions are kept, as elsewhere in the archive). Six run excerpts
+(evidence/runs/20261203-225957, 20261204-003459, -003716, -011645, -013632, -014635) were generated with the
+workspace root replaced by `W`, remaining personal paths/e-mails redacted (counts per file in MANIFEST.tsv) and
+ANSI colour codes stripped. Authored docs (SYNC-2026-12-04.md, ALIAS-EXTRABUF-AB-1.md) contain no local user
+paths, kit text or credentials. The three residual pattern hits of the original sweep were re-checked and are
+benign: a board line describing a leak scan (history/board/WORKBOARD.md), a scrub-test pattern table
+(research/09-other-notes/COORD-ISSUE-DESIGN-1.md) and made-up fixture paths in a review
+(research/09-other-notes/REL-045-EXP-REVIEW.md).
+
 ## Limits (do not read this as "clean")
 - Verbatim kit fragments shorter than 8 words and not quoted may remain.
 - Paraphrases of the kit, API identifiers, bare header file names and the contracts' rule structure are kept.
@@ -46,3 +59,7 @@ personal details have no research value.
 - The Verus tool binaries and build outputs; one shader source dump; code and notes graphs.
 - Session transcripts, assistant memory, drafts in the Downloads folder, documents in online editors.
 - `c7a5bb0` and the other public-branch heads exist in the private remote's archive refs, not necessarily locally.
+- The ALIAS extra-buffer A/B run id, commit, branch and switch name (user-relayed board line 01:1x 12-04; the
+  parallel session has not handed back). ALIAS-EXTRABUF-AB-1.md carries the relayed figures meanwhile.
+- `CODEX-VERFAST-2.md` was never written (the agent hit its usage limit before committing); the second VERFAST
+  round is recorded in the board line 03:5x, commit `601b701b2` and CODEX-VERFAST-1.md. Nothing to fetch.

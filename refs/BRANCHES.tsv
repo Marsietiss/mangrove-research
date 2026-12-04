@@ -14,12 +14,15 @@ ext/VIctory	refs/heads/codex/mod7p-e2	48b07808834af46577059e90c227f3285806c712	2
 ext/VIctory	refs/heads/codex/perf7-card-slot-rewrite	40111f458d10119cc7ee5e38f8f4f8d2554e6bff	2026-11-27 16:57	unknown	review fixes: zero-view table fallback; water_scatter misparse -> null
 ext/VIctory	refs/heads/codex/tree-sweep	d8e4833fdcfc00e887a265ca4ba5634723b4b9a3	2026-12-01 18:58	Marsietiss	relay waits: progress lines (VICTORY_RELAY_WAIT_LOG) and relay waiters in the freeze-holder dump
 ext/VIctory	refs/heads/codex/tree-sweep-ready	d8e4833fdcfc00e887a265ca4ba5634723b4b9a3	2026-12-01 18:58	Marsietiss	relay waits: progress lines (VICTORY_RELAY_WAIT_LOG) and relay waiters in the freeze-holder dump
-ext/VIctory	refs/heads/exp/arch1-canonical	56ccff1a4ec771e10f24dbc7db42f4eff1efbda8	2026-12-03 22:09	Marsietiss	ARCH-1 FIX-5: let go of every overlapping L0 heap before any title free; the failed-free warning was a false alarm
-ext/VIctory	refs/heads/exp/arch2-writer-aware	f46c3199f09fdf62971a6b9c0e57bf3971a5f92c	2026-12-03 22:05	Marsietiss	Close backing exposure before taking shared pages
+ext/VIctory	refs/heads/exp/arch1-canonical	2a1859b7bbbf105326f1640ca78e3b36e2246a7c	2026-12-04 02:09	Marsietiss	ARCH-1 LEASE: look up holders by view address; protect views mapped under a lease; host writes wait; stage judged samples under the lease
+ext/VIctory	refs/heads/exp/arch2-writer-aware	846c753e5032e1c96d096861df7a7a378fea682c	2026-12-04 02:29	Marsietiss	ARCH2-VERFAST: still_closed always locks; the canary keeps the fast path on and re-checks 1 in N hits
 ext/VIctory	refs/heads/exp/attr-adaptive	58b1aa8d9c98d0faa1f74d3367b98a53fc609899	2026-11-29 07:39	Marsietiss	attr_skip 6 (learned 64 KiB blocks), write census of skipped blocks, VICTORY_READER_PROBE_RATE
 ext/VIctory	refs/heads/exp/batch-25	a5eda3719dd629e613617c00d3bad4dd644266ef	2026-11-29 16:52	unknown	Draws: rectangle vertex ranges checked with wide arithmetic; bound targets kept on the list (VICTORY_BOUND_KEEP=1)
 ext/VIctory	refs/heads/exp/camera-lock	509754ff09d31a0e6d12fd64d5ed0b0b14281548	2026-11-29 12:51	Marsietiss	control port: get_camera / set_camera through the mouse hook's look block (absolute yaw/pitch, optional hold)
 ext/VIctory	refs/heads/exp/cold-batch	e3aaa008009742da2a8a0d1d45b31aeece1c0bf7	2026-11-29 07:45	Marsietiss	cold-batch: merge exp/pso-queue into shader fixes #1891/#1860 (one cold run)
+ext/VIctory	refs/heads/exp/codex-arch2-vf2	601b701b21542ad1b629c300f85056b9c47448e1	2026-12-04 03:46	Marsietiss	ARCH2-VERFAST: correctness arm requires a positive judged count
+ext/VIctory	refs/heads/exp/codex-b1-lease	ca41eb564523bdcc03774f0b06c0f65d36fd3b83	2026-12-04 02:53	Marsietiss	Keep host writes exclusive with section read leases
+ext/VIctory	refs/heads/exp/codex-b1-rev	176eb3dc9fe16268b249ad1bbde9b57e25420f96	2026-12-04 03:34	Marsietiss	Publish deferred read leases before recording copies
 ext/VIctory	refs/heads/exp/conformance	d09668a731104fe640f7240de6d75e1bc816dcbc	2026-11-29 12:46	Marsietiss	Present/frame interval: log what the title asks of its plane (source rect, colour space, flags) and its frame period
 ext/VIctory	refs/heads/exp/conformance-2	28810ce137e4a74dddabbde52c46a2aef2c42c98	2026-11-29 12:57	Marsietiss	Shader cache: hash-identical cold misses share one conversion (per-key gate)
 ext/VIctory	refs/heads/exp/deser-v2	ac657836d136975b59be2beac8cef6c6dc47ac24	2026-11-29 07:30	Marsietiss	deser v2: canonical and coarse code keys, normal pipeline count

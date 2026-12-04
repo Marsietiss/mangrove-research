@@ -9,6 +9,9 @@ and the machinery around them, can be removed, and what contract must then hold.
 
 Snapshot: 2026-12-03, late evening (PC clock about 22:25; some board lines carry later approximate times). The work was still moving when it was taken; sources were copied, never
 moved. `MANIFEST.tsv` gives each file's source, source time, source SHA-256 and redaction counts.
+**Update 2026-12-04 ~04:15**: the B1 section-lease chain, the VERFAST correctness arm and the alias
+extra-buffer A/B are synced in [SYNC-2026-12-04.md](SYNC-2026-12-04.md) (nine note copies, six run
+excerpts, one authored A/B summary). Where this README and the sync note disagree, the sync note wins.
 
 ## How to read the evidence
 
@@ -17,6 +20,8 @@ moved. `MANIFEST.tsv` gives each file's source, source time, source SHA-256 and 
 - **Limitations** keep the labels as written: `H_Lim` proven hardware or architecture limit; `I_Lim` limit of the current
   implementation; `U_Lim` not yet understood. Only PB-13 is claimed as `H_Lim`. A "do not build" verdict is cost or
   risk (`I_Lim`), not impossibility.
+- **NOT EXERCISED**: a must-fail with no attempted violation is never a pass; every diagnostic zero must distinguish
+  no events from no observation (the unifying principle, [SYNC-2026-12-04.md](SYNC-2026-12-04.md) section 4).
 - Notes are historical. A later note or board line can overturn an earlier one; the newest wins.
 - One card (RTX 5080), one PC (Ryzen 9 9950X3D, 32 GB), mostly one scene. Nothing here is shown to generalise.
 
@@ -40,6 +45,10 @@ Files: [research/02-backing-aliasing-allocation](research/02-backing-aliasing-al
   at once over 1,277 MiB with no limit found; some memory calls fail or later return title-visible errors while a part is open.
 - **DEMONSTRATED**: run 20261203-221730: the hot whole-send traffic (about 20.6 MB a frame) belongs to card copies whose
   title memory is a mapped view (section-backed), which the private-memory open cannot take.
+- **DEMONSTRATED** (user-relayed A/B, board 12-04 01:1x; no run id recorded yet): pool view copies (~20 MB a frame,
+  structured strides) served by extra buffers over the same pool heap, nothing copied or synced: CPU copies -2.2 ms,
+  preparing -1.9 ms, frame -0.8 ms, card time unchanged (card-bound). 8-16 extra buffers, 0 fallbacks.
+  [ALIAS-EXTRABUF-AB-1](research/02-backing-aliasing-allocation/ALIAS-EXTRABUF-AB-1.md).
 - **HYPOTHESIS**: dirty state keyed per physical page across all views closes the aliasing defects systematically
   (design rule adopted 12-03; see topic 4). A section-backed direct-read substrate is not built.
 - Negative: never-unmap persistent views, DO NOT BUILD (I_Lim; PERSISTENT-VIEWS-1).
@@ -82,6 +91,11 @@ Files: [research/04-coherence-generations](research/04-coherence-generations/IND
     zero**; 31,967 parts unjudged.
   - Same build, canary off, run 20261203-221247: 305-458 MB/s no longer copied but **57.6-68.6 ms a frame against about
     34 ms: a net loss**. Title write faults about 61.6 ms a frame summed (`I_Lim`: fault and re-protect economics).
+- **Built, not timed (12-04)**: VERFAST, a lock-free per-Key version check for clean shared blocks
+  (`081003c0e` BATCH, `44c883992`, `846c753e5`, `601b701b2`). The review deleted the `still_closed` fast branch
+  (its ordering claim is false at three sites) and added a 1-in-N locked re-check with the canary on; the correctness
+  evaluator now requires a positive judged count (a 16-check/16-raced/0-judged frame is NOT EXERCISED). No timing run
+  yet; the fault economics of run 221247 are untouched by it. [SYNC-2026-12-04.md](SYNC-2026-12-04.md) section 2.
 - **HYPOTHESIS**
   - The model is correct by construction (9 assertions fail on the earlier commit, 25/0 after; unit level only).
     Runtime correctness is not demonstrated.
@@ -102,8 +116,14 @@ stability by read lease; aliases as access paths.
 - **HYPOTHESIS**
   - The retirement path is complete and correct: CODE and unit tests; the title free overlapping a live heap has not
     been exercised in a game as far as the notes show.
-  - Read lease: **not built**. Protecting pages under an open heap fails with error 87 (`I_Lim`). Named alternative, untested
-    (`U_Lim`): protect before opening, open on read-only pages, fault handler waits on the fence value.
+  - Read lease: **built on section views** (12-04, `exp/arch1-canonical` -> `exp/codex-b1-lease` -> `exp/codex-b1-rev`,
+    default off). The error-87 blocker applies to private address heaps, not to section heaps: heap and title view are
+    distinct mappings and VirtualProtect on the title views succeeds (measured). Measured overlap run 20261204-014635:
+    direct ~6.4 MiB/frame, judged 68 / 4 divergent, stalls/broken/orphans 0, then a lookup crash (fixed in code,
+    gameplay re-verification owed). The 4 divergences have a code-confirmed cause (the canary reference was sampled
+    before lease acquisition; fixed by publishing leases before recording, `176eb3dc9`); per-sample attribution, alias
+    coverage, identity lifetime and fail-closed submission remain open. [SYNC-2026-12-04.md](SYNC-2026-12-04.md)
+    section 1; notes ARCH1-B1-*, ARCH1-LEASEFIX-1, ARCH1-LEASE-LOOKUP-REVIEW, CODEX-B1-* in research/07.
   - PB-23 (ring slot reuse before an L0 read): likely cause is that frame events are clock ticks so the title runs ahead
     (CODE; not measured for this title). Pacing, PresentX hold, epoch classes and a ring book were designed; the reuse
     count was not built because its hook would have been blind (false zero).
@@ -131,10 +151,19 @@ Files: [research/07-arch-experiments](research/07-arch-experiments/INDEX.md), re
     candidates, canary 23 runs 0 mismatched, still 0.13 MB a frame; run 210324 located about 18 MB a frame in copies with
     no opened heap; run 214922 stopped at load (false alarm, topic 5); run 221730 identified them as mapped views.
     **No frame-time gain has been demonstrated.**
-  - **HYPOTHESIS**: with a section-backed route the bulk of that traffic could go direct. Canary zeros so far cover a
-    small part of the target traffic and cannot see rewrites before record.
+  - **DEMONSTRATED (12-04, B1 chain)**: section-backed imports run in a game. Stage 1 (run 225957, `4a7a9d50a`):
+    9.3-12.9 MiB/frame direct, 176/1084 unleased canary divergences, ~+4 GB working set. The lease chain
+    (`5d9b56142` -> `7dc3d010a` -> `eab28613d` -> `53b97effd` -> `2a1859b7b` -> `ca41eb564` -> `176eb3dc9`) fixed the
+    SEC_RESERVE file-mapping refusal (address-API import), three crash causes and the canary-before-lease ordering.
+    Best measured run (014635): ~6.4 MiB/frame direct, judged 68/4, stalls/broken/orphans 0, then a lookup crash.
+    A clean judged gameplay run on `176eb3dc9` is owed; canary-on arms give no creditable ms.
+    [SYNC-2026-12-04.md](SYNC-2026-12-04.md) section 1.
+  - **HYPOTHESIS**: the section-backed route takes the bulk of that traffic direct (one 185 MiB section imports
+    ~6.4-9.3 MiB/frame of it; GPU-RO class exclusions and unselected sections stay copied). Judged canary coverage
+    arrived with the lease; rewrites before record were closed only by the `176eb3dc9` ordering fix, not yet re-measured.
 - ARCH-2: see topic 4.
 - ARCH-PARKED-1 re-labels every item parked on 12-03 and names the smallest experiment that could change each verdict.
+  The read-lease item moved on 12-04: built on section views (topic 5), where the error-87 blocker does not apply.
 
 ### 8. Benchmarks, measurement method, failed approaches
 Files: [research/08-benchmarks-measurement](research/08-benchmarks-measurement/INDEX.md), [evidence](evidence), ledger in
@@ -143,7 +172,9 @@ Files: [research/08-benchmarks-measurement](research/08-benchmarks-measurement/I
   CI [-6.33, -3.92] (ledger and board, 11-30, batch 11). It is a **port of a third party's change** and is not
   contract-safe.
 - Method cautions kept on record: the idle cinematic camera voids windows; memory pressure moves results; the test gate
-  once skipped the first changed file and reported "no new failures" (vacuous, found 12-03).
+  once skipped the first changed file and reported "no new failures" (vacuous, found 12-03); the VERFAST correctness
+  evaluator accepted a 16-check/16-raced/0-judged frame (vacuous pass, found 12-04, fixed `601b701b2`: carry the original
+  hit stamp, require a positive judged count, zero judged = NOT EXERCISED).
 - Negative and parked results are kept in place: W4A store path, S2 prompt capture, S6 copy-on-write rename, D1 apply
   ("do not build as written"), PB-23 reuse count, persistent views, ARCH-2 as built.
 

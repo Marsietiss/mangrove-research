@@ -22,3 +22,9 @@ Excerpts: `<run id>.txt` here (selected lines only). Full logs stay on the owner
 | [20261203-221000](20261203-221000.txt) | ARCH-2 f46c3199f, canary on | 941 divergences in 153406 samples | correctness; frame time (canary cost) |
 | [20261203-221247](20261203-221247.txt) | ARCH-2 f46c3199f, canary off | 57.6-68.6 ms against about 34 ms; fault cost | anything about correctness |
 | [20261203-221730](20261203-221730.txt) | ARCH-1 56ccff1a4 | no failed or blocked frees; hot traffic is mapped views | a speed gain; completeness of retirement |
+| [20261203-225957](20261203-225957.txt) | ARCH-1 B1 4a7a9d50a | GPU consumed section direct reads: 9.3-12.9 MiB/frame and 176/1084 unleased canary divergences (note tally; per-frame counters in the excerpt, last frame 13.3); ~+4 GB WS | correctness (unleased); creditable ms (canary on) |
+| [20261204-003459](20261204-003459.txt) | B1-LEASE 5d9b56142 | sections_opened=0: the file-mapping import refuses SEC_RESERVE-created sections | lease behaviour (no import happened) |
+| [20261204-003716](20261204-003716.txt) | B1-LEASE 5d9b56142 | the same refusal, three E_INVALIDARG warns (the 185 MiB handle cached per run) | lease behaviour |
+| [20261204-011645](20261204-011645.txt) | LEASEFIX 7dc3d010a | address import works (185 MiB section, WS 18.1 GB); crash: a store into a leased page chains | lease correctness at scale |
+| [20261204-013632](20261204-013632.txt) | lease-resume eab28613d | the lease works: 6.17 MiB/frame, judged 9/0, broken 0; then an orphan-RO crash (overlapping leases) | overlap safety |
+| [20261204-014635](20261204-014635.txt) | lease-overlap 53b97effd | gameplay entry PASS; ~6 s: direct ~6.4 MiB/frame avg, judged 68/4 (board tally), stalls/broken/orphans 0; then a view-lookup crash | cleanliness of the 4 divergences; any ms gain |

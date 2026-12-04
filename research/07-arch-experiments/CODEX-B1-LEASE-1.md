@@ -1,0 +1,13 @@
+# B1 lease follow-up
+
+Sol resumed from `2a1859b7b` in `build-codex-b1-lease` on `exp/codex-b1-lease` and committed `ca41eb564`. This branch descends from `02257a00f`. The existing `VICTORY_ARCH1_LEASE` launch switch remains off by default. `VICTORY_ARCH1_LEASE_MS` defaults to 50 ms.
+
+- File reads and host writes register an overlapping write before waiting for existing leases and retain that registration for the write's lifetime. A new lease overlapping the same view page or section page reports a failure without changing the page protection. DirectStorage's physical-page path holds the section identity even when it writes through a runtime-owned mapping.
+- A fault registers its page before taking the list of fence targets. That keeps newer leases from joining the wait. The fault waits for the captured targets under one deadline and can retry when they are released. Prompt fence queries use a separate fence reference, so a canary holding the prompt mutex cannot extend that wait. Lock acquisition, descheduling, and a separate fault on a reprotected page are outside the GPU polling deadline.
+- Prompt and deferred reads lease only pages touched by their runs. The fault handler retries a failed protection restore only for a page the lease recorded, using the saved protection. Missing or broken lease outcomes fail prompt section canary samples. Failed fence signals release the affected leases and count their samples as failed.
+
+Contract basis: GDKX 10.0.26100.9661, local DirectStorage graph and project contracts DS-A19/22/27 and CP-A2. The destination is the memory named by the request, including its physical aliases. The guest contract does not prescribe host page-protection or VEH scheduling. The change addresses a host implementation failure that could shorten a file read before the title saw the data.
+
+The section experiment still reports a broken lease as a correctness failure if the direct-read command cannot be protected. It has no same-submission CPU fallback for that command. The new diff needs independent review before a launch. A one-section run should stop on any broken or bypassed lease, judged divergence, or available RAM below 2 GB. A clean answer requires direct reads and nonzero judged samples in gameplay.
+
+Verification on 2026-12-04: the broader shadow run passed 152 tests with one ignored before the exact saved-protection retry and fence-lock test were added. On the final source, the focused run passed 24 GPU and two HLE tests. It exercised the kernel file-read hold, the in-flight store, the prompt fence query while its mutex was held, disjoint section spans, and physical page destinations. No release executable or gameplay run for this commit.

@@ -5,6 +5,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 
 | file | source last changed | title | redactions |
 |---|---|---|---|
+| [ALIAS-EXTRABUF-AB-1.md](ALIAS-EXTRABUF-AB-1.md) | 2026-12-04 04:18 | ALIAS extra-buffer A/B: pool view copies served without copying (measured win, 2026-12-04) | - |
 | [ARENA-HOLE-1.md](ARENA-HOLE-1.md) | 2026-12-01 11:34 | ARENA-HOLE-1: item 11 of NOOP-REVIEW-1 (by-address arenas and the front pass, BASE tree) | - |
 | [CONTRIBUTOR-MEMORY-REUSE-1.md](CONTRIBUTOR-MEMORY-REUSE-1.md) | 2026-12-02 21:29 | CONTRIBUTOR-MEMORY-REUSE-1: independent hardware corroboration of the ordering defect (2026-12-02 22:1x) | - |
 | [COPYUP-SECTION-1.md](COPYUP-SECTION-1.md) | 2026-12-01 08:50 | COPYUP-SECTION-1: copying up section memory the write watch cannot answer for (Opus, 2026-12-01, documents only) | - |

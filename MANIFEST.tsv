@@ -751,4 +751,19 @@ evidence/runs/20261203-214922.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bv
 evidence/runs/20261203-221000.txt	excerpt of rel045-dev2-check/cause-s5-arch2/bvh-runs/20261203-221000-mangrove-series-s-play/victory.log	2026-12-03 22:12	5659	a0040ab142546bf1f05cd1570dbbfdc434f2cd389341d3b26996fd6cf96c015b	personal=1
 evidence/runs/20261203-221247.txt	excerpt of rel045-dev2-check/cause-s5-arch2/bvh-runs/20261203-221247-mangrove-series-s-play/victory.log	2026-12-03 22:15	5160	0900b80a1559e73074d63a406e4a2645fd0c52cceec65fc820c125990cdf0d02	personal=1
 evidence/runs/20261203-221730.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261203-221730-mangrove-series-s-play/victory.log	2026-12-03 22:19	11164	4fad0ded97af25e2f886e84e7ad9c3787adaeb5155253dcf2453de4ed3d89469	personal=2
-refs/BRANCHES.tsv	git for-each-ref (names, SHAs, dates, authors, subjects)	2026-12-03 22:22	73446	02ffde8bfb08caa1813e81df53bb9a9d2f689d0e6ee9205d81d6987c21b4e953	email=1
+refs/BRANCHES.tsv	git for-each-ref (names, SHAs, dates, authors, subjects)	2026-12-04 04:20	74017	9526cb999eaded994b8fb3654240c47d1d698b86a4107ecd5b1765ca108786f3	email=1
+research/07-arch-experiments/ARCH1-B1-1.md	ARCH1-B1-1.md	2026-12-03 22:58	11656	2cc00e8dae83023e8949213855baa48282241a28c5a42d190cdff45cef0cc693	-
+research/07-arch-experiments/ARCH1-B1-LEASE-1.md	ARCH1-B1-LEASE-1.md	2026-12-03 23:56	7509	5b748694dc3d9cf8cd0a8e0549262ea6af989605dc77009b24caaccec235e125	-
+research/07-arch-experiments/ARCH1-LEASEFIX-1.md	ARCH1-LEASEFIX-1.md	2026-12-04 01:10	10636	087ff5842a30056f42cfafe733b3fe07b733cdbb91a08fdbe8619962eb04f5a8	-
+research/07-arch-experiments/ARCH1-LEASE-LOOKUP-REVIEW.md	ARCH1-LEASE-LOOKUP-REVIEW.md	2026-12-04 02:25	9458	e23348ea6111fb872e77afaa9e39dc1e7b49434cfd0839e2c00d183efb800a7d	-
+research/07-arch-experiments/CODEX-B1-LEASE-1.md	CODEX-B1-LEASE-1.md	2026-12-04 02:54	2716	37adeb2e062444304a32fe90f443b6ca587e051e1ce030ca6fc1c4d0a5ea4dc1	-
+research/07-arch-experiments/CODEX-B1-REV-1.md	CODEX-B1-REV-1.md	2026-12-04 03:35	3978	e038bca1331a5c60dfc67c7afb2ae3a07bcaa4e1fe6f402e01545d0fff199223	-
+research/07-arch-experiments/ARCH2-VERSION-FASTPATH-1.md	ARCH2-VERSION-FASTPATH-1.md	2026-12-04 02:25	5525	d8108b5f2d112cb0df36d442465909aa6d0a5b1ebb5eacde1ba79a372146a10e	-
+research/07-arch-experiments/ARCH2-VERFAST-REVIEW.md	ARCH2-VERFAST-REVIEW.md	2026-12-04 02:16	11310	28f14c96feb75dba49b6fc403eda7d7f54bfa5fcee20170b5cf1598603618272	-
+research/07-arch-experiments/CODEX-VERFAST-1.md	CODEX-VERFAST-1.md	2026-12-04 02:53	2268	15756ae2f5c5afa061812f4de29cb318c16db74e4e252ae9d544928fba0877fe	-
+evidence/runs/20261203-225957.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261203-225957-mangrove-series-s-play/victory.log	2026-12-04 04:16	6866	ef9cb74206a960d1dfe987024fa05aaf141db8e4e865cf63626f3addf8a4ae5c	personal=10
+evidence/runs/20261204-003459.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-003459-mangrove-series-s-play/victory.log	2026-12-04 04:16	8860	f0f935470baf56a4a0629b395c0fb3fd6385747edf9f21ce330e3995b084625e	personal=10
+evidence/runs/20261204-003716.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-003716-mangrove-series-s-play/victory.log	2026-12-04 04:16	9221	b587b8ea32b18b380f970447e00b04effffd71d73ea7c75ea7207e3b4597381f	personal=10
+evidence/runs/20261204-011645.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-011645-mangrove-series-s-play/victory.log	2026-12-04 04:16	8322	f72055f8996d31cfc67805cbdf4537f8e8a2a259b6697d38ebccd5342ac7abe8	personal=10
+evidence/runs/20261204-013632.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-013632-mangrove-series-s-play/victory.log	2026-12-04 04:16	7995	f53a29922309506ad343d016ea20016936d07a8b4960e88aeebe542d7a75c5cc	personal=10
+evidence/runs/20261204-014635.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-014635-mangrove-series-s-play/victory.log	2026-12-04 04:16	8496	4e65ab0a7f80af4d4a23f4cd5848cb3b7a76b53f4a00b698f0074cc519bf9649	personal=10

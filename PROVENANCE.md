@@ -19,7 +19,10 @@ carry the owner's account identity. Who holds copyright in that text and code is
 | Zero-copy contract PB-1..22 and subsystem contracts | Own wording, written from platform documentation and the code. Mixed: some rules adopt others' priors (marked THEIRS) | contracts/; f3ba29f09 and later | see "Kit-derived" below |
 | Lean models | Own formalisation | LEAN-*; 315d5d3c9, 1cad87cb7 | MRL-1.0 for unpublished revisions; **published revisions went into a public GPL repository** |
 | Verus verification of the L0 span gate | Own work on a function that is VIctory-derived code | L5-PB14-*; 8c2ad1e | GPL (harnesses in gpl/verus) |
-| Measurement method (matched draws, must-fail controls, vacuous-zero rule) | Owner and agents | CONDUCTOR, HOW-WE-MEASURE | MRL-1.0 |
+| ARCH-1 B1 section-backed imports and the read-lease chain (import API choice, lease protection, overlap refcounts, per-view lookup, lease-before-record ordering) | Owner-directed agent work on top of the L0 mechanism (which is not original, below); reviews independent | ARCH1-B1-1, ARCH1-B1-LEASE-1, ARCH1-LEASEFIX-1, ARCH1-LEASE-LOOKUP-REVIEW, CODEX-B1-LEASE-1, CODEX-B1-REV-1; 4a7a9d50a..2a1859b7b, ca41eb564, 176eb3dc9; SYNC-2026-12-04 | text: MRL-1.0; code: GPL |
+| ARCH-2 version fast path (VERFAST) and its correctness-arm evaluator (positive judged count, NOT EXERCISED) | Agent work; reviews independent; the vacuous-pass fix verified and committed by MAX after the agent's usage limit | ARCH2-VERSION-FASTPATH-1, ARCH2-VERFAST-REVIEW, CODEX-VERFAST-1; 081003c0e, 44c883992, 846c753e5, 601b701b2 | text: MRL-1.0; code: GPL |
+| ALIAS extra-buffer A/B (pool view copies served without copying) | Parallel session, user-relayed; mechanism ours (view_home extra buffers); run id/commit not yet recorded | board 01:1x 12-04; ALIAS-EXTRABUF-AB-1 | results: MRL-1.0; code: GPL |
+| Measurement method (matched draws, must-fail controls, vacuous-zero rule, positive-judged-count rule of 12-04) | Owner and agents | CONDUCTOR, HOW-WE-MEASURE, CODEX-VERFAST-1, SYNC-2026-12-04 | MRL-1.0 |
 
 ## Upstream-derived or third-party
 
