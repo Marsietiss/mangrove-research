@@ -11958,6 +11958,10 @@ impl Host {
             }
         }
         lap.beside(crate::prepsplit::beside::WAITS);
+        // The 32-bit graphics heap's twin brought up to what the title wrote
+        // (`VICTORY_HEAP_TWIN`; nothing without a twin, which is made only
+        // when every submission is waited for: none earlier is in flight).
+        crate::heap_twin::sync();
         #[cfg(feature = "diagnostics")]
         ahead.part(13);
         // Descriptors the title copied into placed heaps directly, before
@@ -16736,6 +16740,7 @@ impl Meter {
         if let Some(line) = crate::watch::epochs_line(frames) {
             tracing::info!("{line}");
         }
+        crate::heap_twin::line(frames);
         if let Some(line) = crate::watch::submitwait::line(frames) {
             tracing::info!("{line}");
         }

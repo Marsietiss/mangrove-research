@@ -71,6 +71,7 @@ mod host;
 mod indirect;
 #[cfg(windows)]
 mod inplace;
+pub mod heap_twin;
 #[cfg(windows)]
 mod prot;
 #[cfg(windows)]

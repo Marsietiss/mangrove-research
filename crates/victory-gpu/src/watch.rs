@@ -722,6 +722,9 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
         let started = std::time::Instant::now();
         // `prep_split`: the kernel's call, timed.
         let asking = crate::prepsplit::any(crate::prepsplit::any::KERNEL_ASKS);
+        // (`VICTORY_HEAP_TWIN`: the askings that touch the 32-bit graphics
+        // heap, timed; one load with the switch off.)
+        let twin = crate::heap_twin::kernel_asking(start, end - start);
         // SAFETY: the answer buffer holds `count` entries.
         let failed = unsafe {
             GetWriteWatch(
@@ -733,6 +736,7 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
                 &mut granularity,
             )
         } != 0;
+        crate::heap_twin::kernel_asked(twin);
         drop(asking);
         #[cfg(feature = "diagnostics")]
         {
@@ -1924,6 +1928,14 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
 pub(crate) fn arch2_journal_stamp(block: usize) -> Option<u64> {
     let (now, notes) = writes_with(block * BLOCK, (block + 1) * BLOCK, true, false)?;
     Some(notes.first().map_or(now, |&(_, written)| now.max(written)))
+}
+
+/// [`writes`] of write-watched memory, never answered from a submission's
+/// asking that stands (which may be older than a write made since): the
+/// heap twin's sync (`crate::heap_twin`) must hold every write made before
+/// it asked.
+pub(crate) fn writes_now(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
+    writes_with(start, end, false, false)
 }
 
 /// [`writes`]; with `standing` false not from a submission's asking that
@@ -8252,6 +8264,8 @@ pub(crate) fn install() {
             };
         }
         let at = r.ExceptionInformation[1];
+        // (`VICTORY_HEAP_TWIN=count`: the faults in the 32-bit graphics heap.)
+        crate::heap_twin::fault(at);
         let block = at / BLOCK;
         // `prep_split`: a write fault handled (our guards' opening), timed.
         let _handled = crate::prepsplit::any(crate::prepsplit::any::FAULTS);

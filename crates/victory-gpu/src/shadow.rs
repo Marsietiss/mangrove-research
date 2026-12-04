@@ -450,14 +450,11 @@ fn card_limits() -> (u64, u64) {
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
         // them crosses the bus.
-        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok())
-            && kib > 0
-        {
-            min_bytes = kib << 10;
-        }
-        if card_all() {
-            min_bytes = 0;
-        }
+        min_bytes = least_card_bytes(
+            min_bytes,
+            std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()),
+            card_all(),
+        );
         // Under the host's target, which every launcher's VICTORY_LOG has on:
         // on an 8 GB card the cap (512 MB) bounds the copies, and the line was
         // in no tester's log.
@@ -470,6 +467,42 @@ fn card_limits() -> (u64, u64) {
         );
         (min_bytes, max_bytes)
     })
+}
+
+/// The least size of a title buffer whose copy goes on the card: `min_bytes`
+/// from the MiB limits, unless `VICTORY_CARD_BUFFERS_MIN_KB` (`kib`, above 0)
+/// says it in KiB; 0 with `VICTORY_CARD_ALL`.
+fn least_card_bytes(min_bytes: u64, kib: Option<u64>, all: bool) -> u64 {
+    if all {
+        return 0;
+    }
+    kib.filter(|&k| k > 0).map_or(min_bytes, |k| k << 10)
+}
+
+/// Whether a title buffer's copy of `size` bytes (a multiple of 64 KiB) is a
+/// big one, with its side shaders see in the card's memory.
+fn is_big(cards: bool, size: u64, least: u64, all: bool) -> bool {
+    cards && (size >= least || all)
+}
+
+/// A title buffer's first copy placed instead of made: in the 32-bit
+/// graphics heap's twin (`crate::heap_twin`; `None` at its first line with
+/// the switch off), whatever its size, as Darner e6245bf's port does
+/// (`shadow.rs` `lookup_buffer`: the twin before the size test): the twin
+/// is in the card's memory, as a big copy's side would be. Otherwise in
+/// place (`crate::inplace`), never for a big one. `None`: a copy is made.
+///
+/// The twin came after the size test before (exp/heap-twin b4453dff9): with
+/// the launchers' `VICTORY_CARD_BUFFERS_MIN_KB=64` every title buffer is big,
+/// and run 20261204-175027 asked the twin for nothing.
+fn buffer_placement<P>(
+    start: u64,
+    len: u64,
+    big: bool,
+    twin: impl FnOnce(u64, u64) -> Option<P>,
+    in_place: impl FnOnce(u64, u64) -> Option<P>,
+) -> Option<P> {
+    twin(start, len).or_else(|| if big { None } else { in_place(start, len) })
 }
 
 /// Bytes alive of copies' card sides, and of their "before" twins.
@@ -6801,6 +6834,9 @@ impl Shadow {
         // inside this one with a copy of its own, a texture in it) is not
         // told: the card's writes are not seen by write watching.
         if self.place.is_some() {
+            // (`VICTORY_HEAP_TWIN`: shader writes declared on the twin, which
+            // never come back to the title; 0 for a conforming title in `ro`.)
+            crate::heap_twin::gpu_wrote(address, len.min(self.left(address)));
             list.forget_placed_constants(address as usize, len.min(self.left(address)) as usize);
             return;
         }
@@ -8358,10 +8394,13 @@ impl Shadow {
             Vec::new()
         };
         if owned.is_empty() {
-            return self.update_around(from, to, &[]);
+            let bytes = self.update_around(from, to, &[]);
+            crate::heap_twin::refreshed(from, to, bytes);
+            return bytes;
         }
         let keep = crate::tile_lists::keeps();
         let bytes = self.update_around(from, to, if keep { &owned } else { &[] });
+        crate::heap_twin::refreshed(from, to, bytes);
         use crate::tile_lists::{C, add};
         add(C::Asks, 1);
         if keep {
@@ -11690,6 +11729,25 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
     lookup_with(address, len, any, |size| host()?.title_shared_buffer(size))
 }
 
+/// The parts of the 32-bit graphics heap placed in its twin, by start: the
+/// copy, or `None` if the twin refused (not asked again).
+static TWIN_PARTS: std::sync::RwLock<BTreeMap<u64, Option<Arc<Shadow>>>> = std::sync::RwLock::new(BTreeMap::new());
+
+/// The twin's copy of the heap part that holds all of `[address, address +
+/// len)` (`crate::heap_twin::part_of`: a part of a class the mode takes),
+/// made at the first ask. The title's one buffer over the heap spans parts
+/// of several classes and is never placed whole by `ro`; its GPU read-only
+/// part is, and every ask inside that part reads it from the twin (the same
+/// bytes at the same offsets: the title's buffer and the part are one
+/// memory). Its card copy then is asked only for the other parts. Every
+/// ask is counted, answered from the cache or not
+/// (`crate::heap_twin::part_cached`).
+fn twin_part(address: u64, len: u64) -> Option<Arc<Shadow>> {
+    crate::heap_twin::part_cached(&TWIN_PARTS, address, len, |start, bytes| {
+        crate::heap_twin::place(start, bytes, true).map(|placed| Arc::new(Shadow::placed(placed, start, bytes, true)))
+    })
+}
+
 /// [`lookup`], with `make` making a new buffer and its mapping.
 fn lookup_with(
     address: u64,
@@ -11697,6 +11755,14 @@ fn lookup_with(
     any: bool,
     make: impl Fn(u64) -> Option<(ID3D12Resource, *mut u8)>,
 ) -> Option<Arc<Shadow>> {
+    // A range inside one twinned part of the 32-bit graphics heap: that part
+    // in the twin, whatever buffer holds it (`VICTORY_HEAP_TWIN`; off: one
+    // load).
+    if crate::heap_twin::asks_parts(crate::heap_twin::mode())
+        && let Some(shadow) = twin_part(address, len)
+    {
+        return Some(shadow);
+    }
     let quick = quick_find();
     if quick && let Some(shadow) = found(address, len) {
         return Some(shadow);
@@ -11739,8 +11805,16 @@ fn lookup_with(
         // (`crate::inplace::place_for`): the buffer is the title's own
         // memory. Not the big ones `cards` puts in the card's memory: those
         // are read too often to stay in the PC's.
-        let big = cards() && (size >= card_limits().0 || card_all());
-        if !big && let Some(placed) = crate::inplace::place_for(key.0, len, false) {
+        // The 32-bit graphics heap's twin first, big or not
+        // ([`buffer_placement`]).
+        let big = is_big(cards(), size, card_limits().0, card_all());
+        if let Some(placed) = buffer_placement(
+            key.0,
+            len,
+            big,
+            |start, len| crate::heap_twin::place(start, len, false),
+            |start, len| crate::inplace::place_for(start, len, false),
+        ) {
             let shadow = Arc::new(Shadow::placed(placed, key.0, len, false));
             entry.shadow = Some(shadow.clone());
             return Some(shadow);
@@ -12254,9 +12328,10 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
         note(shadow);
         return Some(shadow.clone());
     }
-    // In place, if asked for and the window's memory can be opened: the
-    // window is the title's own memory, with nothing to copy.
-    if let Some(placed) = crate::inplace::place_for(start, len, true) {
+    // In the 32-bit graphics heap's twin (`crate::heap_twin`), or in place,
+    // if asked for and the window's memory can be opened: the window is the
+    // title's own memory, with nothing to copy.
+    if let Some(placed) = crate::heap_twin::place(start, len, true).or_else(|| crate::inplace::place_for(start, len, true)) {
         let shadow = Arc::new(Shadow::placed(placed, start, len, true));
         note(&shadow);
         map.insert((start, len), shadow.clone());
@@ -12647,8 +12722,8 @@ mod window_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        CopiedState, WINDOW, cover, default_card_limits_mb, grid, holder, longest_tail,
-        resolve_card_limits, tail_of, wide_each, window_of,
+        CopiedState, WINDOW, buffer_placement, cover, default_card_limits_mb, grid, holder, is_big, least_card_bytes,
+        longest_tail, resolve_card_limits, tail_of, wide_each, window_of,
     };
 
     /// `window_budget_mb`: the least lately asked for first, until enough.
@@ -12669,6 +12744,55 @@ mod window_tests {
             assert_eq!(live.choices[0], "0", "{}", live.name);
             assert!(live.choices.iter().all(|c| c.parse::<u64>().is_ok()), "{}", live.name);
         }
+    }
+
+    /// Reachability (CONDUCTOR, "vacuous zero"): on the B1 rig the twin is
+    /// asked for every title buffer. The rig's config: `Play-mangrove.cmd`
+    /// sets `VICTORY_CARD_BUFFERS_MIN_KB=64` (L161) and leaves
+    /// `VICTORY_CARD_BUFFERS` (default on), `VICTORY_CARD_ALL` (default off)
+    /// and `VICTORY_INPLACE` (default 0) unset; `my-settings-twin-ro.txt`
+    /// adds `VICTORY_HEAP_TWIN=ro`. Then every buffer's copy (64 KiB and up)
+    /// is big, and the twin, which came after the size test, was never asked
+    /// (run 20261204-175027: "asked to place 0.0" on every line). Must fail
+    /// if the twin is asked only for buffers that are not big.
+    #[test]
+    fn the_heap_twin_is_asked_for_every_title_buffer_on_the_rig() {
+        use std::cell::Cell;
+        // The rig's least card size: 64 KiB, whatever the MiB limits say.
+        let least = least_card_bytes(4 << 20, Some(64), false);
+        assert_eq!(least, 64 << 10);
+        assert_eq!(least_card_bytes(4 << 20, None, false), 4 << 20, "the control: no KiB setting");
+        assert_eq!(least_card_bytes(4 << 20, Some(0), false), 4 << 20, "0 KiB is not a setting");
+        assert_eq!(least_card_bytes(4 << 20, Some(64), true), 0, "VICTORY_CARD_ALL");
+        for len in [1u64, 256, 64 << 10, 3 << 20, 100 << 20] {
+            let size = len.next_multiple_of(1 << 16);
+            let big = is_big(true, size, least, false);
+            assert!(big, "a {len}-byte buffer is big on the rig");
+            let (asked_twin, asked_in_place) = (Cell::new(0), Cell::new(0));
+            let placed = buffer_placement(
+                0x1020_0000,
+                len,
+                big,
+                |_, _| {
+                    asked_twin.set(asked_twin.get() + 1);
+                    Some("twin")
+                },
+                |_, _| {
+                    asked_in_place.set(asked_in_place.get() + 1);
+                    Some("in place")
+                },
+            );
+            assert_eq!(placed, Some("twin"), "a {len}-byte buffer");
+            assert_eq!((asked_twin.get(), asked_in_place.get()), (1, 0));
+            // The twin refuses (another class, no twin): a big one is copied,
+            // never placed over title memory.
+            let refused = buffer_placement(0x1020_0000, len, big, |_, _| None::<&str>, |_, _| Some("in place"));
+            assert_eq!(refused, None);
+        }
+        // Not big (cards off): the twin first, then in place, as before.
+        assert!(!is_big(false, 64 << 10, least, false));
+        assert_eq!(buffer_placement(0, 16, false, |_, _| None, |_, _| Some("in place")), Some("in place"));
+        assert_eq!(buffer_placement(0, 16, false, |_, _| Some("twin"), |_, _| Some("in place")), Some("twin"));
     }
 
     #[test]

@@ -1897,6 +1897,10 @@ pub(crate) extern "system" fn create_heap(
     });
     #[cfg(windows)]
     if visible {
+        // (`VICTORY_HEAP_TWIN`: counted if in the 32-bit graphics heap.)
+        if placed {
+            crate::heap_twin::descriptor_heap(start as usize, size as usize);
+        }
         let at = std::ptr::from_ref::<Heap>(&heap) as usize;
         let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
         heaps.push((start, start + size, at));

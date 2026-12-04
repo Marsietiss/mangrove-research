@@ -10,7 +10,7 @@
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use windows_sys::Win32::Foundation::{
@@ -154,6 +154,24 @@ pub extern "system" fn XMemVirtualAlloc(
     let asked = protect;
     // (For the allocation classes, ALLOCATTR: what the title asked.)
     let asked_kind = kind;
+    // (`VICTORY_HEAP_TWIN` set: each 32-bit call, with what the heap's rule
+    // says of it.)
+    victory_gpu::heap_twin::asked(base.is_null(), size, kind, flags, protect);
+    // The title's 32-bit graphics heap as private memory the kernel watches
+    // (`VICTORY_HEAP_TWIN` ro or 1; unset: never), and its later parts and
+    // commits there, which need nothing of the host.
+    if !base.is_null() && victory_gpu::heap_twin::private_heap(base as usize, size) {
+        if kind & (MEM_REPLACE_PLACEHOLDER | MEM_COMMIT) != 0 {
+            victory_gpu::title_memory_protection(base as usize, size, asked, flags, true, false);
+            victory_gpu::heap_twin::heap_part(base as usize, size, asked);
+        }
+        return base;
+    }
+    if victory_gpu::heap_twin::wants_private(base.is_null(), kind, flags)
+        && let Some(at) = twin_heap(size, kind, flags, asked)
+    {
+        return at as *mut c_void;
+    }
     let mut protect = match protect & HOST_PROTECTION {
         0 => PAGE_NOACCESS,
         p => p,
@@ -169,6 +187,8 @@ pub extern "system" fn XMemVirtualAlloc(
             // Part of a placeholder the title split: it stays one. (Its
             // memory class: what the title asked for it.)
             victory_gpu::title_memory_protection(base as usize, size, asked, flags, true, false);
+            // (`VICTORY_HEAP_TWIN=count`: a part of the 32-bit graphics heap.)
+            victory_gpu::heap_twin::heap_part(base as usize, size, asked);
             return base;
         }
         protect = PAGE_NOACCESS;
@@ -274,7 +294,201 @@ pub extern "system" fn XMemVirtualAlloc(
             ),
         );
     }
+    // (`VICTORY_HEAP_TWIN=count`: the 32-bit graphics heap, reserved as
+    // always.)
+    if !at.is_null() && victory_gpu::heap_twin::is_heap_request(base.is_null(), asked_kind, flags) {
+        victory_gpu::heap_twin::heap_reserved(at as usize, size, asked_kind, flags, asked, false);
+    }
     at
+}
+
+/// `VICTORY_HEAP_TWIN` ro or 1 (`victory_gpu::heap_twin`): the title's 32-bit
+/// graphics heap (its rule: [`victory_gpu::heap_twin::is_heap_request`]) as
+/// one block of private memory the kernel watches for writes, committed at
+/// once, 2 MiB aligned as a placeholder is, below 4 GiB. The title's later
+/// parts, splits, joins and page mappings in it are answered without a host
+/// call; the physical pages it maps there are noted (aliases counted, our
+/// writes to them made in the heap too). `None`: refused by the host, and
+/// reserved as always. After Darner e6245bf `darner-hle` xmem.rs L495-L570,
+/// found by the rule instead of a build's numbers.
+fn twin_heap(size: usize, asked_kind: u32, flags: u64, asked: u32) -> Option<usize> {
+    let (lowest, highest) = address_range(flags);
+    let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+        LowestStartingAddress: lowest as *mut c_void,
+        HighestEndingAddress: highest as *mut c_void,
+        Alignment: 2 * MIB,
+    };
+    let mut parameter = MEM_EXTENDED_PARAMETER::default();
+    parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+    parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+    // SAFETY: a new allocation; the parameter points at `requirements`,
+    // which outlives the call.
+    let at = unsafe {
+        VirtualAlloc2(
+            GetCurrentProcess(),
+            std::ptr::null(),
+            size,
+            MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+            PAGE_READWRITE,
+            &mut parameter,
+            1,
+        )
+    } as usize;
+    if at == 0 {
+        victory_gpu::heap_twin::heap_refused(size, &std::io::Error::last_os_error());
+        return None;
+    }
+    victory_gpu::title_memory_allocated(at, size);
+    note_protection(asked, asked_kind, flags, at, size);
+    victory_gpu::title_memory_protection(at, size, asked, flags, true, true);
+    if asked & 0x400 != 0 {
+        victory_gpu::title_memory_write_combined(at, size);
+    }
+    victory_gpu::allocclass::note(
+        at,
+        size,
+        victory_gpu::allocclass::Attrs::of_virtual(asked_kind & PAGES_2M != 0, asked_kind & PAGES_64K == PAGES_64K, flags, asked),
+    );
+    victory_gpu::heap_twin::heap_reserved(at, size, asked_kind, flags, asked, true);
+    Some(at)
+}
+
+/// The physical pages the title mapped into the 32-bit graphics heap
+/// (`VICTORY_HEAP_TWIN`): page -> address, and address -> page.
+static HEAP_PAGES: LazyLock<Mutex<(HashMap<usize, usize>, HashMap<usize, usize>)>> = LazyLock::new(Default::default);
+/// Whether [`HEAP_PAGES`] holds any page.
+static HEAP_PAGES_ANY: AtomicBool = AtomicBool::new(false);
+
+/// The title maps `pages` (or unmaps, `None`) at `[base, base + n pages)` in
+/// the heap: noted, and the pages shown at another address counted.
+fn heap_pages_mapped(base: usize, n: usize, pages: Option<&[usize]>, private: bool) -> u64 {
+    let mut aliased = 0;
+    if let Some(pages) = pages {
+        aliased = pages_shown(pages, 0, pages.len() * PAGE)
+            .iter()
+            .filter(|&&(at, _)| !victory_gpu::heap_twin::in_heap(at, 1))
+            .map(|&(_, len)| len.div_ceil(PAGE) as u64)
+            .sum();
+    }
+    // (address, the page it showed, the page it shows now) of each page.
+    let mut changed: Vec<(usize, Option<usize>, Option<usize>)> = Vec::with_capacity(n);
+    {
+        let mut map = HEAP_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        let (by_page, by_at) = &mut *map;
+        for i in 0..n {
+            let at = base + i * PAGE;
+            let old = by_at.remove(&at);
+            if let Some(old) = old {
+                by_page.remove(&old);
+            }
+            let new = pages.and_then(|p| p.get(i)).copied();
+            if let Some(page) = new {
+                by_page.insert(page, at);
+                by_at.insert(at, page);
+            }
+            changed.push((at, old, new));
+        }
+        HEAP_PAGES_ANY.store(!by_page.is_empty(), Ordering::Relaxed);
+    }
+    if private {
+        heap_pages_carried(&changed);
+    }
+    victory_gpu::heap_twin::mapped(pages.map_or(0, |p| p.len() as u64), aliased);
+    aliased
+}
+
+/// The private heap shows what its mappings would (MEM-A16: an address
+/// shows its physical page's bytes, which outlive any one mapping; MEM-A14:
+/// a mapping replaces the old one). For each `(address, old page, new
+/// page)`: the heap's bytes there are first copied out to the page it
+/// showed (unmapped or replaced: a later mapping of that page elsewhere
+/// shows them), then the new page's bytes are copied in. Without this a
+/// page the title (or a stream of ours, [`write_physical`]) filled before
+/// mapping it into the heap showed stale bytes there. Done outside the
+/// heap's page lock, unmapping first.
+fn heap_pages_carried(changed: &[(usize, Option<usize>, Option<usize>)]) {
+    let (mut back, mut filled, mut nonzero) = (0u64, 0u64, 0u64);
+    for &(at, old, _) in changed {
+        if let Some(old) = old {
+            // SAFETY: committed bytes of the private heap, one page.
+            let heap = unsafe { std::slice::from_raw_parts(at as *const u8, PAGE) };
+            if with_page_bytes(old, |bytes| bytes.copy_from_slice(heap)) {
+                back += 1;
+            }
+        }
+    }
+    for &(at, _, new) in changed {
+        if let Some(new) = new {
+            // SAFETY: committed bytes of the private heap, one page; no
+            // other reference to them is held here.
+            let heap = unsafe { std::slice::from_raw_parts_mut(at as *mut u8, PAGE) };
+            if with_page_bytes(new, |bytes| {
+                if bytes.iter().any(|&b| b != 0) {
+                    nonzero += 1;
+                }
+                heap.copy_from_slice(bytes);
+            }) {
+                filled += 1;
+            }
+        }
+    }
+    victory_gpu::heap_twin::map_filled(filled, nonzero, back);
+}
+
+/// `f` over the 64 KiB of physical page `page`, through its section's own
+/// view or one of ours. False if the page is unknown or the host fails.
+fn with_page_bytes(page: usize, f: impl FnOnce(&mut [u8])) -> bool {
+    // (A page the title does not own, or no more: nothing, and no warning.)
+    if !pages_known(&[page], 0, PAGE) {
+        return false;
+    }
+    let Some(runs) = runs(&[page], 0, PAGE) else {
+        return false;
+    };
+    let [(slice, n)] = runs.as_slice() else {
+        return false;
+    };
+    if let Some(at) = slice.section.window(slice.index, *n) {
+        // SAFETY: committed bytes of the section's view, which `runs` holds;
+        // other views alias them, as the console's do.
+        f(unsafe { std::slice::from_raw_parts_mut(at as *mut u8, PAGE) });
+        return true;
+    }
+    let Some(mut view) = View::map(slice, *n) else {
+        return false;
+    };
+    f(&mut view.bytes()[..PAGE]);
+    true
+}
+
+/// Pages of the heap among `pages` (mapped elsewhere now: aliases).
+fn heap_pages_among(pages: &[usize]) -> u64 {
+    if !HEAP_PAGES_ANY.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let map = HEAP_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    pages.iter().filter(|p| map.0.contains_key(p)).count() as u64
+}
+
+/// The heap's addresses of bytes `[offset, offset + len)` of `pages`, as
+/// (address, offset into the data, bytes): what our writes to those physical
+/// pages must also write in the private heap.
+fn heap_addresses(pages: &[usize], offset: usize, len: usize) -> Vec<(usize, usize, usize)> {
+    if !HEAP_PAGES_ANY.load(Ordering::Relaxed) || len == 0 {
+        return Vec::new();
+    }
+    let map = HEAP_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let (mut at, end) = (offset, offset + len);
+    while at < end {
+        let k = at / PAGE;
+        let next = ((k + 1) * PAGE).min(end);
+        if let Some(&heap_at) = pages.get(k).and_then(|p| map.0.get(p)) {
+            out.push((heap_at + at % PAGE, at - offset, next - at));
+        }
+        at = next;
+    }
+    out
 }
 
 /// What the title asks its memory to be (the console's protection, with the
@@ -1157,6 +1371,16 @@ pub extern "system" fn XMemFreePhysicalPages(n: usize, pages: *const usize) -> B
     }
     // SAFETY: the title passes `n` page numbers.
     let numbers = unsafe { std::slice::from_raw_parts(pages, n) }.to_vec();
+    if HEAP_PAGES_ANY.load(Ordering::Relaxed) {
+        let mut map = HEAP_PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        let (by_page, by_at) = &mut *map;
+        for number in &numbers {
+            if let Some(at) = by_page.remove(number) {
+                by_at.remove(&at);
+            }
+        }
+        HEAP_PAGES_ANY.store(!by_page.is_empty(), Ordering::Relaxed);
+    }
     let section_spans: Vec<_> = if victory_gpu::arch1_section_enabled() {
         let table = page_table();
         numbers.iter().filter_map(|number| {
@@ -1285,6 +1509,19 @@ pub(crate) fn pages_shown(pages: &[usize], offset: usize, len: usize) -> Vec<(us
 /// costs a map, a commit and an unmap (which flushes every core's TLB).
 /// False if a page is unknown or the host fails.
 pub(crate) fn write_physical(pages: &[usize], offset: usize, data: &[u8]) -> bool {
+    // Pages of the 32-bit graphics heap (`VICTORY_HEAP_TWIN`): as private
+    // memory it does not show them, so the bytes are written there too.
+    let in_heap = heap_addresses(pages, offset, data.len());
+    if !in_heap.is_empty() {
+        let mirror = victory_gpu::heap_twin::private_heap(in_heap[0].0, 1);
+        for &(at, from, len) in &in_heap {
+            if mirror {
+                // SAFETY: committed bytes of the private heap.
+                unsafe { std::ptr::copy_nonoverlapping(data[from..].as_ptr(), at as *mut u8, len) };
+            }
+            victory_gpu::heap_twin::physical_write(len as u64, mirror);
+        }
+    }
     // No mapping is made private while this writes (`lowprivate`).
     let gate = lowprivate::gate();
     let Some(runs) = runs(pages, offset, data.len()) else {
@@ -1352,6 +1589,15 @@ impl PageWindow {
 /// unknown, or a host failure), which `write_physical` then handles or
 /// reports.
 pub(crate) fn page_window(pages: &[usize], offset: usize, len: usize) -> Option<PageWindow> {
+    // (Pages of the 32-bit graphics heap: [`write_physical`], which writes
+    // them in the private heap too; counted with `VICTORY_HEAP_TWIN=count`.)
+    let in_heap = heap_addresses(pages, offset, len);
+    if let Some(&(at, _, _)) = in_heap.first() {
+        if victory_gpu::heap_twin::private_heap(at, 1) {
+            return None;
+        }
+        victory_gpu::heap_twin::physical_write(in_heap.iter().map(|w| w.2 as u64).sum(), false);
+    }
     let gate = lowprivate::gate();
     let runs = runs(pages, offset, len)?;
     let [(slice, n)] = runs.as_slice() else {
@@ -1622,6 +1868,25 @@ pub extern "system" fn XMemMapPhysicalPages(
     // the mapping call that holds them.
     // SAFETY: the title passes `n` page numbers, or null.
     let pages = (!pages.is_null()).then(|| unsafe { std::slice::from_raw_parts(pages, n) }.to_vec());
+    // The 32-bit graphics heap (`VICTORY_HEAP_TWIN`; unset: never): the
+    // pages are noted, and those shown elsewhere counted; as private memory
+    // it stays as it is.
+    if victory_gpu::heap_twin::in_heap(base, n.saturating_mul(PAGE)) {
+        let private = victory_gpu::heap_twin::private_heap(base, n.saturating_mul(PAGE));
+        heap_pages_mapped(base, n, pages.as_deref(), private);
+        if private {
+            return address;
+        }
+    }
+    // (A page of the heap shown elsewhere too: an alias, counted.)
+    if let Some(pages) = &pages
+        && !victory_gpu::heap_twin::in_heap(base, n.saturating_mul(PAGE))
+    {
+        let among = heap_pages_among(pages);
+        if among != 0 {
+            victory_gpu::heap_twin::aliased(among);
+        }
+    }
     let mut costed = Costed::begin(Some(n));
     let _called = victory_gpu::timeline::span("the title's XMemMapPhysicalPages");
     let _busy = Busy::begin();
@@ -1787,7 +2052,7 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
             // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
             .map(|i| unsafe { (*addresses.add(i) as usize, if pages.is_null() { 0 } else { *pages.add(i) }) })
             .collect();
-        if wanted.iter().all(|w| w.0 % PAGE == 0) {
+        if wanted.iter().all(|w| w.0 % PAGE == 0 && !victory_gpu::heap_twin::in_heap(w.0, PAGE)) {
             return scatter(&wanted).into();
         }
     }
@@ -1891,6 +2156,14 @@ fn let_the_waiters_in() {
 /// heap. False if a source page is not mapped physical memory.
 pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
     let (to, from, len) = (to as usize, from as usize, len as usize);
+    // (A page-mapping copy into or out of the 32-bit graphics heap: counted;
+    // into the private heap there is nothing to map.)
+    if victory_gpu::heap_twin::in_heap(to, len) || from != 0 && victory_gpu::heap_twin::in_heap(from, len) {
+        victory_gpu::heap_twin::page_copy(len.div_ceil(PAGE) as u64);
+        if victory_gpu::heap_twin::private_heap(to, len) {
+            return true;
+        }
+    }
     let _costed = Costed::begin(None);
     let _busy = Busy::begin();
     let _urgent = victory_gpu::urgent_guards();
@@ -1938,6 +2211,14 @@ fn clear_for_aliases(physical: &mut Physical, ranges: &[(u64, u64, u64)]) -> boo
 
 /// [`map_alias`] of many ranges, in order.
 pub fn map_aliases(ranges: &[(u64, u64, u64)]) -> bool {
+    // (Into or out of the 32-bit graphics heap, `VICTORY_HEAP_TWIN`: one
+    // range at a time, where they are counted.)
+    if ranges.iter().any(|&(to, from, len)| {
+        victory_gpu::heap_twin::in_heap(to as usize, len as usize)
+            || from != 0 && victory_gpu::heap_twin::in_heap(from as usize, len as usize)
+    }) {
+        return ranges.iter().all(|&(to, from, len)| map_alias(to, from, len));
+    }
     let _costed = Costed::begin(None);
     lift_thread();
     let _urgent = victory_gpu::urgent_guards();
@@ -2733,6 +3014,17 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
 /// first: the address may be other memory's the moment it is free.
 extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u32) -> BOOL {
     const MEM_COALESCE_PLACEHOLDERS: u32 = 1;
+    // The 32-bit graphics heap as private memory (`VICTORY_HEAP_TWIN`):
+    // splits, joins and frees of its parts are answered (its memory stays);
+    // only a release of all of it goes to the host.
+    if victory_gpu::heap_twin::private_heap(address as usize, size) {
+        let whole = kind & MEM_RELEASE != 0 && size == 0 && victory_gpu::heap_twin::heap_start() == Some(address as usize);
+        if !whole {
+            victory_gpu::heap_twin::freed();
+            return 1;
+        }
+        victory_gpu::heap_twin::heap_released();
+    }
     // `VICTORY_LOW_PRIVATE_WATCH`: memory shown through private memory is
     // mapped pages to the title; the host refuses this call on a view.
     if lowprivate::any() && lowprivate::refuses_free(&physical(), address as usize, size) {
@@ -2999,6 +3291,49 @@ mod tests {
         assert!(!victory_gpu::is_write_combined(p as usize, 2 * MIB), "a decommit forgets the committed WC range");
         // SAFETY: our own reservation.
         assert_ne!(unsafe { VirtualFree(res, 0, MEM_RELEASE) }, 0);
+    }
+
+    /// The reservation a logged run shows (reserve + placeholder, flags 0x7,
+    /// no base), through the title's own entry points with the twin on: it
+    /// becomes the private heap below 4 GiB; a split, a 64 KiB-page part of
+    /// it and a physical page mapped there are answered in that memory.
+    #[test]
+    #[ignore = "VICTORY_HEAP_TWIN is read once a process; run alone with =ro and --ignored"]
+    fn the_logged_reservation_becomes_the_private_heap() {
+        use victory_gpu::heap_twin as twin;
+        assert!(twin::mode().on(), "run with VICTORY_HEAP_TWIN=ro");
+        const LEN: usize = 0xb90_0000;
+        const FIRST: usize = 0xb0_0000;
+        let at = XMemVirtualAlloc(std::ptr::null_mut(), LEN, 0x4_2000, 0x7, PAGE_NOACCESS);
+        assert!(!at.is_null() && at as usize + LEN <= 1 << 32, "{at:p}");
+        assert!(twin::private_heap(at as usize, LEN));
+        assert_eq!(query(at).host.State, MEM_COMMIT);
+        assert_ne!(title_virtual_free(at, FIRST, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER), 0);
+        assert_eq!(XMemVirtualAlloc(at, FIRST, 0x2040_6000, 0x27, 0x1004), at);
+        let mut pages = [0usize; 1];
+        let mut n = 1;
+        assert_eq!(XMemAllocatePhysicalPages(0, &mut n, pages.as_mut_ptr()), 1);
+        // The page filled before it is mapped (as a stream fills one): the
+        // heap shows its bytes once mapped (MEM-A16). Must fail without the
+        // fill at mapping (the fresh private heap reads 0 there).
+        assert!(write_physical(&pages, 5, &[7]));
+        // SAFETY: the private heap, committed read-write.
+        assert_eq!(unsafe { at.cast::<u8>().add(5).read() }, 0, "the control: not mapped yet");
+        assert_eq!(XMemMapPhysicalPages(at, 1, pages.as_ptr()), at);
+        // SAFETY: as above.
+        assert_eq!(unsafe { at.cast::<u8>().add(5).read() }, 7, "the page's bytes at mapping");
+        // A title write through the heap, then the page unmapped: the page
+        // keeps it (a later mapping elsewhere shows it). Must fail without
+        // the copy out at unmapping.
+        // SAFETY: as above.
+        unsafe { at.cast::<u8>().add(6).write(9) };
+        assert_eq!(XMemMapPhysicalPages(at, 1, std::ptr::null()), at);
+        let mut kept = [0u8; 2];
+        assert!(with_page_bytes(pages[0], |bytes| kept.copy_from_slice(&bytes[5..7])));
+        assert_eq!(kept, [7, 9], "the heap's bytes went back to the page at unmapping");
+        assert_eq!(XMemFreePhysicalPages(1, pages.as_ptr()), 1);
+        assert_ne!(title_virtual_free(at, 0, MEM_RELEASE), 0);
+        assert!(!twin::in_heap(at as usize, 1));
     }
 
     #[test]

@@ -141,6 +141,8 @@ pub(crate) fn place_part(device: &ID3D12Device, start: u64, len: u64) -> Result<
 /// buffers or a title buffer, if [`level`] asks for it and the memory can
 /// be opened; `None` leaves the caller to make a copy, as before.
 pub(crate) fn place_for(start: u64, len: u64, window: bool) -> Option<Placed> {
+    // (The 32-bit graphics heap's twin is asked first by the callers,
+    // `crate::shadow`: a big title buffer is never placed here.)
     if level() < if window { 1 } else { 2 } {
         return None;
     }
@@ -172,6 +174,14 @@ pub(crate) fn place_for(start: u64, len: u64, window: bool) -> Option<Placed> {
             None
         }
     }
+}
+
+/// A placement made elsewhere (`crate::heap_twin`) counted as one of
+/// [`place_for`]'s, so that its copy's [`gone`] balances.
+pub(crate) fn counted(window: bool, bytes: u64) {
+    let at = if window { 0 } else { 2 };
+    STATS[at].fetch_add(1, Ordering::Relaxed);
+    STATS[at + 1].fetch_add(bytes, Ordering::Relaxed);
 }
 
 /// What [`place_for`] gave is gone.
