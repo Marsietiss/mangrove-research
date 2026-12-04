@@ -176,8 +176,22 @@ fn take(index: usize) -> Taken {
     Taken { map, since }
 }
 
+/// The stripes in use: `VICTORY_PROT_STRIPES` (a power of two, 1..=1024; read
+/// once), default all 1024. For the A/B against the old 64 on one exe; every
+/// stripe count keeps a page's holds and protection under one lock.
+fn stripes_used() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("VICTORY_PROT_STRIPES")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| n.is_power_of_two() && *n <= STRIPES)
+            .unwrap_or(STRIPES)
+    })
+}
+
 fn stripe_index(page: usize) -> usize {
-    (page / GROUP) & (STRIPES - 1)
+    (page / GROUP) & (stripes_used() - 1)
 }
 
 fn stripe(page: usize) -> Taken {
