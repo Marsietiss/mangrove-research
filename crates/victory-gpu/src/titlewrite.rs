@@ -495,6 +495,9 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
                 done = unsafe { store.run(context, store.at.wrapping_add(delta)) };
             });
             if put == Beside::Done && done {
+                // ARCH-2 (P1-1): mask EVERY part the put range touches, on
+                // every view, not only the part of `at` (a straddling store).
+                crate::watch::beside_parts(store.at / BLOCK, store.at, store.size);
                 context.Rip += store.len as u64;
                 add(6);
                 return true;
@@ -531,6 +534,8 @@ pub(crate) fn store(context: &mut windows_sys::Win32::System::Diagnostics::Debug
         add(4);
         return false;
     }
+    // ARCH-2 (P1-1): the full put range, every part it touches, every view.
+    crate::watch::beside_parts(store.at / BLOCK, store.at, store.size);
     context.Rip += store.len as u64;
     site.fetch_add(1, Relaxed);
     add(3);

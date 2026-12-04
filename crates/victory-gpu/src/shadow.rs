@@ -211,6 +211,9 @@ pub(crate) struct Shadow {
     /// after which it was last copied (0: never), plus the last and longest
     /// whole-taken ranges ([`Shadow::copy_stale`]) under the same lock.
     copied: Mutex<CopiedState>,
+    arch2_lifetime: std::sync::OnceLock<Arc<()>>,
+    /// ARCH2-VERFAST: this copy's clean snapshots of shared blocks (a leaf lock).
+    arch2_verfast: crate::watch::backing::VerCache,
     /// Whether the memory is write-watched: unknown, yes, no.
     watched: AtomicU8,
     /// Lock-free mirror of `!pending.is_empty()` for common non-writing reads.
@@ -3003,6 +3006,17 @@ static PREPARED: AtomicU64 = AtomicU64::new(0);
 /// lock).
 pub(crate) fn preparing(number: u64) {
     PREPARED.store(number, Ordering::Relaxed);
+    // ARCH2-EPOCH: the synchronization epoch is THIS submission, the title-visible
+    // boundary (`crate::host::Host::submit` took this number under the submission
+    // lock, after every wait and settle, before the asking and the refreshes).
+    // The title may write between two submissions inside one frame, so the unit
+    // of snapshot reuse is the submission, never the frame. Off: nothing runs.
+    crate::watch::epoch::begin(number);
+}
+
+/// The submission being prepared ([`preparing`]).
+pub(crate) fn prepared() -> u64 {
+    PREPARED.load(Ordering::Relaxed)
 }
 
 /// With [`relay`]: the number of the last send of changed ranges to the
@@ -5847,9 +5861,54 @@ fn by_parts(runs: Vec<(usize, usize, bool)>, pages: &[(usize, u64)], parts: &[u1
 }
 
 #[cfg(test)]
+thread_local! {
+    static ARCH2_AFTER_TAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn arch2_after_backing_take(hook: Option<Box<dyn FnOnce()>>) {
+    ARCH2_AFTER_TAKE.with(|slot| *slot.borrow_mut() = hook);
+}
+
+#[cfg(test)]
 mod landing_tests {
     use super::{KERNEL_PAGE, LandBits, PAGE, Shadow};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn arch2_adaptive_legacy_canary_checks_the_taken_span() {
+        let mut room = vec![0u8; 3 * PAGE];
+        let mut bytes = vec![0u8; PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let block = t / PAGE;
+        let copy = Shadow::unbacked(t as u64, bytes.as_mut_ptr(), PAGE as u64, false);
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        // Fill this copy at a known epoch, then arrange a narrow part take.
+        let first = crate::watch::arch2_test_note_part(block, u16::MAX);
+        copy.copy_stale(t, t + PAGE, first, &[(block, first)]);
+        // SAFETY: this test owns the full aligned block and models the
+        // startup signature where parts 12-14 were outside the requested span.
+        unsafe {
+            ((t + 8) as *mut u8).write_volatile(1);
+            for k in 12..15 {
+                ((t + k * KERNEL_PAGE + 8) as *mut u8).write_volatile(9);
+            }
+        }
+        let second = crate::watch::arch2_test_note_part(block, 0x7001);
+        copy.copy_stale(t, t + 4 * KERNEL_PAGE, second, &[(block, second)]);
+        assert_eq!(crate::arch2::test_count("diverge"), 0, "parts outside the ask are unjudged");
+        assert!(crate::arch2::test_count("samples") > 0);
+        // A planted omission inside that same requested range must still fire.
+        unsafe { ((t + 2 * KERNEL_PAGE + 8) as *mut u8).write_volatile(7) };
+        let third = crate::watch::arch2_test_note_part(block, 1);
+        copy.copy_stale(t, t + 4 * KERNEL_PAGE, third, &[(block, third)]);
+        assert_eq!(crate::arch2::test_count("diverge"), 1);
+        crate::watch::arch2_test_clear(block);
+        crate::arch2::test_canary_rate(None);
+        crate::arch2::test_on(None);
+    }
 
     /// A page that only a landing wrote is not sent up again; one the title
     /// wrote too is, and so is every page no landing was noted in.
@@ -5862,6 +5921,154 @@ mod landing_tests {
     #[test]
     fn what_a_landing_wrote_is_not_sent_up_again_without_the_lock() {
         landed_once(true);
+    }
+
+    /// ARCH-2 canary must-fail: after a partial take (part 0 only), a title
+    /// write into part 1 that the cut missed is a divergence the canary counts
+    /// with its address. Plant: compare only the masked parts (skip the full
+    /// 64 KiB) -> the missed part-1 write is not counted. Positive control: a
+    /// fully-current copy has no divergence (the zero is observed, not vacuous).
+    #[test]
+    fn arch2_canary_counts_a_missed_write_in_an_unmasked_part() {
+        let mut room = vec![0u8; 3 * PAGE];
+        let mut copyroom = vec![0u8; 3 * PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let c = (copyroom.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let shadow = Shadow::unbacked(t as u64, c as *mut u8, (2 * PAGE) as u64, false);
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        // A real lost write needs a still-GUARDED (protected) block: its read-only
+        // part is not re-read unless masked. (A whole-open block is re-read WHOLE
+        // next asking: a race, not a loss; see the whole-open test below.)
+        crate::watch::arch2_test_set_protected(t / PAGE, true);
+        // SAFETY: inside the aligned buffers; the title wrote part 1, the cut
+        // took part 0 only (the missed write the canary must catch).
+        unsafe {
+            ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
+            std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
+        }
+        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE));
+        assert!(crate::arch2::test_count("diverge") >= 1, "MUST FAIL: the missed part-1 write not counted as a divergence");
+        assert!(crate::arch2::test_count("samples") >= 1, "the canary observed: not a vacuous zero");
+        // Positive control: a fully-current copy has no divergence.
+        crate::arch2::test_reset();
+        // SAFETY: inside the aligned buffers.
+        unsafe { std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, 2 * PAGE) };
+        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE));
+        assert_eq!(crate::arch2::test_count("diverge"), 0, "a current copy: no divergence");
+        assert!(crate::arch2::test_count("samples") >= 1, "the control was observed");
+        crate::watch::arch2_test_clear(t / PAGE);
+        crate::arch2::test_on(None);
+        crate::arch2::test_canary_rate(None);
+    }
+
+    /// ARCH-2 canary must-fail (the s5d run's "divergences 3941 among 3571
+    /// samples"): the journal's part note LAGS the guard's live mask. A part the
+    /// title faulted DURING the take is writable now (`open_parts`, the live
+    /// mask) but the journal is told only at the next asking, so the take did not
+    /// re-read it and the copy differs there. That is a concurrent store the next
+    /// asking catches, NOT a lost title write. Plant: classify with the journal
+    /// mask alone (drop the `| arch2_live_parts`) -> the concurrent part is
+    /// counted as a divergence, exactly the run's false failure.
+    #[test]
+    fn arch2_canary_a_fault_during_the_take_is_not_a_lost_write() {
+        let mut room = vec![0u8; 3 * PAGE];
+        let mut copyroom = vec![0u8; 3 * PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let c = (copyroom.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let shadow = Shadow::unbacked(t as u64, c as *mut u8, (2 * PAGE) as u64, false);
+        let block = t / PAGE;
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        crate::watch::arch2_test_clear(block);
+        // The take re-read part 0 (the journal mask = 1). The title then faulted
+        // part 1 during the take: the guard opened it (live mask = 0b11) but the
+        // journal was not told yet. The copy's part 1 is stale, the title's is 9.
+        crate::watch::arch2_test_set_parts(block, 0b11, 1);
+        // SAFETY: inside the aligned buffers; part 0 agrees, part 1 differs.
+        unsafe {
+            std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
+            ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
+        }
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        assert_eq!(crate::arch2::test_count("diverge"), 0,
+            "MUST FAIL: a part faulted during the take (in the live mask) counted as a lost write");
+        assert!(crate::arch2::test_count("maskdiff") >= 1, "the concurrent part is counted apart");
+        assert!(crate::arch2::test_count("samples") >= 1, "the canary observed: not a vacuous zero");
+        assert!(!crate::watch::arch2_test_is_whole(block), "a concurrent store is not a whole-block fallback");
+        crate::watch::arch2_test_clear(block);
+        crate::arch2::test_on(None);
+        crate::arch2::test_canary_rate(None);
+    }
+
+    /// ARCH-2: a still-read-only part that differs (no live mask, no journal
+    /// mask) is a REAL lost write by a writer that does not fault into the
+    /// guard. The canary counts it and falls the block back to the whole-block
+    /// re-read, which catches every writer and repairs the loss at the next
+    /// asking. Plant: drop the fallback -> the block keeps its part cut and the
+    /// loss is never repaired.
+    #[test]
+    fn arch2_canary_a_lost_write_falls_back_to_whole() {
+        let mut room = vec![0u8; 3 * PAGE];
+        let mut copyroom = vec![0u8; 3 * PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let c = (copyroom.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let shadow = Shadow::unbacked(t as u64, c as *mut u8, (2 * PAGE) as u64, false);
+        let block = t / PAGE;
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        crate::watch::arch2_test_clear(block);
+        // The block is still GUARDED (protected): its read-only part 1 is not
+        // re-read unless masked, so an untold write there is a real loss.
+        crate::watch::arch2_test_set_protected(block, true);
+        // SAFETY: inside the aligned buffers; part 0 masked and current, part 1
+        // read-only (no live mask) yet the title's bytes differ.
+        unsafe {
+            std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
+            ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
+        }
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        assert!(crate::arch2::test_count("diverge") >= 1, "the lost write is counted");
+        assert!(crate::watch::arch2_test_is_whole(block), "MUST FAIL: the block not fell back to the whole-block re-read");
+        assert!(crate::arch2::test_count("fallback") >= 1, "the fallback is counted");
+        crate::watch::arch2_test_clear(block);
+        crate::arch2::test_on(None);
+        crate::arch2::test_canary_rate(None);
+    }
+
+    #[test]
+    fn arch2_canary_keeps_an_omission_visible_after_a_whole_open() {
+        let mut room = vec![0u8; 3 * PAGE];
+        let mut copyroom = vec![0u8; 3 * PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let c = (copyroom.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let shadow = Shadow::unbacked(t as u64, c as *mut u8, (2 * PAGE) as u64, false);
+        let block = t / PAGE;
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        crate::watch::arch2_test_clear(block);
+        // Whole-open: not protected, no live mask (unguard cleared both). The take
+        // re-read part 0 (journal mask 1); the writer put bytes into parts 1..15.
+        crate::watch::arch2_test_set_protected(block, false);
+        // SAFETY: inside the aligned buffers; part 0 agrees, parts 1.. differ.
+        unsafe {
+            std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
+            for k in 1..16 {
+                ((t + k * KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
+            }
+        }
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        assert_eq!(crate::arch2::test_count("diverge"), 15,
+            "a whole-open state cannot excuse bytes omitted from the take");
+        assert_eq!(crate::arch2::test_count("samples"), 1);
+        assert!(crate::watch::arch2_test_is_whole(block));
+        crate::watch::arch2_test_clear(block);
+        crate::arch2::test_on(None);
+        crate::arch2::test_canary_rate(None);
     }
 
     fn landed_once(free: bool) {
@@ -6541,6 +6748,8 @@ impl Shadow {
             start,
             len,
             copied: Mutex::new(CopiedState::new(pages as usize)),
+            arch2_lifetime: std::sync::OnceLock::new(),
+            arch2_verfast: Default::default(),
             watched: AtomicU8::new(0),
             has_pending: AtomicBool::new(false),
             pending: Mutex::default(),
@@ -8218,6 +8427,9 @@ impl Shadow {
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) || self.ahead_in(from, to) {
             return false;
         }
+        if crate::arch2::on() && crate::inplace::has_shared_block(from / PAGE, to.div_ceil(PAGE)) {
+            return false;
+        }
         // Around ranges shaders are writing the refresh asks gap by gap.
         if self.has_pending.load(Ordering::Acquire)
             && self.pending.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(a, e)| a < to && e > from)
@@ -8253,6 +8465,9 @@ impl Shadow {
             return CopySnap::Skip;
         }
         if !matches!(self.watched.load(Ordering::Relaxed), 1 | GUARDED) || self.ahead_in(from, to) {
+            return CopySnap::Update;
+        }
+        if crate::arch2::on() && crate::inplace::has_shared_block(from / PAGE, to.div_ceil(PAGE)) {
             return CopySnap::Update;
         }
         if self.has_pending.load(Ordering::Acquire)
@@ -8291,6 +8506,274 @@ impl Shadow {
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
     /// shader writes.
     fn update_free(&self, from: usize, to: usize) -> usize {
+        if !crate::arch2::on() {
+            return self.update_free_legacy(from, to);
+        }
+        let mut bytes = 0;
+        let mut unshared = 0;
+        let mut at = from;
+        // ARCH2-BATCH (`VICTORY_ARCH2_BATCH=1`, off: per block as before): one
+        // guards take finds the blocks with nothing dirty; only the others
+        // take the per-block path (unchanged: re-snapshotted under `copied`).
+        // With the canary on nothing is skipped (it samples clean blocks).
+        let blocks: Vec<usize> = crate::inplace::shared_blocks(from / PAGE, to.div_ceil(PAGE));
+        // ARCH2-VERFAST (`VICTORY_ARCH2_VERFAST=1`, off: as before): a block this
+        // copy found clean is skipped on one lock-free version check while its
+        // backing is unchanged; the rest go on as before (batched, then each by
+        // the per-block path). With the canary on it stays on and 1 in N hits is
+        // re-checked under the lock (review P1-2).
+        let verfast = crate::arch2::verfast();
+        // ARCH2-COPYFAST: the range's dirty blocks reuse the snapshot the batch
+        // already took (before this range's first byte was read), instead of one
+        // more guards take each inside `update_backing`.
+        let copyfast = crate::arch2::copyfast();
+        let mut pre: Vec<Option<crate::watch::backing::Snapshot>> = Vec::new();
+        let clean: Vec<bool> = if verfast {
+            let (clean, kept) = self.arch2_verfast_clean(&blocks, from, to);
+            pre = kept;
+            clean
+        } else if arch2_batch() && crate::arch2::canary_rate() == 0 && blocks.len() > 1 {
+            let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
+            let span = (self.start as usize, (self.start + self.len) as usize);
+            let items: Vec<(usize, (usize, usize))> =
+                blocks.iter().map(|&b| (b, ((b * PAGE).max(from), ((b + 1) * PAGE).min(to)))).collect();
+            let snapshots = crate::watch::backing::snapshots(lifetime, span, &items);
+            let clean = snapshots.iter().map(|s| s.as_ref().is_some_and(|s| s.dirty == 0)).collect();
+            if copyfast {
+                pre = snapshots.into_iter().map(|s| s.filter(|s| s.dirty != 0)).collect();
+            }
+            clean
+        } else {
+            Vec::new()
+        };
+        for (i, &block) in blocks.iter().enumerate() {
+            let start = (block * PAGE).max(from);
+            let end = ((block + 1) * PAGE).min(to);
+            if at < start {
+                unshared += self.update_free_legacy(at, start);
+            }
+            if clean.get(i).copied().unwrap_or(false) {
+                crate::arch2::note_taken(true, 0);
+                if !verfast {
+                    crate::arch2::note_batch_skip();
+                }
+            } else {
+                let carried = if copyfast { pre.get_mut(i).and_then(Option::take) } else { None };
+                bytes += self.update_backing(block, start, end, carried);
+            }
+            at = end;
+        }
+        if at < to {
+            unshared += self.update_free_legacy(at, to);
+        }
+        crate::arch2::note_taken(false, unshared);
+        bytes + unshared
+    }
+
+    /// ARCH2-VERFAST: which of `blocks` (within `[from, to)`) are clean for this
+    /// copy. First the lock-free check of the cached clean snapshots; the misses
+    /// are then snapshotted under one guards take with `VICTORY_ARCH2_BATCH=1`
+    /// (when more than one, canary off), and every clean one of those is kept.
+    /// With the canary on, 1 in N fast hits is re-checked against the locked
+    /// snapshot first; a stale or raced one is counted and takes the locked path.
+    ///
+    /// ARCH2-COPYFAST: the dirty misses' snapshots are returned too, by block
+    /// index, so `update_backing` consumes them instead of taking the guards'
+    /// lock again for the same block.
+    fn arch2_verfast_clean(
+        &self,
+        blocks: &[usize],
+        from: usize,
+        to: usize,
+    ) -> (Vec<bool>, Vec<Option<crate::watch::backing::Snapshot>>) {
+        use crate::arch2::{VF_AGREE, VF_CHECKED, VF_RACED, VF_STALE, note_verfast};
+        use crate::watch::backing::{Recheck, VerCache};
+        let span = (self.start as usize, (self.start + self.len) as usize);
+        let items: Vec<(usize, (usize, usize))> =
+            blocks.iter().map(|&b| (b, ((b * PAGE).max(from), ((b + 1) * PAGE).min(to)))).collect();
+        let canary = crate::arch2::verfast_check_every() != 0;
+        let mut sampled = Vec::new();
+        let mut clean = self.arch2_verfast.clean(span, &items, |index, stamp| {
+            if canary && crate::arch2::verfast_check_now() {
+                sampled.push((index, stamp));
+            }
+        });
+        if canary {
+            let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
+            for (i, stamp) in sampled {
+                let (block, range) = items[i];
+                note_verfast(VF_CHECKED);
+                match VerCache::recheck(stamp, lifetime, block, span, range) {
+                    Recheck::Agree => note_verfast(VF_AGREE),
+                    Recheck::Stale => {
+                        // A correctness failure: counted (verfast_stale), then the
+                        // block is taken by the locked path so the copy is right.
+                        note_verfast(VF_STALE);
+                        tracing::warn!(target: "victory_gpu::host", "ARCH2 verfast STALE: block {:#x} range {:#x}..{:#x} was a fast hit the locked path owes (a missed bump)", block * PAGE, range.0, range.1);
+                        clean[i] = false;
+                    }
+                    Recheck::Raced => {
+                        note_verfast(VF_RACED);
+                        clean[i] = false;
+                    }
+                }
+            }
+        }
+        let misses: Vec<usize> = (0..items.len()).filter(|&i| !clean[i]).collect();
+        // With the canary on nothing more is skipped: it samples clean blocks
+        // in the per-block path (as the BATCH gate in update_free).
+        let mut kept: Vec<Option<crate::watch::backing::Snapshot>> =
+            std::iter::repeat_with(|| None).take(items.len()).collect();
+        if arch2_batch() && crate::arch2::canary_rate() == 0 && misses.len() > 1 {
+            let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
+            let asked: Vec<(usize, (usize, usize))> = misses.iter().map(|&i| items[i]).collect();
+            let snapshots = crate::watch::backing::snapshots(lifetime, span, &asked);
+            for (&i, mut snapshot) in misses.iter().zip(snapshots) {
+                self.arch2_verfast.keep(items[i].0, snapshot.as_ref());
+                if snapshot.as_ref().is_some_and(|s| s.dirty == 0) {
+                    clean[i] = true;
+                    crate::arch2::note_batch_skip();
+                } else {
+                    // ARCH2-COPYFAST: hand the dirty take to `update_backing`.
+                    kept[i] = snapshot.take();
+                }
+            }
+        }
+        (clean, kept)
+    }
+
+    fn update_backing(
+        &self,
+        block: usize,
+        from: usize,
+        to: usize,
+        carried: Option<crate::watch::backing::Snapshot>,
+    ) -> usize {
+        use crate::watch::backing;
+        let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
+        let span = (self.start as usize, (self.start + self.len) as usize);
+        let range = (from, to);
+        let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bytes = 0;
+        let mut taken = 0;
+        let mut current = None;
+        let mut carried = carried;
+        // A new generation can arrive during the take. Give an observed
+        // transition one more take before submission, and leave later writes
+        // dirty for the next asking. A carried range snapshot was taken before
+        // this range's first byte, and its consumption below leaves everything
+        // written since then dirty: no second take is owed.
+        for _ in 0..2 {
+            let from_carried = carried.is_some();
+            let snapshot = match carried.take() {
+                Some(snapshot) => {
+                    crate::arch2::note_copyfast_saved(crate::arch2::CF_SNAPSHOT);
+                    Some(snapshot)
+                }
+                None => backing::snapshot(lifetime, block, span, range),
+            };
+            if crate::arch2::verfast() {
+                // ARCH2-VERFAST: a clean take is kept for the lock-free check, a
+                // dirty one forgets the block's entry.
+                self.arch2_verfast.keep(block, snapshot.as_ref());
+            }
+            let Some(snapshot) = snapshot else {
+                let _copy = crate::arch2::Timed::new(crate::arch2::Cost::SharedCopy);
+                bytes += self.take(from, to, false);
+                taken = u16::MAX;
+                break;
+            };
+            if snapshot.dirty == 0 {
+                break;
+            }
+            let parts = snapshot.dirty;
+            for (part, count) in crate::arch2::runs(parts) {
+                let _copy = crate::arch2::Timed::new(crate::arch2::Cost::SharedCopy);
+                let at = block * PAGE + part * KERNEL_PAGE;
+                let start = at.max(from);
+                let end = (at + count * KERNEL_PAGE).min(to);
+                bytes += self.take(start, end, snapshot.known);
+            }
+            #[cfg(test)]
+            if let Some(hook) = ARCH2_AFTER_TAKE.with(|slot| slot.borrow_mut().take()) {
+                hook();
+            }
+            let (changed, clean) = backing::consumed(lifetime, block, &snapshot);
+            taken |= parts;
+            if clean {
+                current = Some(snapshot);
+            }
+            if !changed || from_carried {
+                break;
+            }
+        }
+        if taken != 0 && from == (block * PAGE).max(span.0) && to == ((block + 1) * PAGE).min(span.1) {
+            let page = &mut copied.pages[block - span.0 / PAGE];
+            // Pre-announce the journal epoch, then prove this entire copy
+            // still holds the same protected generation after the note.
+            if let Some(snapshot) = current
+                && let Some(stamp) = crate::watch::arch2_journal_stamp(block)
+                && backing::still_closed(block, &snapshot)
+            {
+                *page = stamp;
+                self.watched.store(GUARDED, Ordering::Relaxed);
+            } else {
+                *page = 0;
+            }
+        }
+        crate::arch2::note_taken(true, bytes);
+        if taken != 0 {
+            crate::arch2::note_guard_report(taken);
+        }
+        if crate::arch2::canary_sample_now() {
+            self.arch2_backing_canary(lifetime, block, span);
+        }
+        drop(copied);
+        bytes
+    }
+
+    fn arch2_backing_canary(&self, lifetime: &Arc<()>, block: usize, span: (usize, usize)) {
+        use crate::watch::backing;
+        let base = block * PAGE;
+        let from = base.max(span.0);
+        let to = (base + PAGE).min(span.1);
+        let scope = (0..16).filter(|&part| base + part * KERNEL_PAGE < to && base + (part + 1) * KERNEL_PAGE > from)
+            .fold(0u16, |mask, part| mask | (1 << part));
+        if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) {
+            crate::arch2::note_unjudged(scope);
+            return;
+        }
+        let Some(before) = backing::observe(lifetime, block).filter(|view| view.clean & scope != 0) else {
+            crate::arch2::note_unjudged(scope);
+            return;
+        };
+        let mut title = vec![0; to - from];
+        crate::host::copy_mapped(title.as_mut_ptr(), from as *const u8, title.len(), false);
+        let clean = backing::observe(lifetime, block).map_or(0, |after| before.stable(&after)) & scope;
+        let clean = if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) { 0 } else { clean };
+        crate::arch2::note_unjudged(scope & !clean);
+        if clean == 0 {
+            return;
+        }
+        // SAFETY: this is inside the copy and the copied lock is held.
+        let held = unsafe { std::slice::from_raw_parts(self.data.add(from - span.0), to - from) };
+        let mut diverged = 0;
+        for part in (0..16).filter(|&part| clean & (1 << part) != 0) {
+            let a = (base + part * KERNEL_PAGE).max(from) - from;
+            let b = (base + (part + 1) * KERNEL_PAGE).min(to) - from;
+            if held[a..b] != title[a..b] {
+                diverged |= 1 << part;
+            }
+        }
+        crate::arch2::canary_result(base, diverged, 0);
+        if diverged != 0 {
+            arch2_divergence_log("backing", self, block, diverged, 0, 0, from, held, &title);
+            crate::watch::arch2_fallback_whole(block);
+            crate::arch2::note_canary_fallback();
+        }
+    }
+
+    fn update_free_legacy(&self, from: usize, to: usize) -> usize {
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
             // `prep_split`: a refresh's asking, timed by call.
             let asking = crate::prepsplit::any(crate::prepsplit::any::REFRESH_ASK);
@@ -8391,10 +8874,39 @@ impl Shadow {
         // `prep_split`: the bookkeeping, then the bytes taken.
         let finding = crate::prepsplit::any(crate::prepsplit::any::STALE_RUNS);
         let (runs, again_at, memo_kept) = copied.stale_runs(span, from, to, now, written, light, memo);
-        let runs = by_parts(runs, &again_at, &crate::watch::parts_written(&again_at));
+        let arch2 = crate::arch2::on();
+        let generation = arch2.then(|| crate::arch2::Timed::new(crate::arch2::Cost::TakeGeneration));
+        let mut parts = crate::watch::parts_written(&again_at);
+        drop(generation);
+        let runs = by_parts(runs, &again_at, &parts);
         drop(finding);
         let taking = crate::prepsplit::any(crate::prepsplit::any::TAKE);
-        let bytes = self.take_all(runs);
+        let copy = arch2.then(|| crate::arch2::Timed::new(crate::arch2::Cost::LegacyCopy));
+        let mut bytes = self.take_all(runs);
+        drop(copy);
+        if arch2 && self.watched.load(Ordering::Relaxed) == GUARDED {
+            let mut runs: Vec<(usize, usize, bool)> = Vec::new();
+            for (page, mask) in crate::watch::arch2_legacy_refresh_again(&again_at, &mut parts) {
+                for (part, count) in crate::arch2::runs(mask) {
+                    let at = page * PAGE + part * KERNEL_PAGE;
+                    let lo = at.max(from);
+                    let hi = (at + count * KERNEL_PAGE).min(to);
+                    if lo < hi {
+                        match runs.last_mut() {
+                            Some((_, end, _)) if *end == lo => *end = hi,
+                            _ => runs.push((lo, hi, true)),
+                        }
+                    }
+                }
+                if mask == u16::MAX && crate::arch2::canary_sample_now() {
+                    crate::arch2::note_unjudged(mask);
+                }
+            }
+            if !runs.is_empty() {
+                let _copy = crate::arch2::Timed::new(crate::arch2::Cost::LegacyCopy);
+                bytes += self.take_all(runs);
+            }
+        }
         drop(taking);
         if light {
             // All of the range is in the copy as of this asking.
@@ -8403,7 +8915,112 @@ impl Shadow {
         if memo_kept != 0 {
             memo_served(memo_kept);
         }
+        drop(copied);
+        // ARCH-2: the correctness canary (a sample of partial takes compared
+        // full against the title) and the experiment's report line. Off:
+        // nothing. The copied lock is let go first (the canary takes pending).
+        if arch2 {
+            if crate::arch2::canary_rate() > 0 {
+                self.arch2_canary(&again_at, &parts, (from, to));
+            }
+        }
         bytes
+    }
+
+    /// ARCH-2 canary: after a partial take, compare the full 64 KiB of the copy
+    /// against the title for a sample of the pages the part cut re-read. A
+    /// mismatch in a part NOT masked is a lost title write (counted with its
+    /// address); a mismatch in a masked part is a concurrent store the next
+    /// asking catches (counted apart). A page with a landing on this copy or a
+    /// pending shader range over it is skipped: a card write there is not a
+    /// lost title write. Skips are counted, so zero divergences with zero
+    /// samples is NO OBSERVATION, never safety (CONDUCTOR vacuous-zero rule).
+    fn arch2_canary(&self, again_at: &[(usize, u64)], parts: &[u16], range: (usize, usize)) {
+        let start = self.start as usize;
+        let end = start + self.len as usize;
+        let landing = self.landing.load(Ordering::Acquire);
+        // Snapshot the pending ranges and let the lock go: the comparison below
+        // takes the guards' lock (the live mask, the whole-block fallback), and
+        // the guards are never taken under a copy's pending lock.
+        let pending: Vec<(usize, usize)> = self.pending.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut title = vec![0u8; PAGE];
+        let mut fell: Vec<usize> = Vec::new();
+        for (&(page, _), &mask) in again_at.iter().zip(parts.iter()) {
+            if mask == u16::MAX || mask == 0 {
+                continue; // a whole take, not a partial one
+            }
+            if !crate::arch2::canary_sample_now() {
+                continue;
+            }
+            let at = page * PAGE;
+            let from = at.max(start).max(range.0);
+            let to = (at + PAGE).min(end).min(range.1);
+            if from >= to {
+                continue;
+            }
+            if landing || pending.iter().any(|&(a, b)| a < to && b > from) {
+                crate::arch2::canary_skip();
+                continue;
+            }
+            // SAFETY: inside the copy's own CPU buffer (`data`), the page just
+            // taken; the refresh reads it here as `cpu_side` does in tests.
+            let copy = unsafe { std::slice::from_raw_parts(self.data.add(from - start), to - from) };
+            // SAFETY: title memory of this copy's range; reads do not fault on
+            // a read-only part, and pages not there read as zeros.
+            crate::host::copy_mapped(title.as_mut_ptr(), from as *const u8, to - from, false);
+            // The journal's part note lags the guard: a part the title faulted
+            // DURING the take is writable now (the live mask) but the journal
+            // was not told yet (the next asking tells it). A difference there is
+            // a concurrent store the next asking re-reads, NOT a lost write, so
+            // the live mask is ORed into the journal mask before classifying.
+            // Read after the title bytes so it is at least as new as them.
+            // The same race in write-watched memory (unguarded, private): a
+            // store after the asking's reset sets the page's write-watch bit,
+            // which the next asking reports. Measured 2026-12-04 (runs 235757,
+            // 000235): every divergence of the epoch arm, 28 of 28, was in
+            // unguarded read-write memory, and every diverged part, 26 of 26,
+            // had its bit SET when compared. Asked without reset, after the
+            // title bytes. Not write-watched: 0 (judged as before).
+            let ww = crate::watch::write_watch_parts(page);
+            if ww != 0 {
+                crate::arch2::note_canary_ww((ww & !(mask | crate::watch::arch2_live_parts(page))).count_ones() as u64);
+            }
+            let eff = mask | crate::watch::arch2_live_parts(page) | ww;
+            let mut diverged = 0u16;
+            let mut maskdiff = 0u16;
+            let mut unjudged = 0;
+            for k in 0..16 {
+                let lo = at + k * KERNEL_PAGE;
+                let a = lo.max(from);
+                let b = (lo + KERNEL_PAGE).min(to);
+                if a >= b {
+                    unjudged |= 1 << k;
+                    continue;
+                }
+                if copy[a - from..b - from] != title[a - from..b - from] {
+                    if eff >> k & 1 != 0 {
+                        maskdiff |= 1 << k;
+                    } else {
+                        diverged |= 1 << k;
+                    }
+                }
+            }
+            crate::arch2::note_unjudged(unjudged);
+            if unjudged != u16::MAX {
+                crate::arch2::canary_result(at, diverged, maskdiff);
+            }
+            if diverged != 0 {
+                tracing::debug!(target: "victory_gpu::host", at, from, to, mask, unjudged, diverged, "ARCH2 legacy mismatch");
+                arch2_divergence_log("legacy", self, page, diverged, mask, eff, from, copy, &title[..to - from]);
+                // Current page protection cannot tell when a difference arose.
+                // Keep it visible and use whole takes on subsequent askings.
+                fell.push(page);
+            }
+        }
+        for page in fell {
+            crate::watch::arch2_fallback_whole(page);
+            crate::arch2::note_canary_fallback();
+        }
     }
 
     /// [`Shadow::take`] of `runs` (from, to, known), on several threads if
@@ -8537,6 +9154,7 @@ impl Shadow {
     /// given what is left).
     fn take(&self, from: usize, to: usize, known: bool) -> usize {
         // `VICTORY_WRITE_TRACK_AUDIT`: title bytes copied in, and the time.
+        crate::arch2::note_copy_op(true, to.saturating_sub(from));
         let _timed = crate::wtaudit::copying(from, to.saturating_sub(from));
         if let Some(runs) = self.lazy_runs(from, to) {
             for (a, b) in runs {
@@ -8568,14 +9186,32 @@ impl Shadow {
         };
         let whole = !known && card.before.get().is_none();
         let start = self.start as usize;
+        // ARCH2-EPOCH: the whole 64 KiB blocks this delivery holds (the card
+        // path; the CPU path counts them in `copy_now_one`, which this calls
+        // when there is no card side, so they are not counted twice).
+        crate::arch2::note_copied(from, to);
         TITLE.with_borrow_mut(|title| {
             title.resize(PAGE, 0);
             let mut at = from;
             while at < to {
                 let n = (PAGE - at % PAGE).min(to - at);
                 let title = &mut title[..n];
-                // (Pages that are not there read as zeros.)
-                crate::host::copy_mapped(title.as_mut_ptr(), at as *const u8, n, false);
+                // ARCH2-EPOCH: this block's snapshot for the open submission, if
+                // one was materialized. One read of the block per epoch serves
+                // every take of it in that epoch; the bytes are the same ones the
+                // first take read. None (off, no epoch open, a block that closes,
+                // a tracked write since the read): title memory, as before.
+                match crate::watch::epoch::source(at / PAGE) {
+                    Some(mat) => {
+                        // SAFETY: the snapshot holds the whole 64 KiB block this
+                        // chunk lies in, and `n` bytes from `at % PAGE` are inside
+                        // it. The destination is the thread's own read buffer.
+                        unsafe { std::ptr::copy_nonoverlapping(mat.bytes.as_ptr().add(at % PAGE), title.as_mut_ptr(), n) };
+                        crate::watch::epoch::note_staged(n);
+                    }
+                    // (Pages that are not there read as zeros.)
+                    None => crate::host::copy_mapped(title.as_mut_ptr(), at as *const u8, n, false),
+                }
                 // SAFETY: inside the mapping of the copy's CPU side, which
                 // nothing else reads or writes there (the card copies from
                 // it): no shader's range holds it, and the parts of a
@@ -8612,6 +9248,7 @@ impl Shadow {
     /// Copies title memory `[from, to)`, cut to the buffer, into the copy,
     /// but for pages ahead of it (`crate::lazy`).
     fn copy(&self, from: usize, to: usize) -> usize {
+        crate::arch2::note_copy_op(false, to.saturating_sub(from));
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let (from, to) = (from.max(start), to.min(end));
         if from < to
@@ -8629,9 +9266,14 @@ impl Shadow {
     fn copy_now(&self, from: usize, to: usize) -> usize {
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let (from, to) = (from.max(start), to.min(end));
+        crate::arch2::note_copied(from, to);
         // SAFETY: inside the mapping (`from` and `to` are within the buffer).
         let at = unsafe { self.data.add(from - start) };
-        if self.card.is_some() && from < to && crate::host::upcheck::on() {
+        if from < to && self.copy_staged(from, to) {
+            // ARCH2-EPOCH: every block of the range had this submission's
+            // snapshot; the bytes are in, and the bookkeeping below is the same
+            // as a read of title memory's (what changed goes to the card).
+        } else if self.card.is_some() && from < to && crate::host::upcheck::on() {
             for_pieces_of(from - start, to - start, |a, b| {
                 let was = self.card_held(a, b - a);
                 // SAFETY: inside the mapping, as above.
@@ -8654,6 +9296,46 @@ impl Shadow {
         self.changed(from - start, to - start);
         self.card_changed(from - start, to - start);
         to - from
+    }
+
+    /// ARCH2-EPOCH: `[from, to)` (inside the buffer) served from the open
+    /// submission's snapshots, one per physical block. `false` if any block of
+    /// the range has none (the experiment off, no epoch open, a block that
+    /// closes and is answered for by the generations, a tracked write since the
+    /// read): then the caller reads title memory for the whole range as before,
+    /// so a range is never half old and half new.
+    ///
+    /// The read census's judged path (`VICTORY_READ_CENSUS` / `VICTORY_READER_CLASS`,
+    /// off in the measured arm) keeps its own reads: this is checked before it,
+    /// so a staged range is not judged. The arm that judges is not the arm that
+    /// is timed.
+    fn copy_staged(&self, from: usize, to: usize) -> bool {
+        if crate::watch::epoch::current().is_none() {
+            return false;
+        }
+        let start = self.start as usize;
+        let mut held: Vec<(usize, usize, std::sync::Arc<crate::watch::epoch::Mat>)> = Vec::new();
+        let mut at = from;
+        while at < to {
+            let n = (PAGE - at % PAGE).min(to - at);
+            match crate::watch::epoch::source(at / PAGE) {
+                Some(mat) => held.push((at, n, mat)),
+                None => return false,
+            }
+            at += n;
+        }
+        if held.is_empty() {
+            return false;
+        }
+        for (at, n, mat) in held {
+            // SAFETY: `at` is inside the copy's mapping (`copy_now_one` cut the
+            // range to the buffer), nothing else writes these bytes (as in
+            // `copy_now_one`'s own copy), and the snapshot holds the whole
+            // 64 KiB block the chunk lies in.
+            unsafe { std::ptr::copy_nonoverlapping(mat.bytes.as_ptr().add(at % PAGE), self.data.add(at - start), n) };
+            crate::watch::epoch::note_staged(n);
+        }
+        true
     }
 
     /// Whether shaders read and write this copy in the card's own memory
@@ -9336,6 +10018,10 @@ impl Shadow {
     pub(crate) fn cpu_side(&self, at: usize, n: usize) -> Vec<u8> {
         // SAFETY: inside the copy's own buffer, which the tests own.
         unsafe { std::slice::from_raw_parts(self.data.add(at - self.start as usize), n) }.to_vec()
+    }
+
+    pub(crate) fn arch2_test_page_stamp(&self, at: usize) -> u64 {
+        self.copied.lock().unwrap_or_else(|e| e.into_inner()).pages[at / PAGE - self.start as usize / PAGE]
     }
 
     /// As `unified_back` leaves a copy: shader writes stay on the card.
@@ -15853,4 +16539,63 @@ mod l0_prompt_tests {
         assert!(super::l0_prompt(), "the test's override says on");
         super::L0_PROMPT_IN_TEST.set(was);
     }
+}
+
+/// ARCH2 divergence detail (canary only, at most 400 lines a run): the copy,
+/// the diverged parts with their first differing bytes, and what the guards
+/// and Windows hold for the block right now ([`crate::watch::arch2_divergence_detail`]).
+#[allow(clippy::too_many_arguments)]
+fn arch2_divergence_log(site: &str, copy: &Shadow, page: usize, diverged: u16, mask: u16, eff: u16, from: usize, held: &[u8], title: &[u8]) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if N.fetch_add(1, Ordering::Relaxed) >= 400 {
+        return;
+    }
+    let base = page * PAGE;
+    let mut parts = Vec::new();
+    for k in (0..16).filter(|&k| diverged >> k & 1 != 0) {
+        let lo = (base + k * KERNEL_PAGE).max(from) - from;
+        let hi = (base + (k + 1) * KERNEL_PAGE - from).min(held.len()).min(title.len());
+        if lo >= hi {
+            continue;
+        }
+        let d: Vec<usize> = (lo..hi).filter(|&i| held[i] != title[i]).collect();
+        let (Some(&first), Some(&last)) = (d.first(), d.last()) else { continue };
+        let show = |b: &[u8]| b[first..(first + 16).min(hi)].iter().map(|x| format!("{x:02x}")).collect::<String>();
+        parts.push(format!(
+            "p{k}: {} bytes differ, first {:#x} last {:#x}, copy {} title {}",
+            d.len(), from + first, from + last, show(held), show(title)
+        ));
+    }
+    tracing::info!(
+        target: "victory_gpu::host",
+        "ARCH2 divergence {site} block {base:#x} diverged {diverged:#06x} mask {mask:#06x} live {eff:#06x} copy #{} {:#x}+{:#x} card {} landing {} pending {}: {} | {}",
+        copy.id, copy.start, copy.len, copy.card.is_some(),
+        copy.landing.load(Ordering::Acquire), copy.has_pending.load(Ordering::Acquire),
+        parts.join("; "), crate::watch::arch2_divergence_detail(page, diverged),
+    );
+    crate::arch2::trace(base, PAGE, format_args!("canary DIVERGED {site} {diverged:#06x} copy #{}", copy.id));
+}
+
+/// `VICTORY_ARCH2_BATCH=1`: [`Shadow::update_free`] snapshots a range's shared
+/// blocks under one guards take and skips the clean ones. Off by default.
+fn arch2_batch() -> bool {
+    #[cfg(test)]
+    {
+        if let Some(v) = BATCH_HERE.get() {
+            return v;
+        }
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_ARCH2_BATCH").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    static BATCH_HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: force the batched range snapshot on/off on this thread.
+#[cfg(test)]
+pub(crate) fn test_batch(v: Option<bool>) {
+    BATCH_HERE.with(|c| c.set(v));
 }

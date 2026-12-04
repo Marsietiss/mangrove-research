@@ -770,6 +770,9 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
 }
 
 /// `VICTORY_LOW_PRIVATE_WATCH`: the runtime's write-watched 32-bit runs.
+mod adaptive;
+pub(crate) mod backing;
+pub(crate) mod epoch;
 mod lowprivate;
 pub use lowprivate::{
     title_memory_low_private, title_memory_low_private_gone, title_memory_low_private_going_back, title_memory_low_private_let_go,
@@ -1754,6 +1757,9 @@ pub(crate) fn ask_once_end() {
 /// stands (the title's buffer copies, done at submission): its pages count
 /// as written after that asking, so the refreshes that follow copy them.
 pub(crate) fn wrote(at: usize, len: usize) {
+    if crate::arch2::on() && len != 0 && crate::inplace::has_shared_block(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK)) {
+        backing::written(&mut arch2_guards(crate::arch2::Cost::TakeLock), at, len);
+    }
     epochs_start();
     let mut j = journal_mut();
     if !j.kept || len == 0 {
@@ -1915,6 +1921,11 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     writes_with(start, end, guarded, true)
 }
 
+pub(crate) fn arch2_journal_stamp(block: usize) -> Option<u64> {
+    let (now, notes) = writes_with(block * BLOCK, (block + 1) * BLOCK, true, false)?;
+    Some(notes.first().map_or(now, |&(_, written)| now.max(written)))
+}
+
 /// [`writes`]; with `standing` false not from a submission's asking that
 /// stands, which may be older than what the caller has to see (the kernel
 /// is asked, or the guards' bits looked at, as for a range none holds).
@@ -1973,7 +1984,16 @@ fn writes_with(start: usize, end: usize, guarded: bool, standing: bool) -> Optio
             }
             #[cfg(feature = "diagnostics")]
             let guarding = std::time::Instant::now();
-            let written = guard(first * PAGE, last * PAGE).map(|pages| pages.into_iter().map(|p| (p, WHOLE)).collect::<Vec<_>>());
+            let written = guard(first * PAGE, last * PAGE).map(|pages| {
+                if crate::arch2::on() {
+                    // The masks guard captured under the lock, parallel to its
+                    // blocks (a block with no mask reports WHOLE).
+                    let masks = ARCH2_MASKS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+                    pages.into_iter().enumerate().map(|(i, p)| (p, masks.get(i).copied().unwrap_or(WHOLE))).collect::<Vec<_>>()
+                } else {
+                    pages.into_iter().map(|p| (p, WHOLE)).collect::<Vec<_>>()
+                }
+            });
             #[cfg(feature = "diagnostics")]
             {
                 use crate::copystat::{C, add};
@@ -2003,6 +2023,13 @@ fn writes_with(start: usize, end: usize, guarded: bool, standing: bool) -> Optio
         return Some(journal_now(first, last));
     }
     let answer = note_found(&pages, first, last);
+    // ARCH-2: the guarded population's part cut (off: nothing). Fed here so it
+    // counts the guard's reports, not the kernel's already-4 KiB answers.
+    if guards_asked && crate::arch2::on() {
+        for &(_, mask) in &pages {
+            crate::arch2::note_guard_report(mask);
+        }
+    }
     // Noted: what the guards made clean of it is known by its bits from
     // now on. (The range is still held: no other asking of any of it came
     // between.)
@@ -2608,6 +2635,9 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     // As a write that opens a guard: the bytes are visible and the block's
     // bit is set, no mapping permit is held, no lock of the guards' is.
     drop(_reading);
+    if crate::arch2::on() {
+        backing::written(&mut guards(), block * BLOCK, BLOCK);
+    }
     crate::titlewrite::longest_hold(held.elapsed());
     before_tell();
     if fresh {
@@ -2620,6 +2650,252 @@ pub(crate) fn put_beside(block: usize, weight: u32, put: impl FnOnce(usize)) -> 
     // permit, so the count holds nothing up). Release for whoever reads it.
     drop(flight);
     Beside::Done
+}
+
+/// ARCH-2 (the P1-1 fix): a beside put changed `[at, at + size)` through our
+/// own never-guarded view; mask EVERY 4 KiB part the range touches, on every
+/// guarded view of the page, so the refresh re-reads exactly those parts. A
+/// store straddling a part edge marks BOTH parts, not only the part of `at`
+/// (`titlewrite::store` refuses cross-BLOCK but not cross-PART). The block
+/// stays read-only (the put went through our view), so the mask is alias-dirty
+/// (`faults == 0`). Takes the guards' lock alone, after the put's mapping
+/// permit is let go. With the switch off: nothing, the old block BESIDE bit.
+pub(crate) fn beside_parts(block: usize, at: usize, size: usize) {
+    if !crate::arch2::on() || size == 0 {
+        return;
+    }
+    let first = (at % BLOCK) / KERNEL_PAGE;
+    let last = ((at + size - 1) % BLOCK) / KERNEL_PAGE;
+    let mut mask = 0u16;
+    for p in first..=last {
+        mask |= 1u16 << p;
+    }
+    let mut g = guards();
+    let mut masked = backing::written(&mut g, at, size);
+    for view in crate::inplace::pages_of(block * BLOCK) {
+        let vb = view / BLOCK;
+        if !g.protected.contains(vb) || backing::manages(&g, vb) {
+            continue;
+        }
+        let e = g.open_parts.entry(vb).or_insert((0, 0));
+        e.0 |= mask;
+        g.clean.remove(vb);
+        PUBLISHED.clear(vb);
+        masked += 1;
+    }
+    // ARCH2-FIX-2: a beside store marked these guarded views' parts (it does not
+    // fault: the put went through our own never-guarded view). Counted at the site.
+    crate::arch2::note_writer(crate::arch2::W_BESIDE, masked);
+    // ARCH2-EPOCH: the put wrote bytes newer than any snapshot of this epoch.
+    epoch::invalidate(crate::inplace::pages_of(block * BLOCK).into_iter().map(|at| at / BLOCK));
+}
+
+/// ARCH-2: the block's LIVE writable-part mask (`open_parts`), read under the
+/// guards' lock. The journal's part note lags this: a fault opens a part at
+/// once, but the journal is told only at the next asking. The correctness
+/// canary compares after a take, so a part the title faulted DURING the take is
+/// writable here yet still unmasked in the journal; a difference there is a
+/// concurrent store the next asking catches, not a lost write. The canary ORs
+/// this into its mask so that race is classified apart (0 with the switch off).
+/// Whether any block of title memory `[at, at + len)` is read-only by the
+/// watch's hand (or about to be), without the guards' lock (`PROTECTED`).
+/// ARCH2-LAZY witness: a lazy landing that makes such a page read-write is a
+/// protection change the watch never hears of.
+pub(crate) fn guarded_any(at: usize, len: usize) -> bool {
+    PROTECTED.any(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK))
+}
+
+/// ARCH2 divergence detail (canary only): what the guards hold for `block`,
+/// and what Windows reports for each of its 4 KiB parts right now. Read under
+/// the guards' lock; Windows is asked after it is let go.
+pub(crate) fn arch2_divergence_detail(block: usize, diverged: u16) -> String {
+    use windows_sys::Win32::System::Memory::{GetWriteWatch, MEMORY_BASIC_INFORMATION, VirtualQuery};
+    // The write watch's bit for each diverged part, asked WITHOUT reset (flags
+    // 0: nothing is taken from the next asking). Set: the title wrote the part
+    // since the last asking's reset, so the next asking re-reads it (a
+    // concurrent store, not a loss). Clear while the bytes differ: the write
+    // watch has no record of the write (a loss). `fail`: not write-watched.
+    let mut ww = Vec::new();
+    for part in (0..16).filter(|&p| diverged >> p & 1 != 0) {
+        let at = block * BLOCK + part * KERNEL_PAGE;
+        let mut found = [0usize; 1];
+        let mut count = 1usize;
+        let mut gran = 0u32;
+        // SAFETY: a one-entry answer buffer; flags 0 = query only.
+        let failed = unsafe { GetWriteWatch(0, at as *const _, KERNEL_PAGE, found.as_mut_ptr().cast(), &mut count, &mut gran) } != 0;
+        ww.push(format!("p{part}:{}", if failed { "fail" } else if count == 1 { "SET" } else { "clear" }));
+    }
+    let ww = ww.join(" ");
+    let held = {
+        let g = guards();
+        let views = backing::epoch_views(&g, block).map(|(key, views, hot)| {
+            format!("backing {:#x}+{:#x} views {} [{}] hot {hot}", key.0, key.1, views.len(),
+                views.iter().take(6).map(|v| format!("{:#x}", v * BLOCK)).collect::<Vec<_>>().join(" "))
+        });
+        let kernel = g.kernel.iter().filter(|&&(a, b)| a <= block && block < b).count();
+        format!(
+            "guards: protected {} PROTECTED {} ARMING {} open_parts {:#06x} whole {} whole_history {} foreign {} kernel_writes_open {kernel} {}",
+            g.protected.contains(block),
+            PROTECTED.any(block, block + 1),
+            ARMING.any(block, block + 1),
+            g.open_parts.get(&block).map_or(0, |e| e.0),
+            g.arch2_whole.contains(block),
+            g.arch2_adaptive.whole_history(block),
+            g.foreign.contains(&block),
+            views.unwrap_or_else(|| if backing::manages(&g, block) { "backing capped".into() } else { "backing untracked".into() }),
+        )
+    };
+    let mut prot = Vec::with_capacity(16);
+    for part in 0..16 {
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let at = block * BLOCK + part * KERNEL_PAGE;
+        // SAFETY: a valid out pointer of the right size.
+        let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+        prot.push(if n == 0 { "?".to_string() } else { format!("{:x}/{:x}", info.Protect, info.Type >> 16) });
+    }
+    format!("{held}; write-watch bit now (no reset) [{ww}]; windows protect/type by part [{}]", prot.join(" "))
+}
+
+/// The 4 KiB parts of `block` whose write-watch bit is set now, asked WITHOUT
+/// reset (nothing is taken from the next asking). 0 where the memory is not
+/// write-watched (the call fails) or nothing was written since the last reset.
+pub(crate) fn write_watch_parts(block: usize) -> u16 {
+    use windows_sys::Win32::System::Memory::GetWriteWatch;
+    let base = block * BLOCK;
+    let mut found = [0usize; 16];
+    let mut count = 16usize;
+    let mut gran = 0u32;
+    // SAFETY: a 16-entry answer buffer; flags 0 = query only.
+    let failed = unsafe { GetWriteWatch(0, base as *const _, BLOCK, found.as_mut_ptr().cast(), &mut count, &mut gran) } != 0;
+    if failed {
+        return 0;
+    }
+    found[..count.min(16)].iter().filter(|&&a| a >= base && a < base + BLOCK).fold(0u16, |m, &a| m | 1 << ((a - base) / KERNEL_PAGE))
+}
+
+pub(crate) fn arch2_live_parts(block: usize) -> u16 {
+    if !crate::arch2::on() {
+        return 0;
+    }
+    guards().open_parts.get(&block).map_or(0, |e| e.0)
+}
+
+/// ARCH2-EPOCH: what `block`'s physical backing is, and whether it is of the
+/// population that the guard reports on EVERY asking until it closes (an open
+/// part, a kept-hot part, a whole-open cooldown, a whole-block fallback). Only
+/// those repeat within one synchronization epoch; a block that closes is
+/// answered for by the journal and the generations, and is left to them.
+/// `None`: not of that population (or a capped alias walk, which cannot name
+/// every view, so no snapshot is shared for it). Read under the guards' lock;
+/// the epoch table's lock is NOT held here (guards -> table, one way).
+pub(crate) fn arch2_epoch_identity(block: usize) -> Option<epoch::Identity> {
+    if !crate::arch2::on() {
+        return None;
+    }
+    let g = guards();
+    if let Some((key, views, hot)) = backing::epoch_views(&g, block) {
+        if !hot {
+            return None;
+        }
+        return Some(epoch::Identity { key, views, base: block * BLOCK });
+    }
+    if backing::manages(&g, block) {
+        // Tracked, but the alias walk was capped: every view cannot be named.
+        return None;
+    }
+    let hot = g.arch2_whole.contains(block)
+        || g.open_parts.get(&block).is_some_and(|&(mask, _)| mask != 0)
+        || g.arch2_adaptive.whole_history(block);
+    hot.then(|| epoch::Identity { key: (block, u64::MAX), views: vec![block], base: block * BLOCK })
+}
+
+/// Recheck a legacy guarded take before the resulting bytes can be submitted.
+/// A whole open can make the journal's part answer obsolete.
+pub(crate) fn arch2_legacy_refresh_again(pages: &[(usize, u64)], parts: &mut [u16]) -> Vec<(usize, u16)> {
+    if parts.iter().all(|&part| part == WHOLE) {
+        return Vec::new();
+    }
+    let g = arch2_guards(crate::arch2::Cost::TakeLock);
+    let _generation = crate::arch2::Timed::new(crate::arch2::Cost::TakeGeneration);
+    pages.iter().zip(parts).filter_map(|(&(block, _), taken)| {
+        if *taken == WHOLE {
+            return None;
+        }
+        let live = if !g.protected.contains(block) || busy(block) || g.arch2_whole.contains(block)
+            || ARMING.any(block, block + 1) || BESIDE.any(block, block + 1) || in_flight(block, block + 1)
+        {
+            WHOLE
+        } else {
+            g.open_parts.get(&block).map_or(0, |entry| entry.0)
+        };
+        let again = if live == WHOLE { WHOLE } else { live & !*taken };
+        *taken |= live;
+        (again != 0).then_some((block, again))
+    }).collect()
+}
+
+/// ARCH-2: the correctness canary caught this block losing a title write in a
+/// still-read-only part (a writer that does not fault into the guard). Report it
+/// WHOLE from here on (the old whole-block re-read catches every writer), drop
+/// its part mask and its clean/published state so the next asking re-reads it
+/// whole and repairs the loss. Counted by the caller. Sticky until a mapping
+/// change forgets it (`title_memory_changed`). Off: nothing.
+pub(crate) fn arch2_fallback_whole(block: usize) {
+    if !crate::arch2::on() {
+        return;
+    }
+    let mut g = guards();
+    g.arch2_whole.insert(block);
+    backing::fallback(&mut g, block);
+    g.clean.remove(block);
+    PUBLISHED.clear(block);
+    // ARCH2-EPOCH: the block is whole-read from now on; no partial snapshot of
+    // this epoch may stand in for that read.
+    epoch::invalidate(std::iter::once(block));
+}
+
+/// Tests: set a block's live `open_parts` mask (the canary's concurrent-fault
+/// race needs a live mask the journal has not been told yet).
+#[cfg(test)]
+pub(crate) fn arch2_test_set_parts(block: usize, mask: u16, faults: u8) {
+    guards().open_parts.insert(block, (mask, faults));
+}
+
+/// Tests: whether the canary's whole-block fallback holds this block.
+#[cfg(test)]
+pub(crate) fn arch2_test_is_whole(block: usize) -> bool {
+    guards().arch2_whole.contains(block)
+}
+
+/// Tests: forget a block's live mask and whole-block fallback (the OS may reuse
+/// a freed address for the next test's block).
+#[cfg(test)]
+pub(crate) fn arch2_test_clear(block: usize) {
+    let mut g = guards();
+    g.open_parts.remove(&block);
+    g.arch2_whole.remove(block);
+    g.clean.remove(block);
+    g.protected.remove(block);
+}
+
+/// Tests: mark a block guarded (`protected`) or whole-open (not), so the canary's
+/// whole-open classifier can be driven without a real VirtualProtect rig. A real
+/// lost write needs a still-protected block (its read-only part is not re-read);
+/// a whole-open race needs a not-protected one (re-read WHOLE next asking).
+#[cfg(test)]
+pub(crate) fn arch2_test_set_protected(block: usize, on: bool) {
+    let mut g = guards();
+    if on {
+        g.protected.insert(block);
+    } else {
+        g.protected.remove(block);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn arch2_test_note_part(block: usize, mask: u16) -> u64 {
+    note_found(&[(block, mask)], block, block + 1).0
 }
 
 /// Bytes were put in beside the guard of `block` and its bit is new: the
@@ -3012,12 +3288,13 @@ pub(crate) fn asks() -> [u64; 14] {
 
 /// The guards' lock, the wait for it counted.
 #[track_caller]
+#[track_caller]
 fn guards_timed() -> Held {
     #[cfg(test)]
     TAKES.with(|n| n.set(n.get() + 1));
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
-    let g = guards();
+    let g = if crate::arch2::on() { arch2_guards(crate::arch2::Cost::TakeLock) } else { guards() };
     #[cfg(feature = "diagnostics")]
     tally(7, started.elapsed().as_nanos() as u64);
     g
@@ -3218,6 +3495,38 @@ struct Guards {
     /// Of those, the ones an opening met meanwhile: made writable again
     /// when the asking is done.
     disturbed: Blocks,
+    /// ARCH-2 (`VICTORY_ARCH2_PARTS`; empty, never touched, with it off): per
+    /// block with a written 4 KiB part, `(dirty mask, distinct part-faults)`.
+    /// `faults > 0`: this view was faulted directly and has writable parts
+    /// (the mask = the writable parts); `faults == 0`: an alias view, its
+    /// parts still read-only, the mask = parts written through another view.
+    /// A block with a non-empty mask is NEVER clean and NEVER `known` until
+    /// its parts are read-only again (the P0-1/P0-2 fix). The block stays in
+    /// `protected`/`PROTECTED` so a store into a still read-only part faults
+    /// into the handler and opens that part too.
+    open_parts: std::collections::HashMap<usize, (u16, u8), std::hash::BuildHasherDefault<PageHash>>,
+    /// ARCH-2 (`VICTORY_ARCH2_PARTS`; empty, never touched, with it off): blocks
+    /// the correctness canary caught losing a title write in a still-read-only
+    /// part, so a writer that does NOT fault into the guard (a DMA/DirectStorage
+    /// or other kernel-side put into the page) writes parts the fault-derived
+    /// mask never names. Such a block is reported WHOLE from here on (the old
+    /// whole-block re-read, which catches every writer), until a mapping change
+    /// forgets it. The part cut's prize is kept for every block that never
+    /// diverged; this is the counted whole-block fallback for the writer class
+    /// that cannot be made to fault cheaply (ARCH-2 brief).
+    arch2_whole: Blocks,
+    arch2_backing: backing::Backings,
+    arch2_adaptive: adaptive::Adaptive,
+}
+
+/// ARCH2-EPOCH (FULL-ARCH port): the epoch part of the ARCH-2 tree's
+/// `note_opened` (that tree's refresh-count bookkeeping is not in this line).
+/// An opening is a tracked write (a fault of the title's, a told writer, the
+/// kernel's). Any snapshot of these blocks in the open epoch is older than
+/// what is being written now: let it go, so the rest of the epoch reads title
+/// memory again. Off, or no epoch open: nothing runs.
+fn note_opened(_g: &mut Guards, blocks: impl Iterator<Item = usize>) {
+    epoch::invalidate(blocks);
 }
 
 impl Guards {
@@ -3295,6 +3604,10 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     verified: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
     arming: Blocks::new(),
     disturbed: Blocks::new(),
+    open_parts: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
+    arch2_whole: Blocks::new(),
+    arch2_backing: backing::Backings::new(),
+    arch2_adaptive: adaptive::Adaptive::new(),
 });
 
 // --- `VICTORY_GUARD_SHARDED`: striped protection changes outside GUARDS ---
@@ -3529,6 +3842,9 @@ fn guards() -> Held {
         let began = std::time::Instant::now();
         let waiting = crate::holders::waiting(crate::holders::Lock::Guards, true, site);
         let g = waited(3, || take_spinning(&GUARDS, lock_spin()));
+        if crate::arch2::on() {
+            crate::arch2::spent(crate::arch2::Cost::Contention, began);
+        }
         drop(waiting);
         split_note(SPLIT_WAITS, began);
         submitwait::note(began);
@@ -3547,7 +3863,34 @@ fn guards() -> Held {
         }
     };
     let took = std::time::Instant::now();
+    if contended && crate::arch2::on() {
+        crate::arch2::spent(crate::arch2::Cost::Contention, asked);
+    }
     Held::new(g, Some((site, took, (took - asked).as_nanos() as u64, contended))).noted(site)
+}
+
+#[track_caller]
+#[track_caller]
+fn arch2_guards(stage: crate::arch2::Cost) -> Held {
+    crate::arch2::lock_site(std::panic::Location::caller());
+    let began = std::time::Instant::now();
+    let held = guards();
+    crate::arch2::spent(stage, began);
+    held
+}
+
+/// Record Windows protection traffic in the enabled arm, including failures.
+#[track_caller]
+unsafe fn arch2_protect(stage: crate::arch2::Cost, at: *const std::ffi::c_void, len: usize, protection: u32, old: *mut u32) -> i32 {
+    let _time = crate::arch2::on().then(|| crate::arch2::Timed::new(stage));
+    // SAFETY: forwarded unchanged from the calling protection site.
+    let r = unsafe { windows_sys::Win32::System::Memory::VirtualProtect(at, len, protection, old) };
+    if crate::arch2::traced(at as usize, len) {
+        // SAFETY: the caller's out pointer, just written (or left) by the call.
+        let was = unsafe { *old };
+        crate::arch2::trace(at as usize, len, format_args!("watch protect {protection:#x} (was {was:#x}) ok {}", r != 0));
+    }
+    r
 }
 
 /// `m`, taken; if another thread holds it, tried again for up to `spin`
@@ -4307,6 +4650,12 @@ pub(crate) fn landing(at: usize, len: usize) {
 /// Returns the note's number, and for each 64 KiB block noted the number of
 /// the block's last write before (0: none is known).
 pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, Vec<(usize, u64)>) {
+    if crate::arch2::on() {
+        let mut g = guards();
+        for &(at, len) in spans {
+            backing::written(&mut g, at, len);
+        }
+    }
     // The same pages at other addresses: copies of the memory there have not
     // what was put in either.
     let elsewhere: Vec<(usize, Vec<usize>)> = spans.iter().flat_map(|&(at, len)| elsewhere(at, len)).collect();
@@ -4712,6 +5061,13 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
         }
         written.extend(BitsOf(!known & in_word(word * 64, first, last)).map(|bit| word * 64 + bit));
     }
+    // ARCH-2: the parts each reported block is to re-read, captured UNDER the
+    // lock before the protection loop below re-arms/covers (and clears) them.
+    // A block with a dirty-part mask reports its mask; every other block
+    // reports WHOLE (a whole-open, a mapping change, the kernel, first asking).
+    // With the switch off every mask is WHOLE: the old answer, byte for byte.
+    let arch2 = crate::arch2::on();
+    let mut masks = Vec::with_capacity(if arch2 { written.len() } else { 0 });
     let mut run: Option<(usize, usize)> = None;
     for &block in &written {
         if let Some((from, to)) = run
@@ -4724,9 +5080,27 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
             drop(g);
             g = guards_timed();
         }
+        // Capture at this block, after any lock release above and before re-arm.
+        if arch2 {
+            let mask = if g.protected.contains(block) && !g.arch2_whole.contains(block) && !busy(block)
+                && !g.arming.contains(block) && !BESIDE.any(block, block + 1) && !in_flight(block, block + 1)
+            {
+                g.open_parts.get(&block).map_or(WHOLE, |e| if e.0 == 0 { WHOLE } else { e.0 })
+            } else {
+                WHOLE
+            };
+            masks.push(mask);
+        }
         // Told as written by this, and read by the caller after.
         if BESIDE.take(block) {
             put_count(block).store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        if arch2 && backing::manages(&g, block) {
+            if let Some((from, to)) = run.take() {
+                guard_run(&mut g, from, to, later, &mut arming);
+            }
+            backing::journal_report(&mut g, block);
+            continue;
         }
         // `skip`: being armed by another asking: told as written and left as
         // it is, neither covered nor noted (G1 above `port_parts`).
@@ -4735,6 +5109,34 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
                 guard_run(&mut g, from, to, later, &mut arming);
             }
             port_count(PS_LEFT, 1);
+            continue;
+        }
+        // ARCH-2: a block this view faulted directly (it has writable parts).
+        // Its mask was captured above; it is NEVER clean while a part is
+        // writable (the P0-1 fix). Re-protect the whole block (the open parts
+        // back to read-only) only when rearmable (rest expired), then clear the
+        // mask. While it rests it is left not-clean and reported every asking:
+        // the conservative re-read of the blind writable part, 4 KiB not 64.
+        if crate::arch2::on() && g.open_parts.get(&block).is_some_and(|e| e.0 != 0 && e.1 > 0) {
+            if let Some((from, to)) = run.take() {
+                guard_run(&mut g, from, to, later, &mut arming);
+            }
+            if g.rearmable(block, rest) {
+                let began = std::time::Instant::now();
+                let (open, faults) = g.open_parts[&block];
+                let close = g.arch2_adaptive.close_mask(block, open);
+                let closed = arch2_close(&mut g, block, close, open);
+                if closed != 0 {
+                    crate::arch2::note_rearm(began.elapsed().as_nanos() as u64);
+                    crate::arch2::note_finalize(closed);
+                    if closed == open {
+                        g.open_parts.remove(&block);
+                        g.clean.insert(block);
+                    } else {
+                        g.open_parts.insert(block, (open & !closed, faults.min((open & !closed).count_ones() as u8)));
+                    }
+                }
+            }
             continue;
         }
         if g.protected.contains(block) {
@@ -4749,6 +5151,22 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
             }
             let covered = if arming.aliases { cover_armed(&mut g, block, block + 1, &mut arming) } else { cover(&mut g, block, block + 1) };
             if covered {
+                g.clean.insert(block);
+                // ARCH-2: covered = every source view's part is read-only again
+                // (protect_alias refused while one rested), so this view's
+                // dirty mask is taken (captured above) and may be cleared. An
+                // alias-dirty block (faults == 0) is not a fault window here.
+                if crate::arch2::on() {
+                    g.open_parts.remove(&block);
+                }
+            }
+        } else if arch2 && g.arch2_adaptive.whole_history(block) {
+            if let Some((from, to)) = run.take() {
+                guard_run(&mut g, from, to, later, &mut arming);
+            }
+            if g.rearmable(block, rest) && g.arch2_adaptive.close_mask(block, WHOLE) == WHOLE
+                && arch2_close(&mut g, block, WHOLE, WHOLE) == WHOLE
+            {
                 g.clean.insert(block);
             }
         } else if g.rearmable(block, rest) {
@@ -4767,7 +5185,20 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     arming.finish();
     #[cfg(feature = "diagnostics")]
     crate::faultbook::note(crate::faultbook::What::Asked, first, last, written.len() as u64);
+    // ARCH-2: hand the captured masks to `writes_with` on this thread. The
+    // protection loop above cleared the re-armed/covered entries; the masks
+    // were captured before it, under the same lock. Off: nothing kept.
+    if crate::arch2::on() {
+        ARCH2_MASKS.with(|m| *m.borrow_mut() = masks);
+    }
     Some(written)
+}
+
+thread_local! {
+    /// ARCH-2: the per-block report masks of the last [`guard`] on this thread,
+    /// parallel to its returned blocks. `writes_with` takes them at once (same
+    /// thread, no nested guard between). Empty with the switch off.
+    static ARCH2_MASKS: std::cell::RefCell<Vec<u16>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Whether `[start, end)` is view memory. The title's views lie in
@@ -4951,7 +5382,7 @@ impl Arming {
 
     /// (What is taken of `this` is done; a second call does nothing.)
     fn arm(this: &mut Arming) {
-        use windows_sys::Win32::System::Memory::{PAGE_READONLY, VirtualProtect};
+        use windows_sys::Win32::System::Memory::{PAGE_READONLY};
         let (runs, views, rests_on, counted) = (
             std::mem::take(&mut this.runs),
             std::mem::take(&mut this.views),
@@ -5287,9 +5718,18 @@ fn cover(g: &mut Guards, from: usize, to: usize) -> bool {
 /// took it, [`open`] would have opened it. Whether it is read-only now.
 fn protect_alias(g: &mut Guards, block: usize) -> bool {
     let _timed = under(ALIAS);
-    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE};
     g.aliased.insert(block);
-    if g.protected.contains(block) {
+    if backing::manages(g, block) {
+        return false;
+    }
+    // ARCH-2 (the P0-2 fix): a block with a dirty-part mask is NOT fully
+    // read-only (a part is writable, or an alias part was written through
+    // another view). The early "protected => covered" return must not fire for
+    // it: fall through to the rest/left_alone/busy refusal below, so a resting
+    // source part refuses the cover and the alias is reported (its mask) every
+    // asking instead of being marked clean over a writable part.
+    if g.protected.contains(block) && !(crate::arch2::on() && g.open_parts.get(&block).is_some_and(|e| e.0 != 0)) {
         // (Unless it is being opened outside the lock, `open_unlocked`: its
         // notes may not be settled yet. Nor while an asking makes it
         // read-only outside the lock with other views, `alias_protect_unlocked`:
@@ -5334,7 +5774,7 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
 /// [`protect`] for one range, without the other views of its pages.
 fn protect_here(g: &mut Guards, from: usize, to: usize) {
     let _timed = under(HERE);
-    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE};
     let set = |from: usize, to: usize| {
         let timed = protection_timed();
         #[cfg(feature = "diagnostics")]
@@ -5389,6 +5829,63 @@ fn protect_here(g: &mut Guards, from: usize, to: usize) {
             }
         }
     }
+}
+
+/// Close the requested writable parts in contiguous runs. Leave every
+/// failed or hot part open and leave the full-block clean bit to the caller.
+fn arch2_close(g: &mut Guards, block: usize, close: u16, exposed: u16) -> u16 {
+    if close == 0 {
+        return 0;
+    }
+    if exposed == WHOLE {
+        // The block's ordinary bookkeeping must be re-established together.
+        // If part probation would leave holes, keep the full interval open.
+        if close != WHOLE {
+            return 0;
+        }
+        g.clean.remove(block);
+        protect_here(g, block, block + 1);
+        if g.clean.remove(block) {
+            g.arch2_adaptive.armed(block, WHOLE);
+            // ARCH2-EPOCH: the close publishes the stores that landed while the
+            // block was writable; a snapshot read before it is older than they are.
+            epoch::invalidate(std::iter::once(block));
+            return WHOLE;
+        }
+        return 0;
+    }
+    let mut closed = 0;
+    for (first, len) in crate::arch2::runs(close) {
+        let run = (((1u32 << len) - 1) << first) as u16;
+        let at = block * BLOCK + first * KERNEL_PAGE;
+        let bytes = len * KERNEL_PAGE;
+        let began = std::time::Instant::now();
+        // FULL-ARCH (PROT-OWNER composition): the run goes back read-only as
+        // guard holds in the protection arbiter, the one place that changes a
+        // title page's protection (ARCH-2 alone called VirtualProtect here; with
+        // the arbiter on, a direct change would leave its records stale and a
+        // read lease's view of the page wrong). Whole run or nothing, as the
+        // whole-block guard_hold does.
+        let (holds, old) = crate::prot::hold(at, bytes, crate::prot::Kind::Guard, block as u64);
+        let done = holds.len() == bytes / crate::prot::PAGE;
+        if !done {
+            let _ = crate::prot::drop_at(at, bytes, crate::prot::Kind::Guard);
+        }
+        crate::arch2::note_part_arbiter(true, done);
+        crate::arch2::trace(at, bytes, format_args!("watch part re-arm 0x2 via arbiter (was {old:#x}) ok {done}"));
+        crate::arch2::spent(crate::arch2::Cost::Rearm, began);
+        if done {
+            // SAFETY: same mapping and range as the protection change.
+            unsafe { crate::lazy::keep_ahead(at, bytes) };
+            closed |= run;
+        }
+    }
+    g.arch2_adaptive.armed(block, closed);
+    if closed != 0 {
+        // ARCH2-EPOCH: as above, for the parts that closed.
+        epoch::invalidate(std::iter::once(block));
+    }
+    closed
 }
 
 /// The end (exclusive) of the whole uncommitted blocks starting at `block`.
@@ -5450,6 +5947,10 @@ fn open(g: &mut Guards, start: usize, end: usize) -> usize {
                     // Before the first can be written.
                     g.clean.remove(other);
                     PUBLISHED.clear(other);
+                    // ARCH2-EPOCH (as the ARCH-2 tree's note_opened here).
+                    if (first..last).contains(&other) {
+                        note_opened(g, std::iter::once(other));
+                    }
                     continue;
                 }
                 g.aliased.remove(other);
@@ -5636,6 +6137,10 @@ fn open_alone_note(g: &mut Guards, block: usize) -> bool {
         OPENING_N.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         return false;
     }
+    if crate::arch2::on() {
+        backing::whole_open(g, block);
+        g.open_parts.remove(&block);
+    }
     g.protected.remove(block);
     g.clean.remove(block);
     PUBLISHED.clear(block);
@@ -5659,7 +6164,7 @@ fn small_map_open() -> bool {
 /// further; whether any opened.
 fn open_small_map(block: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_READONLY, PAGE_READWRITE, VirtualProtect, VirtualQuery,
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_READONLY, PAGE_READWRITE, VirtualQuery,
     };
     let (start, end) = (block * BLOCK, block * BLOCK + BLOCK);
     let mut page = start;
@@ -5906,6 +6411,10 @@ fn settle_unlocked(g: &mut Guards) {
         SETTLE_N.fetch_sub(1, SeqCst);
         let block = v - 1;
         if UNSETTLED.take(block) {
+            if crate::arch2::on() {
+                backing::whole_open(g, block);
+                g.open_parts.remove(&block);
+            }
             g.protected.remove(block);
             g.clean.remove(block);
             PUBLISHED.clear(block);
@@ -6127,7 +6636,8 @@ fn open_aliased_note(g: &mut Guards, block: usize) -> Option<Vec<usize>> {
         return None;
     }
     let one = open_one_view();
-    let others: Vec<usize> = crate::inplace::pages_of(block * BLOCK).into_iter().map(|other| other / BLOCK).collect();
+    let others: Vec<usize> = (crate::arch2::on().then(|| backing::cached_aliases(g, block)).flatten())
+        .unwrap_or_else(|| crate::inplace::pages_of(block * BLOCK).into_iter().map(|other| other / BLOCK).collect());
     let mut opened = vec![block];
     if !one {
         opened.extend(others.iter().copied().filter(|&other| other != block && g.protected.contains(other)));
@@ -6160,14 +6670,24 @@ fn open_aliased_note(g: &mut Guards, block: usize) -> Option<Vec<usize>> {
         if one {
             g.clean.remove(other);
             PUBLISHED.clear(other);
+            // ARCH2-EPOCH (as the ARCH-2 tree's note_opened here).
+            if other == block {
+                note_opened(g, std::iter::once(other));
+            }
             continue;
         }
         g.aliased.remove(other);
     }
+    // ARCH2-EPOCH: the block that faulted (as the ARCH-2 tree).
+    note_opened(g, std::iter::once(block));
     #[cfg(feature = "diagnostics")]
     ALIASES[1].fetch_add((opened.len() - 1) as u64, std::sync::atomic::Ordering::Relaxed);
     // [`unguard`]'s, of every block opened (none is being armed).
     for &b in &opened {
+        if crate::arch2::on() {
+            backing::whole_open(g, b);
+            g.open_parts.remove(&b);
+        }
         g.protected.remove(b);
         g.clean.remove(b);
         PUBLISHED.clear(b);
@@ -6211,6 +6731,9 @@ fn cover_armed(g: &mut Guards, from: usize, to: usize, arming: &mut Arming) -> b
 fn alias_note(g: &mut Guards, block: usize, rests: usize, arming: &mut Arming) -> bool {
     let _timed = under(ALIAS);
     g.aliased.insert(block);
+    if backing::manages(g, block) {
+        return false;
+    }
     if g.arming.contains(block) {
         // Being made read-only outside the lock. By this asking and still
         // guarded: counted, and undone with it if its change fails. By
@@ -6454,15 +6977,23 @@ fn open_unlocked_part(on: bool, [unlocked, found, locked, declined]: [f64; 4]) -
 
 /// Gives write access back to `blocks`, guarded ones.
 fn unguard(g: &mut Guards, blocks: &[usize]) {
-    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE};
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
+    // ARCH2-EPOCH (as the ARCH-2 tree's note_opened here).
+    note_opened(g, blocks.iter().copied());
     // All of them before the first can be written: a write through one is a
     // write of the others' bytes.
     for &block in blocks {
+        backing::whole_open(g, block);
         g.protected.remove(block);
         g.clean.remove(block);
         PUBLISHED.clear(block);
+        // ARCH-2: a whole-block open reports WHOLE; drop any dirty-part mask so
+        // a kernel/our write, a mapping change or an escalation is never cut.
+        if crate::arch2::on() {
+            g.open_parts.remove(&block);
+        }
         // (Opened here: an opening outside the lock under way changes the
         // protection to the same, and is settled to the same notes.)
         SOLE.clear(block);
@@ -6496,11 +7027,129 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
     }
 }
 
+/// ARCH-2 (`VICTORY_ARCH2_PARTS=1`): open ONLY the faulted 4 KiB part of a
+/// guarded block, under the guards' lock, keeping the other 15 read-only.
+/// Returns 1 if the part was opened (the store retries into it), 0 to fall
+/// through to today's whole-block open (the block is not eligible, the fault
+/// budget is spent = escalation, the part could not be protected = error 87 /
+/// the title's own protection, or another thread is opening/arming it).
+///
+/// Why this is safe (the P0 fixes, GUARD-PARTS-REFUTE-A/B):
+/// - The block KEEPS `protected`/`PROTECTED`, so a store into a still
+///   read-only part faults into [`on_write`] and opens that part too (the
+///   handler still recognises the block as guarded). `protected` no longer
+///   means "all 16 read-only" alone: a non-empty `open_parts` mask marks the
+///   writable parts, and [`guard`] never marks such a block clean (P0-1) and
+///   [`protect_alias`] never covers over it while it rests (P0-2).
+/// - `clean`/`PUBLISHED`/`SOLE` are cleared under the lock before the part is
+///   writable, so no asking answers the block from the published shortcut or
+///   takes it for clean (refute B P0-2).
+/// - The dirty part is propagated to every other view of the page (MEM-A16 /
+///   WT-A9): their parts stay read-only, they lose `clean`/`PUBLISHED` and
+///   gain the mask, so their copies re-read the part too.
+/// - The mask equals the writable parts, so re-reading it is correct: a store
+///   into an open part during rest is caught by the conservative re-report
+///   ([`guard`] reports the mask every asking while the block rests).
+#[cfg(test)]
+thread_local! {
+    static ARCH2_OPEN_PROBE: std::cell::Cell<Option<fn(usize)>> = const { std::cell::Cell::new(None) };
+}
+
+fn open_part(g: &mut Guards, at: usize) -> usize {
+    use crate::arch2::Cost;
+    crate::arch2::trace(at, 1, format_args!("guard fault (open_part) protected {} open_parts {:#06x}", g.protected.contains(at / BLOCK), g.open_parts.get(&(at / BLOCK)).map_or(0, |e| e.0)));
+    use windows_sys::Win32::System::Memory::PAGE_READWRITE;
+    let block = at / BLOCK;
+    if !g.protected.contains(block) || g.foreign.contains(&block) || g.left_alone(block) {
+        return 0;
+    }
+    if g.arming.contains(block) || busy(block) || unsole(block) {
+        return 0;
+    }
+    let part = (at % BLOCK) / KERNEL_PAGE;
+    let bit = 1u16 << part;
+    let Ok(key) = backing::prepare_part(g, block) else { return 0 };
+    let (open, faults) = g.open_parts.get(&block).copied().unwrap_or_default();
+    let exposed = key.and_then(|_| backing::exposed_parts(g, block)).unwrap_or(open);
+    let cold = g.arch2_adaptive.cold_faults(block, exposed);
+    let dense = g.arch2_adaptive.fault(block, part);
+    if dense || cold >= crate::arch2::k() {
+        // The fault budget is spent: escalate to today's whole-block open.
+        if let Some(&(mask, _)) = g.open_parts.get(&block) {
+            crate::arch2::note_finalize(mask);
+        }
+        g.open_parts.remove(&block);
+        g.arch2_adaptive.escalate(block);
+        crate::arch2::note_whole_fallback(true);
+        return 0;
+    }
+    let addr = at & !(KERNEL_PAGE - 1);
+    // FULL-ARCH (PROT-OWNER composition): a part a read lease holds is not
+    // opened here; today's whole-block path (which asks the arbiter and leaves a
+    // leased page read-only until the lease lets go) takes the fault.
+    if crate::prot::lease_holds(addr) {
+        crate::arch2::note_part_lease_skip();
+        crate::arch2::note_whole_fallback(false);
+        return 0;
+    }
+    // PUBLISHED is read without GUARDS. Clear it for every view before
+    // Windows permits a store through this view without another fault.
+    if let Some(key) = key {
+        backing::invalidate(g, key);
+    } else {
+        g.clean.remove(block);
+        PUBLISHED.clear(block);
+        SOLE.clear(block);
+    }
+    // FULL-ARCH (PROT-OWNER composition): the part's guard hold is dropped in
+    // the arbiter (4 KiB = its page), which makes it writable unless a lease
+    // took it meanwhile; then the hold goes back and the whole-block path takes
+    // the fault (ARCH-2 alone called VirtualProtect here).
+    let began = std::time::Instant::now();
+    let (_old, ok) = crate::prot::drop_at(addr, KERNEL_PAGE, crate::prot::Kind::Guard);
+    crate::arch2::spent(Cost::Open, began);
+    crate::arch2::note_part_arbiter(false, ok);
+    #[cfg(test)]
+    if ok {
+        ARCH2_OPEN_PROBE.with(|probe| {
+            if let Some(check) = probe.take() {
+                check(block);
+            }
+        });
+    }
+    if !ok {
+        // Not writable (a lease holds it, or the arbiter had no guard hold on
+        // it): put the guard hold back as it was and let the whole-block path
+        // decide. (The guardable test ran when the hold was taken.)
+        let _ = crate::prot::hold(addr, KERNEL_PAGE, crate::prot::Kind::Guard, block as u64);
+        crate::arch2::note_whole_fallback(false);
+        return 0;
+    }
+    crate::lazy::keep_ahead(addr, KERNEL_PAGE);
+    if let Some(key) = key {
+        backing::part_open(g, key, block, bit);
+        crate::arch2::note_part_fault();
+        note_opened(g, std::iter::once(block));
+        return 1;
+    }
+    let e = g.open_parts.entry(block).or_insert((0, 0));
+    e.0 |= bit;
+    e.1 = faults + 1;
+    g.clean.remove(block);
+    PUBLISHED.clear(block);
+    SOLE.clear(block);
+    crate::arch2::note_part_fault();
+    note_opened(g, std::iter::once(block));
+    1
+}
+
 /// Before our own write into title memory `[at, at + len)` through the
 /// kernel (which does not fault into our handler): opens its guarded blocks.
 /// The runtime calls it (as `kernel_will_write`) before the title's kernel
 /// reads into its own memory.
+#[track_caller]
 pub fn writing(at: usize, len: usize) {
+    crate::arch2::trace(at, len, format_args!("told writer (ours/kernel) light {} protected_any {}", light(), PROTECTED.any(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK))));
     // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
     crate::prot::wake(at, len);
     // ARCH-1 B1-LEASE: our write must not change bytes a GPU read is leased
@@ -6522,6 +7171,9 @@ pub fn writing(at: usize, len: usize) {
             tally(6, opened as u64);
             crate::faultbook::note(crate::faultbook::What::Ours, at / BLOCK, last, opened as u64);
         }
+        // ARCH2-FIX-2: our write (incl. copy-back/landing via copy_mapped) opened
+        // these guarded blocks WHOLE before the bytes land. Counted at the site.
+        crate::arch2::note_writer(crate::arch2::W_OURS, opened as u64);
         let _ = opened;
         // The kernel's write must not meet a block an asking is still making
         // read-only outside the lock ([`Arming`]): it would fail, not fault.
@@ -6552,7 +7204,9 @@ pub struct KernelWrite(usize, usize);
 /// dropped, at the end of that call. One that did would make the kernel's
 /// write fail (the kernel does not fault into our handler): a read cut
 /// short, which the title takes for what the file holds.
+#[track_caller]
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
+    crate::arch2::trace(at, len, format_args!("told writer (file read)"));
     // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
     crate::prot::wake(at, len);
     let _urgent = urgent_guards();
@@ -6563,7 +7217,10 @@ pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
             let _vp = lock_vp_all();
             guards_timed()
         };
-        open(&mut g, at, at.saturating_add(len));
+        let opened = open(&mut g, at, at.saturating_add(len));
+        // ARCH2-FIX-2: a file read (ReadFile/fread) opened these guarded blocks
+        // WHOLE before the kernel writes them. Counted at the site.
+        crate::arch2::note_writer(crate::arch2::W_FILE, opened as u64);
         if len != 0 {
             // Nothing known of them stands while they are left alone.
             let absent: Vec<usize> = g.absent.range(first..last).collect();
@@ -6661,6 +7318,9 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
             return;
         }
     }
+    if crate::arch2::on() && pages {
+        backing::written(&mut guards(), at, len);
+    }
     let (first, last) = (at / BLOCK, end.div_ceil(BLOCK));
     // `VICTORY_LOCK_TRIM`: with neither `PROTECTED` nor `ARMING` set in the
     // range there is no guarded block to count and none to open, so the look
@@ -6674,6 +7334,9 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
         let guarded = g.protected.range(first..last).count() as u64;
         if pages {
             WRITTEN[2].fetch_add(guarded, Relaxed);
+            // ARCH2-FIX-2: DirectStorage/XMem put bytes through our own view of
+            // the physical pages; these guarded blocks are opened WHOLE. Counted.
+            crate::arch2::note_writer(crate::arch2::W_PAGES, guarded);
         }
         if mode & 1 != 0 && guarded != 0 {
             open(&mut g, at, end);
@@ -7509,6 +8172,29 @@ fn title_memory_changed(at: usize, len: usize) -> Held {
     for block in foreign {
         g.foreign.remove(&block);
     }
+    // ARCH-2 (refute A P2-1, hygiene): a mapping change forgets the dirty-part
+    // mask (the change opens the block whole and reports WHOLE); drop it so the
+    // map does not grow across free/remap. A stale mask would only over-report.
+    if crate::arch2::on() {
+        g.open_parts.retain(|&block, _| !range.contains(&block));
+        g.arch2_adaptive.forget(range.clone());
+        let (mut single, dirty) = g.arch2_backing.forget(range.clone());
+        for view in dirty {
+            g.clean.remove(view);
+            PUBLISHED.clear(view);
+        }
+        single.retain(|&view| g.protected.contains(view));
+        unguard(&mut g, &single);
+    }
+    // ARCH-2: a mapping change also forgets the canary's whole-block fallback
+    // (the block's identity changes with the mapping; a fresh block earns its
+    // own part cut again).
+    if crate::arch2::on() {
+        let fell: Vec<usize> = g.arch2_whole.range(range.clone()).collect();
+        for block in fell {
+            g.arch2_whole.remove(block);
+        }
+    }
     let aliased: Vec<usize> = g.aliased.range(range).collect();
     for block in aliased {
         g.aliased.remove(block);
@@ -7618,7 +8304,11 @@ pub(crate) fn install() {
             // guards to end a change.)
             let mut g = {
                 let _vp = lock_vp_all();
-                guards()
+                if crate::arch2::on() {
+                    arch2_guards(crate::arch2::Cost::FaultLock)
+                } else {
+                    guards()
+                }
             };
             #[cfg(feature = "diagnostics")]
             let waited = began.elapsed();
@@ -7629,6 +8319,26 @@ pub(crate) fn install() {
                 drop(g);
                 wait_opening(block, block + 1);
                 continue;
+            }
+            if crate::arch2::on() {
+                crate::arch2::count(crate::arch2::Cost::Fault, 1);
+            }
+            // ARCH-2 (`VICTORY_ARCH2_PARTS=1`; off: one cached look): open only
+            // the faulted 4 KiB part under the lock, keeping the other 15
+            // read-only. A return of 0 falls through to today's whole-block
+            // paths (escalation, an ineligible block, a concurrent opening).
+            if crate::arch2::on() && ours.is_none() && PROTECTED.any(block, block + 1) {
+                if open_part(&mut g, at) != 0 {
+                    g.opened(block);
+                    drop(g);
+                    note_refault(block);
+                    if tells_textures() {
+                        tell_textures(block);
+                    }
+                    crate::wtaudit::fault(at, audit);
+                    crate::throttle::probe::wrote(at);
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
             }
             let split = guard_lock_split() || level >= 3;
             let alone = split && open_alone_here(&g, block) && open_alone_note(&mut g, block);
@@ -9576,7 +10286,7 @@ mod tests {
     /// A pagefile section mapped twice: two views of the same physical
     /// pages, the second left for the test; the section handle, the two
     /// addresses.
-    fn two_views(bytes: usize) -> (usize, usize, usize) {
+    pub(super) fn two_views(bytes: usize) -> (usize, usize, usize) {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::System::Memory::{
             CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile,
@@ -9839,7 +10549,7 @@ mod tests {
 
     /// A fresh pagefile section of `size` bytes mapped once, told as title
     /// memory; closed by `drop_views`.
-    fn one_view(size: usize) -> (usize, usize) {
+    pub(super) fn one_view(size: usize) -> (usize, usize) {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
         use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile};
         // SAFETY: a fresh section, mapped once.
@@ -11370,7 +12080,7 @@ mod tests {
 
     /// The section of [`two_views`] is closed and its views unmapped; the
     /// guard is told they are gone first.
-    fn drop_views(section: usize, views: &[usize], bytes: usize) {
+    pub(super) fn drop_views(section: usize, views: &[usize], bytes: usize) {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Memory::{MEMORY_MAPPED_VIEW_ADDRESS, UnmapViewOfFile};
         for &view in views {
@@ -14243,4 +14953,338 @@ mod epochs_tests {
         let (_, before_map) = note_landed(&blocks, &[]);
         assert_eq!(before_map, [(base() + 2, at_table)]);
     }
+}
+
+#[cfg(test)]
+#[allow(unused_variables)]
+mod arch2_tests {
+    use super::*;
+    mod round2 {
+        include!("watch/arch2_round2_tests.rs");
+    }
+    mod epoch_tests {
+        include!("watch/arch2_epoch_tests.rs");
+    }
+    mod verfast_tests {
+        include!("watch/arch2_verfast_tests.rs");
+    }
+    mod copyfast_tests {
+        include!("watch/arch2_copyfast_tests.rs");
+    }
+    use super::tests::{drop_views, two_views};
+
+    // --- ARCH-2: writer-aware 4 KiB guard parts (VICTORY_ARCH2_PARTS) ---
+    // Each drives the real fault handler / guard / asking over two views of one
+    // section. The named plant (in the comment) MUST fail the test.
+
+    /// A two-view section armed read-only with the experiment on. Its Drop
+    /// tears down EVEN ON PANIC (so a failing test cannot leave stale guard
+    /// state for the next, which may reuse the address), and drops the views
+    /// while the experiment is still ON so the mapping change clears the
+    /// dirty-part mask (`title_memory_changed`/`unguard` gate that on the
+    /// switch); turning it off first would leave the mask and fault budget
+    /// behind for a reused block.
+    struct Arch2Rig {
+        section: usize,
+        one: usize,
+        two: usize,
+    }
+    impl Drop for Arch2Rig {
+        fn drop(&mut self) {
+            drop_views(self.section, &[self.one, self.two], 2 * BLOCK);
+            epoch::test_reset();
+            crate::arch2::test_verfast(None);
+            crate::arch2::test_copyfast(None);
+            crate::arch2::test_verfast_check_every(None);
+            backing::test_plant(None);
+            backing::test_no_seqlock(false);
+            crate::arch2::test_on(None);
+            crate::arch2::test_canary_rate(None);
+            adaptive::TEST_CLOCK.set(None);
+            ARCH2_OPEN_PROBE.with(|p| p.take());
+            DECOUPLE_HERE.set(None);
+            GUARD_OUTSIDE_HERE.set(None);
+            ALIAS_HERE.set(None);
+            REST_IN_TEST.with(|r| r.set(std::time::Duration::ZERO));
+        }
+    }
+
+    /// Arm both views of a fresh section read-only, the experiment on, rest set.
+    /// The global guards and journal are process-wide and the OS may reuse a
+    /// freed address for the next test's section, so reset every note of these
+    /// blocks/pages first: a stale `open_parts` fault budget would escalate a
+    /// fresh block, and a stale WHOLE journal note would seed-blur a part note
+    /// (`parts_since` with taken 0). Each test then starts from a clean slate.
+    fn arch2_setup(rest_us: u64) -> Arch2Rig {
+        crate::arch2::test_on(Some(true));
+        let (section, one, two) = two_views(2 * BLOCK);
+        crate::arch2::test_reset();
+        epoch::test_reset();
+        crate::arch2::test_canary_rate(Some(0));
+        DECOUPLE_HERE.set(Some(3));
+        GUARD_OUTSIDE_HERE.set(Some(true));
+        ALIAS_HERE.set(Some(true));
+        REST_IN_TEST.with(|r| r.set(std::time::Duration::from_micros(rest_us)));
+        {
+            let mut g = guards();
+            for b in [one / BLOCK, one / BLOCK + 1, two / BLOCK, two / BLOCK + 1] {
+                g.protected.remove(b);
+                g.clean.remove(b);
+                g.absent.remove(b);
+                g.aliased.remove(b);
+                g.arming.remove(b);
+                g.disturbed.remove(b);
+                g.open_parts.remove(&b);
+                g.opened.remove(&b);
+                PROTECTED.clear(b);
+                PUBLISHED.clear(b);
+                SOLE.clear(b);
+                OPENING.clear(b);
+                UNSETTLED.clear(b);
+            }
+        }
+        {
+            let mut j = journal_mut();
+            for p in [one / PAGE, one / PAGE + 1, two / PAGE, two / PAGE + 1] {
+                j.written.remove(&p);
+                j.parts.remove(&p);
+            }
+        }
+        let _ = guard(one, one + 2 * BLOCK);
+        let _ = guard(two, two + 2 * BLOCK);
+        Arch2Rig { section, one, two }
+    }
+
+    #[test]
+    fn arch2_refresh_reads_repeated_stores_through_the_other_view() {
+        let rig = arch2_setup(10_000_000);
+        let mut bytes = vec![0; BLOCK];
+        let copy = crate::shadow::Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), BLOCK as u64, false);
+        assert_eq!(copy.update(rig.two, BLOCK), BLOCK, "first take fills the copy");
+        // SAFETY: both mapped addresses show the same section page.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(7) };
+        assert_eq!(copy.update(rig.two, BLOCK), KERNEL_PAGE, "the sparse path is reached");
+        assert_eq!(copy.cpu_side(rig.two + 8, 1), [7]);
+        assert!(writable(rig.one) && !writable(rig.two));
+        // SAFETY: part 0 is still open, so this store does not fault.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(9) };
+        assert_eq!(copy.update(rig.two, BLOCK), KERNEL_PAGE, "the other view still owes the open part");
+        assert_eq!(copy.cpu_side(rig.two + 8, 1), [9]);
+    }
+
+    #[test]
+    fn arch2_refresh_copies_a_whole_open_through_the_other_view() {
+        let rig = arch2_setup(10_000_000);
+        let mut bytes = vec![0; BLOCK];
+        let copy = crate::shadow::Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), BLOCK as u64, false);
+        copy.update(rig.two, BLOCK);
+        // SAFETY: the handler owns the source guard.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(7) };
+        assert_eq!(copy.update(rig.two, BLOCK), KERNEL_PAGE);
+        let offset = 12 * KERNEL_PAGE + 8;
+        writing(rig.one + offset, 1);
+        // SAFETY: the told writer opened the source block before the store.
+        unsafe { ((rig.one + offset) as *mut u8).write_volatile(11) };
+        copy.update(rig.two, BLOCK);
+        assert_eq!(copy.cpu_side(rig.two + offset, 1), [11]);
+    }
+
+    #[test]
+    fn arch2_consuming_one_copy_leaves_the_second_dirty() {
+        let rig = arch2_setup(10_000_000);
+        let mut first = vec![0; BLOCK];
+        let mut second = vec![0; BLOCK];
+        let a = crate::shadow::Shadow::unbacked(rig.one as u64, first.as_mut_ptr(), BLOCK as u64, false);
+        let b = crate::shadow::Shadow::unbacked(rig.two as u64, second.as_mut_ptr(), BLOCK as u64, false);
+        a.update(rig.one, BLOCK);
+        b.update(rig.two, BLOCK);
+        // SAFETY: the write faults through the first view and updates the shared generation.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(5) };
+        assert_eq!(a.update(rig.one, BLOCK), KERNEL_PAGE);
+        assert_eq!(b.cpu_side(rig.two + 8, 1), [0]);
+        assert_eq!(b.update(rig.two, BLOCK), KERNEL_PAGE);
+        assert_eq!(b.cpu_side(rig.two + 8, 1), [5]);
+    }
+
+    #[test]
+    fn arch2_a_take_only_consumes_its_generation_snapshot() {
+        let rig = arch2_setup(10_000_000);
+        let consumer = std::sync::Arc::new(());
+        let range = (rig.two, rig.two + BLOCK);
+        let block = rig.two / BLOCK;
+        let first = backing::snapshot(&consumer, block, range, range).unwrap();
+        backing::consumed(&consumer, block, &first);
+        // A fault opens the part before the snapshot. A told write reports
+        // another store to that same part after the snapshot.
+        // SAFETY: these stores use the rig's mapped section.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(7) };
+        let taking = backing::snapshot(&consumer, block, range, range).unwrap();
+        assert_eq!(taking.dirty, 1);
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(9) };
+        wrote(rig.one + 8, 1);
+        backing::consumed(&consumer, block, &taking);
+        assert!(!backing::still_closed(block, &taking));
+        // Check the generations directly so exposure alone cannot make this pass.
+        let (written, taken) = backing::test_generations(&consumer, block, 0);
+        assert!(taken < written, "a take cannot consume a write reported after its snapshot");
+    }
+
+    #[test]
+    fn arch2_closing_a_part_publishes_the_last_unfaulted_store() {
+        let rig = arch2_setup(10_000_000);
+        let a = std::sync::Arc::new(());
+        let b = std::sync::Arc::new(());
+        let range = (rig.two, rig.two + BLOCK);
+        let block = rig.two / BLOCK;
+        for copy in [&a, &b] {
+            let first = backing::snapshot(copy, block, range, range).unwrap();
+            backing::consumed(copy, block, &first);
+        }
+        // SAFETY: the first store opens part 0; the second store uses that opening.
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(7) };
+        let taking = backing::snapshot(&a, block, range, range).unwrap();
+        backing::consumed(&a, block, &taking);
+        let taking = backing::snapshot(&b, block, range, range).unwrap();
+        unsafe { ((rig.one + 8) as *mut u8).write_volatile(9) };
+        REST_IN_TEST.with(|r| r.set(std::time::Duration::ZERO));
+        backing::consumed(&b, block, &taking);
+        let final_take = backing::snapshot(&a, block, range, range).unwrap();
+        assert!(!writable(rig.one), "all views closed");
+        assert_eq!(final_take.dirty, 1,
+            "closing must publish a generation both consumers still owe");
+        // SAFETY: the mapped alias still reads the bytes of the section.
+        assert_eq!(unsafe { ((rig.two + 8) as *const u8).read_volatile() }, 9);
+    }
+
+    /// The fault budget (refute B P1-5): with k=2 a block opens two parts
+    /// per-part, then the third distinct part-fault escalates to today's
+    /// whole-block open + WHOLE, the mask cleared atomically.
+    /// Plant: escalate without clearing the mask (or without the whole open) ->
+    /// the block is whole-writable with a partial mask, or still part-guarded.
+    #[test]
+    fn arch2_a_dense_block_escalates_to_whole() {
+        let rig = arch2_setup(50_000);
+        let one = rig.one;
+        let block = one / BLOCK;
+        // SAFETY: our guarded view; three distinct part faults.
+        unsafe { ((one + 8) as *mut u8).write_volatile(1) };
+        unsafe { ((one + KERNEL_PAGE + 8) as *mut u8).write_volatile(2) };
+        assert!(writable(one) && writable(one + KERNEL_PAGE), "two parts open per-part");
+        assert!(!writable(one + 2 * KERNEL_PAGE), "part 2 still read-only before the budget is spent");
+        unsafe { ((one + 2 * KERNEL_PAGE + 8) as *mut u8).write_volatile(3) };
+        assert!(writable(one + 2 * KERNEL_PAGE), "MUST FAIL: escalation did not open the faulted part's block whole");
+        assert!(writable(one + 15 * KERNEL_PAGE), "the whole block is writable after escalation");
+        let g = guards();
+        assert_eq!(backing::exposed_parts(&g, block), Some(WHOLE), "escalation leaves all parts open");
+        assert!(!g.protected.contains(block), "escalation is today's whole open (protected cleared)");
+        drop(g);
+        assert!(crate::arch2::test_count("escalations") >= 1, "the escalation is counted");
+    }
+
+    /// ARCH2-FIX-2 reachability (CONDUCTOR: every counter that can read zero needs
+    /// a positive control that fires on the real path): each TOLD writer class
+    /// increments its counter AT the write site when it whole-opens/masks a
+    /// guarded block. These are the writers the run's whole-open races come from
+    /// (file reads, DirectStorage/XMem pages, our copy-back/landing via
+    /// `copy_mapped -> kernel_will_write`, beside). Plant: drop a `note_writer`
+    /// call -> that class reads zero while the writer ran, a vacuous zero that
+    /// would mis-attribute the races. rest 0 so each whole open is re-armed
+    /// (protected) before the next writer, exactly as the refresh re-guards.
+    #[test]
+    fn arch2_writer_counters_fire_at_the_write_sites() {
+        let rig = arch2_setup(0);
+        let one = rig.one;
+        let mut bytes = vec![0; BLOCK];
+        let copy = crate::shadow::Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), BLOCK as u64, false);
+        copy.update(rig.two, BLOCK);
+        // FILE: a kernel file read whole-opens the guarded block before writing.
+        let kw = kernel_writing(one, 16);
+        assert!(crate::arch2::test_count("w_file") >= 1, "MUST FAIL: kernel_writing did not count the file writer");
+        drop(kw);
+        copy.update(rig.two, BLOCK);
+        copy.update(rig.two, BLOCK);
+        // OURS: our own write (the copy-back/landing path) whole-opens it.
+        writing(one, 16);
+        assert!(crate::arch2::test_count("w_ours") >= 1, "MUST FAIL: writing did not count our writer");
+        copy.update(rig.two, BLOCK);
+        copy.update(rig.two, BLOCK);
+        // PAGES: DirectStorage/XMem put bytes through our own view of the pages.
+        title_memory_written(one, 16, true);
+        assert!(crate::arch2::test_count("w_pages") >= 1, "MUST FAIL: the pages writer (title_memory_written) did not count");
+        copy.update(rig.two, BLOCK);
+        copy.update(rig.two, BLOCK);
+        // BESIDE: a store through our own never-guarded view masks the parts.
+        beside_parts(one / BLOCK, one, 8);
+        assert!(crate::arch2::test_count("w_beside") >= 1, "MUST FAIL: beside_parts did not count the beside writer");
+    }
+
+    /// P1-1 (GUARD-PARTS-REFUTE-A): a beside put straddling a 4 KiB part edge
+    /// masks EVERY part the range touches, on every view, not only the part of
+    /// `at`. Plant: mask only the first part -> the second part's bytes are
+    /// unreported.
+    #[test]
+    fn arch2_beside_masks_the_full_straddling_range() {
+        let rig = arch2_setup(0);
+        let (one, two) = (rig.one, rig.two);
+        let mut bytes = vec![0; BLOCK];
+        let copy = crate::shadow::Shadow::unbacked(two as u64, bytes.as_mut_ptr(), BLOCK as u64, false);
+        copy.update(two, BLOCK);
+        beside_parts(one / BLOCK, one + KERNEL_PAGE - 2, 4);
+        assert_eq!(copy.update(two, BLOCK), 2 * KERNEL_PAGE,
+            "a told store straddling a part marks both parts through either view");
+    }
+
+    #[test]
+    fn arch2_single_view_still_takes_only_the_faulted_part() {
+        let (section, one) = super::tests::one_view(BLOCK);
+        crate::arch2::test_on(Some(true));
+        REST_IN_TEST.with(|r| r.set(std::time::Duration::from_secs(10)));
+        let block = one / BLOCK;
+        {
+            let mut g = guards();
+            g.protected.remove(block);
+            g.clean.remove(block);
+            g.absent.remove(block);
+            g.aliased.remove(block);
+            g.open_parts.remove(&block);
+            g.arch2_whole.remove(block);
+            g.opened.remove(&block);
+            PROTECTED.clear(block);
+            PUBLISHED.clear(block);
+            SOLE.clear(block);
+            BESIDE.clear(block);
+        }
+        let taken = writes(one, one + BLOCK, true).expect("a view").0;
+        // SAFETY: this test owns the mapped section, armed by the first asking.
+        unsafe { ((one + 3 * KERNEL_PAGE + 8) as *mut u8).write_volatile(7) };
+        let _ = writes(one, one + BLOCK, true);
+        let parts = parts_written(&[(one / PAGE, taken)]);
+        unsafe { ((one + 3 * KERNEL_PAGE + 8) as *mut u8).write_volatile(9) };
+        let later = writes(one, one + BLOCK, true).expect("a view");
+        drop_views(section, &[one], BLOCK);
+        crate::arch2::test_on(None);
+        REST_IN_TEST.with(|r| r.set(std::time::Duration::ZERO));
+        assert_eq!(parts, vec![1u16 << 3]);
+        assert!(later.1.iter().any(|&(page, at)| page == block && at > taken));
+    }
+
+    /// Refute B P1-2: a reported-written block is NEVER noted with mask 0 (a
+    /// zero part note seeds all 16 and stamps none -> nothing re-read). A
+    /// whole-open block reports WHOLE. Plant: report the empty mask instead of
+    /// WHOLE -> a zero reaches the journal.
+    #[test]
+    fn arch2_a_whole_open_block_reports_whole_not_zero() {
+        let rig = arch2_setup(0);
+        let (one, two) = (rig.one, rig.two);
+        // SAFETY: our guarded view.
+        unsafe { ((one + 8) as *mut u8).write_volatile(7) };
+        let _ = guard(one, one + BLOCK);
+        // A kernel/our write opens the block whole (the mask cleared).
+        writing(one, BLOCK);
+        let _ = guard(one, one + BLOCK);
+        let masks = ARCH2_MASKS.with(|m| m.borrow().clone());
+        assert_eq!(masks, vec![WHOLE], "the whole opening reached the asking");
+    }
+
+
 }

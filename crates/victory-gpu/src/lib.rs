@@ -36,6 +36,9 @@ pub mod console;
 mod copykeep;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;
+/// ARCH-2: writer-aware 4 KiB guard parts (`VICTORY_ARCH2_PARTS`, off by
+/// default), its instrumentation and correctness canary.
+mod arch2;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod faultbook;
 #[cfg(windows)]

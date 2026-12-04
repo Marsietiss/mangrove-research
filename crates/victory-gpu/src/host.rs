@@ -11873,6 +11873,9 @@ impl Host {
         // and the ranges shaders write are per host copy, not per submission.
         let mut stage = crate::timeline::span("submit: the submission lock");
         let mut submitted = self.submitted.lock().unwrap_or_else(|e| e.into_inner());
+        // ARCH2-EPOCH: nothing of an earlier submission's preparing may stand
+        // open here (its refreshes ended it; this is the belt to that braces).
+        crate::watch::epoch::end();
         // What goes to the queue from here goes behind what was published
         // ([`split_send`]; unset, nothing ever is and this returns at once).
         if !publish {
@@ -12207,6 +12210,11 @@ impl Host {
             compare_stale_pieces();
         }
         crate::watch::ask_once_end();
+        // ARCH2-EPOCH: this submission's refreshes are done. No epoch is open
+        // from here to the next submission's preparing, so a take in between
+        // (the title may write there) reads title memory itself, never an
+        // earlier submission's snapshot.
+        crate::watch::epoch::end();
         lap.stage(crate::prepsplit::stage::FLUSH);
         #[cfg(feature = "diagnostics")]
         split.part(2);
@@ -16055,7 +16063,9 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
     if ask_first && !crate::texture::committed(dst, len) {
         return;
     }
+    let _backing_write = if title_dst && crate::arch2::on() { crate::watch::backing::writer(dst as usize, len) } else { None };
     if title_dst {
+        crate::arch2::trace(dst as usize, len, format_args!("copy_mapped into title"));
         // The kernel writes the destination: it must not be guarded, nor a page a lazy copy holds ahead (`crate::lazy`).
         crate::watch::kernel_will_write(dst as usize, len);
     }
@@ -16280,6 +16290,7 @@ pub(crate) fn write_mapped(dst: *mut u8, src: *const u8, len: usize) {
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // (The kernel's write would fail on a page ahead: `crate::lazy`.)
     crate::lazy::land_range(dst as usize, len, crate::lazy::Who::WriteMapped);
+    crate::arch2::trace(dst as usize, len, format_args!("write_mapped (shader results put back)"));
     let direct = direct_writes();
     let since = crate::watch::changes();
     let write = |at: usize, n: usize| {

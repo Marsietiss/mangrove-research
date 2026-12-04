@@ -461,7 +461,11 @@ fn runs_of(kinds: &[Kind], kind: Kind) -> Vec<(usize, usize)> {
     out
 }
 
+#[track_caller]
 fn protect(at: usize, len: usize, protection: u32) -> bool {
+    if crate::arch2::traced(at, len) {
+        crate::arch2::trace(at, len, format_args!("lazy protect {protection:#x}"));
+    }
     let mut old = 0;
     // SAFETY: pages of a lazy copy's title memory, private memory of the
     // title's whose protection is ours to change (see the file).
@@ -566,6 +570,9 @@ impl Lander {
                 }
             }
             for (k0, k1) in runs_of(kinds, Kind::Dropped) {
+                if crate::arch2::on() && crate::watch::guarded_any((first + k0) * PAGE, (k1 - k0) * PAGE) {
+                    crate::arch2::note_lazy_rw(1, (k1 - k0) as u64);
+                }
                 protect((first + k0) * PAGE, (k1 - k0) * PAGE, PAGE_READWRITE);
                 (k0..k1).for_each(|k| s.clear(first + k - s.first));
                 slot.ahead.fetch_sub(k1 - k0, Ordering::Release);
@@ -667,7 +674,13 @@ fn land_ahead(slot: &Slot, s: &State, range: std::ops::Range<usize>, put: bool) 
         }
         let (at, len) = ((s.first + i) * PAGE, (j - i) * PAGE);
         // Memory that is gone has nothing to take; the bits go either way.
+        // ARCH2-LAZY witness (count only): read-write over a block the watch
+        // holds read-only, behind its back. Looked at before the change.
+        let behind = crate::arch2::on() && crate::watch::guarded_any(at, len);
         if protect(at, len, PAGE_READWRITE) && put {
+            if behind {
+                crate::arch2::note_lazy_rw(0, (len / PAGE) as u64);
+            }
             // SAFETY: title memory made writable here; the copy's CPU side
             // holds its bytes at the same offset. A fault in it fails the
             // copy (this thread is [`INSIDE`]: `crate::watch` takes it).

@@ -42,7 +42,7 @@
 //!   `VirtualProtect` fail with error 87), nor unmap a view in it. Pages
 //!   outside the opened part are free to change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -377,6 +377,8 @@ struct Views {
     pages: BTreeMap<(usize, u64), Vec<usize>>,
     /// Of those, how many are shown more than once.
     pages_twice: usize,
+    /// Virtual block numbers of shared pages for the enabled ARCH-2 path.
+    arch2_shared: BTreeSet<usize>,
     /// Sections by handle: bytes, and whether made committed.
     sections: Vec<(usize, u64, bool)>,
     /// Our own view of a whole section, by its handle (0: the host gave
@@ -390,6 +392,7 @@ static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
     views: BTreeMap::new(),
     pages: BTreeMap::new(),
     pages_twice: 0,
+    arch2_shared: BTreeSet::new(),
     sections: Vec::new(),
     whole: Vec::new(),
 });
@@ -442,15 +445,29 @@ pub fn title_memory_section_gone(section: usize) {
 /// The runtime mapped `[at, at + len)` as a view of `section` from
 /// `offset` on. Call after [`crate::title_memory_remapped`] of the range.
 pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
+    let arch2 = crate::arch2::on();
+    let mut shared = false;
     {
         let mut v = views_mut();
         v.views.insert(at, (len, section, offset));
         for k in 0..len.div_ceil(K64) {
+            let address = at + k * K64;
             let shown = v.pages.entry((section, offset + (k * K64) as u64)).or_default();
-            shown.push(at + k * K64);
+            shown.push(address);
             let twice = shown.len() == 2;
+            if arch2 && shown.len() >= 2 {
+                shared = true;
+                let first = shown[0] / K64;
+                if twice {
+                    v.arch2_shared.insert(first);
+                }
+                v.arch2_shared.insert(address / K64);
+            }
             v.pages_twice += usize::from(twice);
         }
+    }
+    if shared {
+        crate::watch::backing::mapped(section, offset, len);
     }
     // This view is writable from now on: a guard over the same bytes at
     // another view must look at them again, and the pages are noted written
@@ -487,10 +504,17 @@ pub(crate) fn views_gone(at: usize, len: usize) {
                 let before = pages.len();
                 pages.retain(|&shown| shown != page);
                 let after = pages.len();
+                let single = (after == 1).then(|| pages[0] / K64);
                 if after == 0 {
                     v.pages.remove(&key);
                 }
                 v.pages_twice = v.pages_twice.saturating_sub(usize::from(before >= 2 && after < 2));
+                if !v.arch2_shared.is_empty() {
+                    v.arch2_shared.remove(&(page / K64));
+                    if let Some(single) = single {
+                        v.arch2_shared.remove(&single);
+                    }
+                }
             }
         }
     }
@@ -526,6 +550,8 @@ pub(crate) fn has_alias(start: usize, end: usize) -> bool {
 /// addresses too, in address order, each with those; not the ones it shows
 /// in very many views (`crate::watch::MANY_VIEWS`).
 pub(crate) fn shown_elsewhere(start: usize, end: usize) -> Vec<(usize, Vec<usize>)> {
+    let profile = crate::arch2::on();
+    let _time = profile.then(|| crate::arch2::Timed::new(crate::arch2::Cost::Alias));
     let v = views();
     let mut out = Vec::new();
     if start >= end || v.pages_twice == 0 {
@@ -543,12 +569,17 @@ pub(crate) fn shown_elsewhere(start: usize, end: usize) -> Vec<(usize, Vec<usize
             }
         }
     }
+    if profile {
+        crate::arch2::count(crate::arch2::Cost::Views, out.iter().map(|(_, others)| 1 + others.len() as u64).sum());
+    }
     out
 }
 
 /// The address of the 64 KiB page shown at `page` in every title view that
 /// shows it, `page`'s own address included; empty if `page` is not a view.
 pub(crate) fn pages_of(page: usize) -> Vec<usize> {
+    let profile = crate::arch2::on();
+    let _time = profile.then(|| crate::arch2::Timed::new(crate::arch2::Cost::Alias));
     let v = views();
     let Some((&base, &(bytes, section, offset))) = v.views.range(..=page).next_back() else {
         return Vec::new();
@@ -557,7 +588,41 @@ pub(crate) fn pages_of(page: usize) -> Vec<usize> {
     if within >= bytes || !within.is_multiple_of(K64) {
         return Vec::new();
     }
-    v.pages.get(&(section, offset + within as u64)).cloned().unwrap_or_default()
+    let shown = v.pages.get(&(section, offset + within as u64)).cloned().unwrap_or_default();
+    if profile {
+        crate::arch2::count(crate::arch2::Cost::Views, shown.len() as u64);
+    }
+    shown
+}
+
+/// Shared physical blocks intersecting a refresh, in virtual address order.
+pub(crate) fn shared_blocks(first: usize, last: usize) -> Vec<usize> {
+    crate::arch2::note_view_lookup();
+    views().arch2_shared.range(first..last).copied().collect()
+}
+
+pub(crate) fn has_shared_block(first: usize, last: usize) -> bool {
+    crate::arch2::note_view_lookup();
+    views().arch2_shared.range(first..last).next().is_some()
+}
+
+/// ARCH-2 declines a physical page above the existing guard view cap.
+/// Check the count before cloning any view addresses.
+pub(crate) fn arch2_views(block: usize) -> Option<((usize, u64), Option<Vec<usize>>)> {
+    crate::arch2::note_view_lookup();
+    let at = block * K64;
+    let v = views();
+    if !v.arch2_shared.contains(&block) {
+        return None;
+    }
+    let (&base, &(bytes, section, offset)) = v.views.range(..=at).next_back()?;
+    let within = at - base;
+    if within >= bytes || !within.is_multiple_of(K64) {
+        return None;
+    }
+    let key = (section, offset + within as u64);
+    let shown = v.pages.get(&key)?;
+    Some((key, (shown.len() <= crate::watch::MANY_VIEWS).then(|| shown.clone())))
 }
 
 /// The title views that show any of the physical bytes `[offset, offset +
