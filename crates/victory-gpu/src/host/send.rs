@@ -384,7 +384,7 @@ fn prompt_send(
     device: &ID3D12Device,
     queue: &ID3D12CommandQueue,
     gear: &mut PromptGear,
-    runs: &[PromptRun],
+    runs: &mut [PromptRun],
 ) -> bool {
     let Some(index) = gear.free_slot(device) else {
         return false;
@@ -395,7 +395,11 @@ fn prompt_send(
     // read-only until its fence value (`value`). One lease per section handle
     // covering the span its runs read; a break fails the whole batch's canary
     // samples. Acquired before ExecuteCommandLists, so the lease covers the
-    // record -> GPU-read interval. Off: no lease, the old unjudged canary.
+    // record -> GPU-read interval; the judged samples are staged again from
+    // the section's bytes once it is held (ARCH1-LEASE-LOOKUP B(iii): the
+    // layout's mirror copy was taken before the lease, so a title store in
+    // between diverged with no lease stall). Off: no lease, the old unjudged
+    // canary.
     let samples = runs.iter().filter(|r| r.section && r.sample.is_some()).count() as u64;
     let mut lease_ids: Vec<u64> = Vec::new();
     if crate::shadow::arch1_lease::enabled() {
@@ -406,7 +410,12 @@ fn prompt_send(
             e.1 = e.1.max(run.from + run.len);
         }
         for (handle, (from, to)) in spans {
-            let id = crate::shadow::arch1_lease::acquire(handle, from, to - from, Some(value), samples);
+            let mut stage: Vec<(u64, u64, &mut Option<Vec<u8>>)> = runs
+                .iter_mut()
+                .filter(|r| r.section && r.handle == handle)
+                .map(|r| (r.from, r.len, &mut r.sample))
+                .collect();
+            let id = crate::shadow::arch1_lease::acquire_staged(handle, from, to - from, Some(value), samples, &mut stage);
             if id != 0 {
                 lease_ids.push(id);
             }
@@ -419,7 +428,7 @@ fn prompt_send(
             let slot = &mut gear.slots[index];
             slot.allocator.Reset()?;
             slot.list.Reset(&slot.allocator, None)?;
-            for run in runs {
+            for run in runs.iter() {
                 slot.list.CopyBufferRegion(&run.dest, run.at, &run.src, run.from, run.len);
             }
             slot.list.Close()?;
@@ -662,7 +671,7 @@ fn canary_back(device: &ID3D12Device, gear: &mut PromptGear, total: u64) -> Opti
 
 /// Records and sends a submission's direct runs at once (`VICTORY_L0_PROMPT`).
 /// `false`: they stay in the deferred list (the caller counts the fallback).
-fn prompt_submit(host: &Host, runs: &[PromptRun]) -> bool {
+fn prompt_submit(host: &Host, runs: &mut [PromptRun]) -> bool {
     let mut guard = PROMPT.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_none() {
         // SAFETY: plain object creation.
@@ -1021,8 +1030,8 @@ impl Own {
         let dest = D3D12_RESOURCE_STATE_COPY_DEST;
         // `VICTORY_L0_PROMPT`: the direct runs go in a list of their own,
         // sent at once ahead of this one; this list must not copy them again.
-        let (prompt, took) = self.prompt_runs(dirty);
-        let took = if !prompt.is_empty() && prompt_submit(host, &prompt) {
+        let (mut prompt, took) = self.prompt_runs(dirty);
+        let took = if !prompt.is_empty() && prompt_submit(host, &mut prompt) {
             took
         } else {
             if !prompt.is_empty() {
@@ -1416,11 +1425,11 @@ mod tests {
             )
         };
         let mut gear = super::PromptGear { fence: fence.clone(), slots: Vec::new(), value: 0, event, readback: None };
-        let runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false, handle: 0 }];
+        let mut runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false, handle: 0 }];
         let counted = crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
             .load(std::sync::atomic::Ordering::Relaxed);
         let before = gear.value;
-        assert!(super::prompt_send(&device, &queue, &mut gear, &runs), "the prompt list is sent");
+        assert!(super::prompt_send(&device, &queue, &mut gear, &mut runs), "the prompt list is sent");
         let value = gear.value;
         assert!(value > before, "the fence value counts the list");
         assert!(

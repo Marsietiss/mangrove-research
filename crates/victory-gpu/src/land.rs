@@ -714,6 +714,10 @@ unsafe fn piece_at(
     let Some(end) = parts.last().map(|p| p.1) else {
         return 0;
     };
+    // ARCH-1 B1-LEASE: a landing through our own view of the pages changes
+    // the bytes behind every title view with no protection to stop it: wait
+    // for the read leases over them first (bounded), before any mapping hold.
+    crate::shadow::arch1_lease::host_write(title, end);
     // `stretch_route` L: what lands, before anything is put.
     if !copy.is_null() && crate::stretchroute::on() {
         // SAFETY: the caller's: `now` and `held` are ours over the parts, and

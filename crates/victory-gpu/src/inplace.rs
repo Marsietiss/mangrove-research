@@ -456,6 +456,10 @@ pub fn title_memory_view(at: usize, len: usize, section: usize, offset: u64) {
     // another view must look at them again, and the pages are noted written
     // there (`crate::watch`).
     crate::watch::views_mapped(section, offset, len);
+    // ARCH-1 B1-LEASE: a page of it a read lease holds is protected here too
+    // (after the watch's opening above), and a lease's note of the mapping
+    // that was at these addresses before is forgotten.
+    crate::shadow::arch1_lease::view_mapped(at, len, section, offset);
 }
 
 /// What `[at, at + len)` showed is gone ([`crate::title_memory_remapped`]):
@@ -766,6 +770,36 @@ pub(crate) fn beside(at: usize, len: usize) -> Option<usize> {
         }
     };
     (base != 0).then(|| base + offset as usize)
+}
+
+/// Our own whole view of `section` ([`beside`]'s, made when first asked for
+/// and kept until the section goes) and the section's bytes; `None` if the
+/// section is unknown or cannot be mapped. ARCH-1 B1-LEASE stages its judged
+/// canary samples through it (the physical bytes the GPU reads).
+pub(crate) fn section_whole(section: usize) -> Option<(usize, u64)> {
+    {
+        let v = views();
+        let bytes = v.sections.iter().find(|s| s.0 == section)?.1;
+        if let Some(w) = v.whole.iter().find(|w| w.0 == section) {
+            return (w.1 != 0).then_some((w.1, bytes));
+        }
+    }
+    let mut v = views_mut();
+    let bytes = v.sections.iter().find(|s| s.0 == section)?.1;
+    let base = match v.whole.iter().find(|w| w.0 == section) {
+        Some(w) => w.1,
+        None => {
+            // SAFETY: the whole of a section the runtime made and still knows,
+            // so its handle is open.
+            let base = unsafe { mem::MapViewOfFile(section as _, mem::FILE_MAP_WRITE, 0, 0, bytes as usize) }.Value as usize;
+            if base == 0 {
+                tracing::warn!(error = %std::io::Error::last_os_error(), "no view of the title's pages beside its own");
+            }
+            v.whole.push((section, base));
+            base
+        }
+    };
+    (base != 0).then_some((base, bytes))
 }
 
 /// Our own address of the 64 KiB page the title sees at `page` ([`beside`]),

@@ -390,9 +390,10 @@ pub(crate) fn say(frames: f64) {
     }
     let issued_runs = ISSUED_RUNS.swap(0, Relaxed);
     let (stalls, lease_ms, broken, judged, judged_div, failed, orphans) = super::arch1_lease::stats();
+    let (bypassed, views_added, host_waits, watch_held) = super::arch1_lease::lookup_stats();
     let unleased = if super::arch1_lease::on() { 0 } else { issued_runs };
     tracing::info!(
-        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} working_set_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls={stalls} lease_ms={lease_ms:.3} broken_leases={broken} unleased_reads={unleased} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={} judged_samples={judged} judged_divergences={judged_div} failed_samples={failed} orphan_protections={orphans}",
+        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} working_set_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls={stalls} lease_ms={lease_ms:.3} broken_leases={broken} unleased_reads={unleased} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={} judged_samples={judged} judged_divergences={judged_div} failed_samples={failed} orphan_protections={orphans} bypassed_leases={bypassed} lease_views_added={views_added} host_write_waits={host_waits} watch_opens_held={watch_held}",
         OPENED.load(Relaxed), mib(heap_bytes), queried.then(|| mib(memory.PagefileUsage as u64)),
         queried.then(|| mib(memory.WorkingSetSize as u64)),
         queried.then(|| mib(memory.PrivateUsage as u64)), per_frame(ISSUED_BYTES.swap(0, Relaxed)),

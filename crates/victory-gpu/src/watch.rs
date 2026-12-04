@@ -3406,6 +3406,17 @@ pub(crate) fn lease_block_guarded(block: usize) -> bool {
     PROTECTED.any(block, block + 1)
 }
 
+/// Tests: the write watch opens `block` (`unguard`, under the guards' lock),
+/// as a view mapped elsewhere or a kernel write would.
+#[cfg(test)]
+pub(crate) fn lease_test_unguard(block: usize) {
+    let mut g = {
+        let _vp = lock_vp_all();
+        guards()
+    };
+    unguard(&mut g, &[block]);
+}
+
 /// Tests: mark a block guarded (the write watch wants it read-only) so the lease
 /// restore's composition with the guards can be exercised, and clear it after.
 #[cfg(test)]
@@ -6397,16 +6408,22 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
         let began = timed.then(std::time::Instant::now);
         #[cfg(test)]
         slow_open_in_test(block);
+        // ARCH-1 B1-LEASE: a page a read lease holds stays read-only until the
+        // lease's last release, which then makes it read-write (the notes
+        // above are the watch's own and change as before).
+        let leased = crate::shadow::arch1_lease::watch_opens_held(block * BLOCK);
         // SAFETY: a block we made read-only.
         unsafe {
-            if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 {
-                if !crate::lazy::guardable(block * BLOCK, old) {
-                    // Not what we left there: the address is other memory's
-                    // (code's, say), which keeps its protection.
-                    VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
+            if !leased {
+                if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 {
+                    if !crate::lazy::guardable(block * BLOCK, old) {
+                        // Not what we left there: the address is other memory's
+                        // (code's, say), which keeps its protection.
+                        VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
+                    }
+                } else if small_map_open() {
+                    open_small_map(block);
                 }
-            } else if small_map_open() {
-                open_small_map(block);
             }
             crate::lazy::keep_ahead(block * BLOCK, BLOCK);
         }
@@ -6425,6 +6442,9 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
 /// The runtime calls it (as `kernel_will_write`) before the title's kernel
 /// reads into its own memory.
 pub fn writing(at: usize, len: usize) {
+    // ARCH-1 B1-LEASE: our write must not change bytes a GPU read is leased
+    // over: wait for the leases holding its pages (bounded) first.
+    crate::shadow::arch1_lease::host_write(at, len);
     let _urgent = urgent_guards();
     // The length is the title's (`fread`'s size times count, saturated).
     let last = at.saturating_add(len).div_ceil(BLOCK);
@@ -7626,15 +7646,17 @@ pub(crate) fn install() {
         BESIDE_COLD.store(crate::titlewrite::on_at_launch(), std::sync::atomic::Ordering::Relaxed);
         // (Read the environment here, not first inside the handler.)
         crate::wtaudit::on();
+        AddVectoredExceptionHandler(1, Some(on_write));
         // ARCH-1 B1-LEASE: the read-lease handler goes AHEAD of the write-watch
-        // handler (both at position 1, this one added first), so a store into a
-        // leased page waits for the lease's fence and releases it BEFORE the
-        // guard handler sees the fault. It chains (CONTINUE_SEARCH), never
-        // replaces the guard handler.
+        // handler. Position 1 puts a handler at the HEAD of the list, so it is
+        // added AFTER the guard handler (ARCH1-LEASE-LOOKUP: added first, it
+        // ran second, and the guard handler opened or stored beside a leased
+        // guarded page with no wait). A store into a leased page waits for
+        // the lease's fence and releases it BEFORE the guard handler sees the
+        // fault; a guarded page is then chained (CONTINUE_SEARCH) to it.
         if crate::shadow::arch1_lease::enabled() {
             crate::shadow::arch1_lease::install_handler();
         }
-        AddVectoredExceptionHandler(1, Some(on_write));
     });
 }
 
