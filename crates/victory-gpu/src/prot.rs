@@ -34,7 +34,12 @@ use windows_sys::Win32::System::Memory::{
 
 /// The pages this module keys on.
 pub(crate) const PAGE: usize = 4096;
-const STRIPES: usize = 64;
+/// Lock stripes, by 64 KiB group. ARBITER-COST (run 20261204-111227): with 64,
+/// groups 4 MiB apart shared a lock and ~20 threads queued on 64 locks (wait
+/// 946 ms summed a frame for 824 ms held); 1024 keeps every transition under
+/// its page's lock (the protection change and the record together) and only
+/// cuts the false sharing.
+const STRIPES: usize = 1024;
 /// A touched page is remembered (its base) while it has no hold so `self_check`
 /// and `sweep` can prove it went back; past this many, empty entries go.
 const MOST_EMPTY: usize = 1 << 16;
@@ -660,6 +665,72 @@ pub(crate) fn settle(at: usize) -> Settle {
     }
 }
 
+/// A write fault's LAST look before it is given up (an access violation):
+/// the decision and, for the arbiter's own leftover, its repair, made under
+/// the page's lock with the system's answer read inside it, so no hold or drop
+/// of ours can slip between the look and the decision (PROT-OWNER-1 rule 6:
+/// one decision, one place). Crashes 20261204-104642 and -105414: the write
+/// watch gave up on a read-only section-view page from separate looks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LastLook {
+    /// Writable now: retry the store.
+    Writable,
+    /// A lease holds it: re-dispatch (the lease handler waits).
+    Leased,
+    /// Guard holds only: the write watch decides (it may hold a stale one).
+    Guarded,
+    /// Ours, no hold left, read-only over a writable base, a mapped view's
+    /// page: given back now (counted `leftover`); retry.
+    Repaired,
+    /// Read-only, and nothing of ours explains it: not ours to touch.
+    Foreign,
+    /// Not committed.
+    NotMapped,
+}
+
+/// Leftovers repaired by [`last_look`] (since the start; never swapped).
+static LEFTOVER: AtomicU64 = AtomicU64::new(0);
+
+/// Leftover read-only pages [`last_look`] gave back, since the start.
+pub(crate) fn leftovers() -> u64 {
+    LEFTOVER.load(Relaxed)
+}
+
+pub(crate) fn last_look(at: usize) -> LastLook {
+    use windows_sys::Win32::System::Memory::{MEM_MAPPED, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_WRITECOPY};
+    let page = at / PAGE;
+    let mut map = stripe(page);
+    QUERY_BY[Q_OTHER].fetch_add(1, Relaxed);
+    // SAFETY: plain data filled by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery((page * PAGE) as *const _, &mut info, std::mem::size_of_val(&info)) };
+    QUERY_N.fetch_add(1, Relaxed);
+    if n == 0 || info.State != MEM_COMMIT {
+        return LastLook::NotMapped;
+    }
+    if matches!(info.Protect & 0xff, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) {
+        return LastLook::Writable;
+    }
+    let Some(entry) = map.get_mut(&page) else { return LastLook::Foreign };
+    if entry.holds.iter().any(|(k, _)| *k == Kind::Lease) {
+        return LastLook::Leased;
+    }
+    if !entry.holds.is_empty() {
+        return LastLook::Guarded;
+    }
+    // No hold of ours stands. Repaired only where nothing else of ours can
+    // own a read-only: a mapped view (lazy windows are private memory),
+    // read-only exactly, our records not marked changed by another owner, and
+    // a writable base (a read-only base is the title's own).
+    if info.Type == MEM_MAPPED && info.Protect == PAGE_READONLY && !entry.unknown && entry.base != PAGE_READONLY && set(page, entry.base) {
+        LEFTOVER.fetch_add(1, Relaxed);
+        TO_BASE.fetch_add(1, Relaxed);
+        return LastLook::Repaired;
+    }
+    LastLook::Foreign
+}
+
 /// Who holds the page at `at` now.
 pub(crate) fn holds_on(at: usize) -> Vec<(Kind, u64)> {
     let page = at / PAGE;
@@ -1138,5 +1209,71 @@ mod tests {
         let bad = self_check();
         assert!(bad.contains(&(at / PAGE)));
         assert_eq!(protect(at), PAGE_READWRITE, "the sweep gives the page back");
+    }
+
+    /// A mapped view's page (the section views the lease and the watch guard
+    /// are `MEM_MAPPED`; lazy windows are private memory).
+    fn mapped_page() -> usize {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MapViewOfFile, SEC_COMMIT};
+        // SAFETY: a pagefile section of our own, one page, mapped writable.
+        unsafe {
+            let h = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), RW | SEC_COMMIT, 0, PAGE as u32, std::ptr::null());
+            assert!(!h.is_null());
+            let v = MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, PAGE);
+            assert!(!v.Value.is_null());
+            v.Value as usize
+        }
+    }
+
+    /// LAST LOOK (crashes 20261204-104642/-105414): a page of ours with no hold
+    /// left read-only is given back by the fault's last look instead of the
+    /// store being given up; a page we never held, a leased one, one an outside
+    /// owner changed (`touched`) and private memory are not. MUST FAIL if the
+    /// leftover were answered `Foreign` (the access violation) or a foreign
+    /// page repaired.
+    #[test]
+    fn the_last_look_repairs_only_our_own_leftover_read_only() {
+        let mut old = 0;
+        // Ours: held and dropped, then read-only behind our back.
+        let ours = mapped_page();
+        let (h, _) = hold(ours, PAGE, Kind::Lease, 41);
+        drop_holds(&h);
+        // SAFETY: our own page.
+        unsafe { VirtualProtect(ours as *const _, PAGE, PAGE_READONLY, &mut old) };
+        let before = leftovers();
+        assert_eq!(last_look(ours + 8), LastLook::Repaired, "MUST FAIL if our leftover were given up");
+        assert_eq!(protect(ours), PAGE_READWRITE);
+        assert_eq!(leftovers(), before + 1, "counted");
+        assert_eq!(last_look(ours), LastLook::Writable);
+        // Never held: foreign, left as it is.
+        let never = mapped_page();
+        // SAFETY: our own page.
+        unsafe { VirtualProtect(never as *const _, PAGE, PAGE_READONLY, &mut old) };
+        assert_eq!(last_look(never), LastLook::Foreign, "MUST FAIL if a page we never held were repaired");
+        assert_eq!(protect(never), PAGE_READONLY);
+        // Leased: the lease handler waits; nothing is changed.
+        let (l, _) = hold(ours, PAGE, Kind::Lease, 42);
+        assert_eq!(last_look(ours), LastLook::Leased);
+        assert_eq!(protect(ours), PAGE_READONLY);
+        drop_holds(&l);
+        // Guarded only: the write watch's to decide.
+        let (g, _) = hold(ours, PAGE, Kind::Guard, 43);
+        assert_eq!(last_look(ours), LastLook::Guarded);
+        drop_holds(&g);
+        // Changed by another owner since we looked: not trusted, not repaired.
+        // SAFETY: our own page.
+        unsafe { VirtualProtect(ours as *const _, PAGE, PAGE_READONLY, &mut old) };
+        touched(ours, PAGE);
+        assert_eq!(last_look(ours), LastLook::Foreign, "MUST FAIL if an outside owner's read-only were repaired");
+        assert_eq!(protect(ours), PAGE_READONLY);
+        // Private memory (a lazy window's kind): never repaired here.
+        let private = pages(1);
+        let (h, _) = hold(private, PAGE, Kind::Lease, 44);
+        drop_holds(&h);
+        // SAFETY: our own page.
+        unsafe { VirtualProtect(private as *const _, PAGE, PAGE_READONLY, &mut old) };
+        assert_eq!(last_look(private), LastLook::Foreign);
+        assert_eq!(protect(private), PAGE_READONLY);
     }
 }

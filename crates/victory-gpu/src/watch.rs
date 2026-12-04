@@ -7725,6 +7725,9 @@ pub(crate) fn install() {
             }
             None if came_back(at, true) => EXCEPTION_CONTINUE_EXECUTION,
             None => {
+                if last_look(at) {
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
                 gave_up_note(at);
                 EXCEPTION_CONTINUE_SEARCH
             }
@@ -7749,6 +7752,66 @@ pub(crate) fn install() {
         }
     });
 }
+
+/// PROT-OWNER LAST LOOK, instead of giving a store up (an access violation):
+/// the arbiter's one locked look ([`crate::prot::last_look`]). Writable or
+/// leased now -> retried (the lease handler waits); the arbiter's own leftover
+/// read-only -> given back by the look, retried; guard holds the watch no
+/// longer counts as guarded (not `PROTECTED`, not being armed or opened) ->
+/// a stale guard hold, dropped under the guards' lock, retried. Foreign or
+/// not mapped -> given up as before. Counted per outcome since the start
+/// ([`LAST_LOOK`]: writable, leased, repaired, stale guard, given up).
+/// Crashes 20261204-104642 and -105414 gave up on a page a lease took right
+/// after the watch's earlier look.
+pub(crate) fn last_look(at: usize) -> bool {
+    use crate::prot::LastLook;
+    use std::sync::atomic::Ordering::Relaxed;
+    let block = at / BLOCK;
+    for _ in 0..4 {
+        match crate::prot::last_look(at) {
+            LastLook::Writable => {
+                LAST_LOOK[0].fetch_add(1, Relaxed);
+                return true;
+            }
+            LastLook::Leased => {
+                LAST_LOOK[1].fetch_add(1, Relaxed);
+                REDISPATCHED.fetch_add(1, Relaxed);
+                return true;
+            }
+            LastLook::Repaired => {
+                LAST_LOOK[2].fetch_add(1, Relaxed);
+                return true;
+            }
+            LastLook::Guarded => {
+                let g = {
+                    let _vp = lock_vp_all();
+                    guards()
+                };
+                let watched = PROTECTED.any(block, block + 1)
+                    || ARMING.any(block, block + 1)
+                    || OPENING.any(block, block + 1)
+                    || g.arming.contains(block)
+                    || g.protected.contains(block);
+                if watched {
+                    // The watch's own guard: its opening above runs again.
+                    drop(g);
+                    continue;
+                }
+                let _ = guard_open(block);
+                drop(g);
+                LAST_LOOK[3].fetch_add(1, Relaxed);
+                return true;
+            }
+            LastLook::Foreign | LastLook::NotMapped => break,
+        }
+    }
+    LAST_LOOK[4].fetch_add(1, Relaxed);
+    false
+}
+
+/// [`last_look`]'s outcomes since the start: writable, leased (re-dispatched),
+/// leftover repaired, stale guard dropped, given up.
+pub(crate) static LAST_LOOK: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
 /// PROT-OWNER: stores the write watch handed back to the lease handler (the
 /// page leased after the lease handler passed the fault on). Since the start.

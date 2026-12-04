@@ -1867,6 +1867,37 @@ mod tests {
         reset();
     }
 
+    /// LAST LOOK (crashes 20261204-104642/-105414): the write watch's last
+    /// look before giving a store up. A guard hold on a block the watch no
+    /// longer counts as guarded (not protected, armed or opening) is stale: it
+    /// is dropped and the store retried. A guard the watch still counts is
+    /// kept. MUST FAIL if the stale hold were given up (the access violation)
+    /// or a counted guard dropped.
+    #[test]
+    fn the_watchs_last_look_drops_only_a_guard_hold_it_no_longer_counts() {
+        reset();
+        let views = Views::new();
+        let block = views.second / BLOCK;
+        let addr = views.second + 32;
+        // Counted by the watch: kept, the store is not taken from the watch.
+        crate::watch::lease_test_guard(block, true);
+        let _ = crate::prot::hold(views.second, crate::prot::PAGE, crate::prot::Kind::Guard, 5);
+        assert!(!crate::watch::last_look(addr), "MUST FAIL if a guard the watch counts were dropped");
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY);
+        // No longer counted: stale, dropped, retried.
+        crate::watch::lease_test_guard(block, false);
+        let stale = crate::watch::LAST_LOOK[3].load(Relaxed);
+        assert!(crate::watch::last_look(addr), "MUST FAIL if a stale guard hold were given up");
+        assert_eq!(protect_of(views.second), mem::PAGE_READWRITE);
+        assert_eq!(crate::watch::LAST_LOOK[3].load(Relaxed), stale + 1, "counted");
+        // Leased: re-dispatched to the lease handler, nothing changed.
+        let (l, _) = crate::prot::hold(views.second, crate::prot::PAGE, crate::prot::Kind::Lease, 6);
+        assert!(crate::watch::last_look(addr));
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY, "a lease's read-only stays");
+        crate::prot::drop_holds(&l);
+        reset();
+    }
+
     /// PROT-OWNER: a page read-only with no hold of the arbiter is another
     /// owner's, and is LEFT AS IT IS (the title's legitimate read-only pages
     /// must stay protected). A page a guard holds is the write watch's. Neither
