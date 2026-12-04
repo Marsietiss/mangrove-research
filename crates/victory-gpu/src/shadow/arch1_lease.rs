@@ -1095,8 +1095,32 @@ pub(crate) fn host_write(at: usize, len: usize) {
     if len == 0 || ACTIVE.load(Relaxed) == 0 {
         return;
     }
-    let from = at & !(K64 as usize - 1);
     let to = at.saturating_add(len);
+    if crate::prot::lazy_level() >= 1 {
+        // PROT-LAZY-2 (review P2, older than PROT-LAZY): every 4 KiB page of
+        // the write that an entry covers, not each entry's first page: a lease
+        // holding only later sub-pages of its view page was not waited for
+        // (`fault` returns at once unless its page has a lease hold), and an
+        // entry starting below the write's 64 KiB page was missed.
+        let sub = crate::prot::PAGE;
+        let lo = at.saturating_sub(K64 as usize - 1);
+        let mut pages: Vec<usize> = Vec::new();
+        for (_, p) in table().prot.range(lo..to) {
+            let (a, b) = (p.addr.max(at) / sub * sub, (p.addr + p.len).min(to));
+            pages.extend((a..b).step_by(sub));
+        }
+        pages.sort_unstable();
+        pages.dedup();
+        if pages.is_empty() {
+            return;
+        }
+        HOST_WAITS.fetch_add(1, Relaxed);
+        for page in pages {
+            fault(page);
+        }
+        return;
+    }
+    let from = at & !(K64 as usize - 1);
     let pages: Vec<usize> = table().prot.range(from..to).map(|(&a, _)| a).collect();
     if pages.is_empty() {
         return;
@@ -1564,12 +1588,24 @@ pub(crate) fn lookup_stats() -> (u64, u64, u64, u64) {
     )
 }
 
-/// Per-frame release/fault leak counters for the ARCH1 SECTION line: (pages
-/// made writable instead of restored read-only, failed protection changes kept
-/// owned, read-only write faults nothing claimed). Swapped (reset) each call.
+/// Per-frame release/fault leak counters for the ARCH1 SECTION line, in this
+/// order: (read-only write faults nothing claimed = `unclaimed_ro`, bases that
+/// were read-only = `base_ro`, sweep restorations = `swept`). Swapped (reset)
+/// each call. (Review P1-F: the old doc and the line's destructuring named
+/// them lost_ro / restore_failed / unclaimed_ro, so the real unclaimed count
+/// printed as lost_ro and unclaimed_ro was the sweep's, always 0.)
 pub(crate) fn leak_stats() -> (u64, u64, u64) {
     let prot = crate::prot::stats();
     (UNCLAIMED_RO.swap(0, Relaxed), prot.4, prot.5)
+}
+
+/// The ARCH1 SECTION line's leak fields, each from its own slot of
+/// [`leak_stats`] (review P1-F: the line destructured them in the wrong order,
+/// so the real unclaimed count printed as `lost_ro` and `unclaimed_ro` was the
+/// sweep's, always 0 in production). Swaps the counters.
+pub(crate) fn leak_fields() -> String {
+    let (unclaimed_ro, base_ro, swept) = leak_stats();
+    format!("unclaimed_ro={unclaimed_ro} base_ro={base_ro} swept={swept}")
 }
 
 /// Whether the lease is on (for the per-frame line's unleased_reads).
@@ -1924,6 +1960,12 @@ mod tests {
         let addr = views.second + 64;
         assert!(!resolve(addr), "MUST FAIL if a foreign read-only page were restored");
         assert_eq!(UNCLAIMED_RO.load(Relaxed), 1, "it is named, not restored");
+        // PROT-LAZY-2 (review P1-F): the section line prints it as
+        // unclaimed_ro. MUST FAIL with the old slot order (it printed the
+        // sweep's count there, 0, and this one as lost_ro).
+        let fields = leak_fields();
+        assert!(fields.starts_with("unclaimed_ro=1 "), "MUST FAIL (P1-F): {fields}");
+        assert_eq!(UNCLAIMED_RO.load(Relaxed), 0, "swapped per frame");
         assert_eq!(protect_of(views.second), mem::PAGE_READONLY, "left as it was");
         // A guard's hold: the write watch opens it, not us.
         unsafe { mem::VirtualProtect(views.second as *const _, PAGE, mem::PAGE_READWRITE, &mut old) };
@@ -2557,6 +2599,80 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5)).expect("the store completes after the fence");
         t.join().unwrap();
         assert_eq!(take_outcome(id), Some(false));
+        reset();
+    }
+
+    /// PROT-LAZY-2, review P1-C: `watch::writing` (the runtime's
+    /// `kernel_will_write`) gives idle pages back AFTER `host_write` releases
+    /// the leases on its range: at level 2 those releases leave the pages
+    /// idle, and a wake before them left the destination read-only for the
+    /// kernel's write (which fails, no fault: WT-A20). Shown with a real kernel
+    /// copy into the page. MUST FAIL with the old order (wake, then host_write).
+    #[test]
+    fn writing_gives_back_the_pages_its_own_lease_releases_left_idle() {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        crate::prot::set_test_level(Some(2));
+        let views = Views::new();
+        let id = acquire_test(views.handle as usize, PAGE as u64, 4096, 5, 0);
+        assert_ne!(id, 0);
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY, "leased");
+        // The fence is reached: host_write's wait ends at once and the
+        // release is a lazy one (stage B: the pages go idle).
+        set_test_fence(Some(5));
+        crate::watch::writing(views.second, 64);
+        let after = protect_of(views.second);
+        let src = [9u8; 64];
+        let mut done = 0usize;
+        // SAFETY: the kernel copies 64 bytes of ours into the view.
+        let landed = unsafe {
+            ReadProcessMemory(GetCurrentProcess(), src.as_ptr().cast(), views.second as *mut _, 64, &mut done) != 0
+        };
+        crate::prot::set_test_level(None);
+        assert_eq!(after, mem::PAGE_READWRITE, "MUST FAIL (P1-C): writing() left its destination read-only");
+        assert!(landed, "MUST FAIL (P1-C): the kernel's write failed on an idle page");
+        reset();
+    }
+
+    /// PROT-LAZY-2 (review P2, older than PROT-LAZY): `host_write` waits for a
+    /// lease that holds only a LATER 4 KiB sub-page of its 64 KiB view page.
+    /// Before, it handed `fault` the entry's first page, which has no hold, so
+    /// the write went ahead under the lease. Level >= 1 only (level 0 is
+    /// today's). MUST FAIL with the old page list.
+    #[test]
+    fn host_write_waits_for_a_lease_on_a_later_sub_page() {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        crate::prot::set_test_level(Some(1));
+        let views = Views::new();
+        // The section's second 4 KiB page of its 64 KiB page: sub-page 1.
+        let id = acquire_test(views.handle as usize, PAGE as u64 + 4096, 4096, 5, 0);
+        assert_ne!(id, 0);
+        let sub = views.second + 4096;
+        assert_eq!(protect_of(sub), mem::PAGE_READONLY, "sub-page 1 leased");
+        assert!(crate::prot::lease_holds(sub));
+        assert!(!crate::prot::lease_holds(views.second), "sub-page 0 is not");
+        let waits = HOST_WAITS.load(Relaxed);
+        let (tx, rx) = mpsc::channel();
+        let t = std::thread::spawn(move || {
+            crate::prot::set_test_level(Some(1));
+            host_write(sub + 8, 64);
+            tx.send(()).unwrap();
+        });
+        let waited = rx.recv_timeout(Duration::from_millis(300)).is_err();
+        set_test_fence(Some(5));
+        if waited {
+            rx.recv_timeout(Duration::from_secs(5)).expect("the write goes once the fence is reached");
+        }
+        t.join().unwrap();
+        crate::prot::set_test_level(None);
+        assert!(waited, "MUST FAIL (P2): host_write did not wait for the lease on a later sub-page");
+        assert!(HOST_WAITS.load(Relaxed) > waits);
+        assert!(!crate::prot::lease_holds(sub), "released");
         reset();
     }
 }

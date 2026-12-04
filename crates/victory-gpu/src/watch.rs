@@ -7162,11 +7162,13 @@ fn open_part(g: &mut Guards, at: usize) -> usize {
 #[track_caller]
 pub fn writing(at: usize, len: usize) {
     crate::arch2::trace(at, len, format_args!("told writer (ours/kernel) light {} protected_any {}", light(), PROTECTED.any(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK))));
-    // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
-    crate::prot::wake(at, len);
     // ARCH-1 B1-LEASE: our write must not change bytes a GPU read is leased
     // over: wait for the leases holding its pages (bounded) first.
     crate::shadow::arch1_lease::host_write(at, len);
+    // PROT-LAZY stage B: the kernel's write fails on our idle read-only. After
+    // `host_write` (review P1-C): the leases it releases leave their pages
+    // idle at level 2, and a wake before it would miss them.
+    crate::prot::wake(at, len);
     let _urgent = urgent_guards();
     // The length is the title's (`fread`'s size times count, saturated).
     let last = at.saturating_add(len).div_ceil(BLOCK);
@@ -7208,7 +7210,7 @@ pub fn kernel_will_write(at: usize, len: usize) {
 
 /// The kernel writes title memory `[at, at + len)` until what this returns
 /// is dropped ([`kernel_writing`]).
-pub struct KernelWrite(usize, usize);
+pub struct KernelWrite(usize, usize, u64);
 
 /// The runtime is about to have the kernel write title memory
 /// `[at, at + len)` (a file read): its guarded blocks are opened, as by
@@ -7219,8 +7221,10 @@ pub struct KernelWrite(usize, usize);
 #[track_caller]
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
     crate::arch2::trace(at, len, format_args!("told writer (file read)"));
-    // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
-    crate::prot::wake(at, len);
+    // PROT-LAZY stage B: the kernel's write fails on our idle read-only: idle
+    // pages there go back now, and none is left idle there until the write is
+    // over (review P1-D: a pin, not a one-shot wake).
+    let pin = crate::prot::kernel_pin(at, len);
     let _urgent = urgent_guards();
     crate::lazy::land_range(at, len, crate::lazy::Who::KernelFile);
     let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
@@ -7252,11 +7256,12 @@ pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
         wait_opening(first, last);
     }
     written_unseen(at, len);
-    KernelWrite(first, if len == 0 { first } else { last })
+    KernelWrite(first, if len == 0 { first } else { last }, pin)
 }
 
 impl Drop for KernelWrite {
     fn drop(&mut self) {
+        crate::prot::kernel_unpin(self.2);
         if self.0 == self.1 {
             return;
         }
@@ -9503,6 +9508,10 @@ mod tests {
     /// taken for them: code stays code, private memory is not guarded.
     #[test]
     fn other_memory_at_a_guarded_address_keeps_its_protection() {
+        other_memory_at_a_guarded_address();
+    }
+
+    fn other_memory_at_a_guarded_address() {
         use windows_sys::Win32::System::Memory::{
             CreateFileMappingW, MEM_PRESERVE_PLACEHOLDER, MEM_REPLACE_PLACEHOLDER, MapViewOfFile3, PAGE_EXECUTE_READ,
             PAGE_EXECUTE_READWRITE, UnmapViewOfFile2,
