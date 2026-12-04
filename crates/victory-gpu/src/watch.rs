@@ -6501,6 +6501,8 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
 /// The runtime calls it (as `kernel_will_write`) before the title's kernel
 /// reads into its own memory.
 pub fn writing(at: usize, len: usize) {
+    // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
+    crate::prot::wake(at, len);
     // ARCH-1 B1-LEASE: our write must not change bytes a GPU read is leased
     // over: wait for the leases holding its pages (bounded) first.
     crate::shadow::arch1_lease::host_write(at, len);
@@ -6551,6 +6553,8 @@ pub struct KernelWrite(usize, usize);
 /// write fail (the kernel does not fault into our handler): a read cut
 /// short, which the title takes for what the file holds.
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
+    // PROT-LAZY stage B: the kernel's write fails on our idle read-only.
+    crate::prot::wake(at, len);
     let _urgent = urgent_guards();
     crate::lazy::land_range(at, len, crate::lazy::Who::KernelFile);
     let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));

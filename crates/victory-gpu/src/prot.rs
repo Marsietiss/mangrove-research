@@ -26,7 +26,7 @@
 //! over another owner's change. A page we never held is never touched.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_READONLY, PAGE_READWRITE, VirtualProtect, VirtualQuery,
@@ -94,6 +94,14 @@ struct PageState {
     /// false and a hold stands, the page is read-only by this module's own
     /// record, and nothing asks.
     unknown: bool,
+    /// PROT-LAZY stage B (`VICTORY_PROT_LAZY=2`): no hold stands, and the
+    /// page is still read-only from the last LEASE hold, left so by this
+    /// module (no give-back syscall). Only with a writable base and only
+    /// set under the page's lock together with the read-only it describes.
+    /// A new hold takes it with no syscall; a write fault, a kernel write
+    /// (`wake`) or an outside change (`outside_change`) gives the base back
+    /// under the lock first. Never set at levels 0 and 1.
+    idle: bool,
 }
 
 static PAGES: [Mutex<BTreeMap<usize, PageState>>; STRIPES] =
@@ -141,6 +149,73 @@ const Q_OTHER: usize = 5;
 static KNOWN: AtomicU64 = AtomicU64::new(0);
 /// Entries marked unknown by another owner's change (`touched`).
 static TOUCHED: AtomicU64 = AtomicU64::new(0);
+
+// PROT-LAZY counters (printed on `cost` only at VICTORY_PROT_LAZY >= 1).
+/// Pages left read-only and idle at a lease's last drop (no syscall).
+static IDLE_KEPT: AtomicU64 = AtomicU64::new(0);
+/// Pages a new hold took from idle (no syscall).
+static IDLE_REUSED: AtomicU64 = AtomicU64::new(0);
+/// Write faults on idle pages repaired (base given back under the lock).
+static IDLE_REPAIRED: AtomicU64 = AtomicU64::new(0);
+/// Idle pages given back before a kernel write (`wake`).
+static IDLE_WOKEN: AtomicU64 = AtomicU64::new(0);
+/// Idle pages an outside change was reported over after the fact
+/// (`touched`): the page is then treated as unknown (today's rule).
+static IDLE_TOUCHED: AtomicU64 = AtomicU64::new(0);
+/// Idle pages now (a gauge, not swapped).
+static IDLE_NOW: AtomicU64 = AtomicU64::new(0);
+/// Hold pieces decided from records with no query (stage A's per-page rule
+/// included).
+static HOLD_VQ_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// Drop pieces decided from records with no query.
+static DROP_VQ_SKIPPED: AtomicU64 = AtomicU64::new(0);
+/// VirtualQuery calls for guard holds and guard drops (the rest of
+/// `vq_by[hold]` / `vq_by[drop]` is leases'), at level >= 1.
+static QUERY_GUARD: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// The title's own VirtualProtect calls that went through `outside_change`.
+static TITLE_PROTECTS: AtomicU64 = AtomicU64::new(0);
+/// A `who` bit: the query is for a guard's hold or drop (counted apart).
+const Q_GUARD: usize = 8;
+
+/// `VICTORY_PROT_LAZY` (read once): 0 = off, today's arbiter exactly; 1 =
+/// stage A (per-page decisions from records, the title's VirtualProtect told
+/// to the arbiter, split counters; no protection behaviour change); 2 =
+/// stage A + B (a lease's last drop leaves the page read-only and idle).
+static LEVEL: AtomicU8 = AtomicU8::new(u8::MAX);
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: this thread's level (other test threads keep theirs).
+    static TEST_LEVEL: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    /// Tests: this thread's protection syscalls (the global counters are
+    /// shared by tests running in parallel).
+    static MY_VQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MY_VP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn lazy_level() -> u8 {
+    #[cfg(test)]
+    if let Some(l) = TEST_LEVEL.with(|c| c.get()) {
+        return l;
+    }
+    let l = LEVEL.load(Relaxed);
+    if l != u8::MAX {
+        return l;
+    }
+    let v = std::env::var("VICTORY_PROT_LAZY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0).min(2);
+    LEVEL.store(v, Relaxed);
+    v
+}
+
+fn count_vq() {
+    #[cfg(test)]
+    MY_VQ.with(|c| c.set(c.get() + 1));
+}
+
+fn count_vp() {
+    #[cfg(test)]
+    MY_VP.with(|c| c.set(c.get() + 1));
+}
 
 /// A stripe's lock, timed: the wait to take it and the time it is held.
 struct Taken {
@@ -201,6 +276,11 @@ fn stripe(page: usize) -> Taken {
 /// The region holding `page`: its protection if committed, and the first
 /// page after it (every page between has the same state and protection).
 fn region(page: usize, who: usize) -> (Option<u32>, usize) {
+    if who & Q_GUARD != 0 {
+        QUERY_GUARD[usize::from(who & !Q_GUARD == Q_DROP)].fetch_add(1, Relaxed);
+    }
+    let who = who & !Q_GUARD;
+    count_vq();
     QUERY_BY[who].fetch_add(1, Relaxed);
     // SAFETY: plain data filled by the query.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -231,6 +311,7 @@ fn set_run(page: usize, count: usize, protect: u32) -> bool {
     let began = std::time::Instant::now();
     // SAFETY: committed title memory; only its protection changes.
     let ok = (unsafe { VirtualProtect((page * PAGE) as *const _, count * PAGE, protect, &mut old) }) != 0;
+    count_vp();
     PROTECT_NS.fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
     PROTECT_N.fetch_add(1, Relaxed);
     PROTECT_PAGES.fetch_add(count as u64, Relaxed);
@@ -266,12 +347,17 @@ fn each_piece(
         let group_end = (page / GROUP + 1) * GROUP;
         let stop = last.min(group_end);
         let mut map = stripe(page);
-        if who == Q_DROP && map.range(page..stop).next().is_none() {
+        if who & !Q_GUARD == Q_DROP && map.range(page..stop).next().is_none() {
             page = stop;
             continue;
         }
         if let Some(protect) = known(&map, page, stop) {
             KNOWN.fetch_add(1, Relaxed);
+            if who & !Q_GUARD == Q_DROP {
+                DROP_VQ_SKIPPED.fetch_add(1, Relaxed);
+            } else if who & !Q_GUARD == Q_HOLD {
+                HOLD_VQ_SKIPPED.fetch_add(1, Relaxed);
+            }
             f(&mut map, page, stop, Some(protect));
             page = stop;
             continue;
@@ -332,6 +418,9 @@ fn base_of(old: u32) -> u32 {
 /// skipped (counted) and get no hold. One lock take per 64 KiB group and one
 /// `VirtualProtect` per run of pages that are not read-only yet.
 pub(crate) fn hold(start: usize, len: usize, kind: Kind, owner: u64) -> (Vec<Hold>, u32) {
+    if lazy_level() >= 1 {
+        return hold_lazy(start, len, kind, owner);
+    }
     let first = start / PAGE;
     let last = start.saturating_add(len.max(1)).div_ceil(PAGE);
     let mut holds = Vec::with_capacity(last.saturating_sub(first));
@@ -360,7 +449,7 @@ pub(crate) fn hold(start: usize, len: usize, kind: Kind, owner: u64) -> (Vec<Hol
         for index in a..b {
             let entry = map
                 .entry(index)
-                .or_insert_with(|| PageState { base: base_of(old), holds: Vec::new(), unknown: false });
+                .or_insert_with(|| PageState { base: base_of(old), holds: Vec::new(), unknown: false, idle: false });
             if entry.holds.is_empty() && entry.base != old {
                 // Nobody holds it: what the page is now is its base (an
                 // outside change reported by `touched` and looked at above).
@@ -404,6 +493,311 @@ pub(crate) fn hold(start: usize, len: usize, kind: Kind, owner: u64) -> (Vec<Hol
     (holds, old_first)
 }
 
+/// Clear a page's idle mark (the gauge follows).
+fn unidle(entry: &mut PageState) {
+    if entry.idle {
+        entry.idle = false;
+        IDLE_NOW.fetch_sub(1, Relaxed);
+    }
+}
+
+/// PROT-LAZY [`hold`] (`VICTORY_PROT_LAZY >= 1`). Same contract as today's
+/// hold; what changes is how much is asked of the system:
+/// - stage A: a lease's piece is decided PER PAGE from our records when every
+///   page has an entry not marked unknown (held or idle -> read-only now; given
+///   back -> its base), and one `VirtualProtect` per run of pages not
+///   read-only yet. Today's rule wanted every page of the piece in ONE state
+///   and asked otherwise; lease view pages sit at 4 KiB offsets, so their
+///   64 KiB groups are routinely half held by an overlapping entry.
+/// - stage B: an idle page is read-only by our own last lease (no syscall to
+///   take it). Its base stays the base (never adopted as read-only), and the
+///   protection reported for it is its base (what the page is for everyone
+///   but this module), so the write watch's `guardable` test sees what it saw
+///   before stage B.
+///
+/// The write watch's holds keep asking for pages nobody holds (untold
+/// replacement, `other_memory_at_a_guarded_address_*`): an idle page is
+/// nobody's hold, so a guard asks for it as today, and a read-only answer on
+/// an idle page that no outside change was reported over is our own.
+fn hold_lazy(start: usize, len: usize, kind: Kind, owner: u64) -> (Vec<Hold>, u32) {
+    let first = start / PAGE;
+    let last = start.saturating_add(len.max(1)).div_ceil(PAGE);
+    let mut holds = Vec::with_capacity(last.saturating_sub(first));
+    let mut old_first = PAGE_READWRITE;
+    let mut seen = false;
+    let guard_bit = if kind == Kind::Guard { Q_GUARD } else { 0 };
+    let mut page = first;
+    while page < last {
+        let stop = last.min((page / GROUP + 1) * GROUP);
+        let mut map = stripe(page);
+        let known = (page..stop).all(|p| {
+            map.get(&p).is_some_and(|e| !e.unknown && (kind == Kind::Lease || !e.holds.is_empty()))
+        });
+        if known {
+            HOLD_VQ_SKIPPED.fetch_add(1, Relaxed);
+            KNOWN.fetch_add(1, Relaxed);
+            // Runs of pages that are not read-only yet: (first, count).
+            let mut runs: Vec<(usize, usize)> = Vec::new();
+            for index in page..stop {
+                let entry = map.get_mut(&index).expect("known: every page has an entry");
+                let read_only_now = !entry.holds.is_empty() || entry.idle || entry.base == PAGE_READONLY;
+                if !seen {
+                    old_first = if entry.holds.is_empty() { entry.base } else { PAGE_READONLY };
+                    seen = true;
+                }
+                if entry.idle {
+                    unidle(entry);
+                    if kind == Kind::Lease {
+                        IDLE_REUSED.fetch_add(1, Relaxed);
+                    }
+                }
+                if !entry.holds.contains(&(kind, owner)) {
+                    entry.holds.push((kind, owner));
+                    HOLD_N.fetch_add(1, Relaxed);
+                }
+                holds.push(Hold { page: index, kind, owner });
+                if !read_only_now {
+                    match runs.last_mut() {
+                        Some((a, n)) if *a + *n == index => *n += 1,
+                        _ => runs.push((index, 1)),
+                    }
+                }
+            }
+            for (a, n) in runs {
+                if set_run(a, n, PAGE_READONLY) {
+                    TO_RO.fetch_add(n as u64, Relaxed);
+                } else {
+                    // Not made read-only (gone or changed under our records):
+                    // no hold on these pages, and the next look asks.
+                    for index in a..a + n {
+                        if let Some(entry) = map.get_mut(&index)
+                            && let Some(i) = entry.holds.iter().position(|&x| x == (kind, owner))
+                        {
+                            entry.holds.remove(i);
+                            HOLD_N.fetch_sub(1, Relaxed);
+                            entry.unknown = true;
+                        }
+                    }
+                    holds.retain(|h| h.page < a || h.page >= a + n);
+                    HOLD_FAILED.fetch_add(n as u64, Relaxed);
+                }
+            }
+            page = stop;
+            continue;
+        }
+        while page < stop {
+            let (protect, region_end) = region(page, Q_HOLD | guard_bit);
+            let end = region_end.min(stop);
+            let (a, b) = (page, end);
+            page = end;
+            let Some(old) = protect else {
+                UNMAPPED.fetch_add((b - a) as u64, Relaxed);
+                continue;
+            };
+            for index in a..b {
+                let entry = map
+                    .entry(index)
+                    .or_insert_with(|| PageState { base: base_of(old), holds: Vec::new(), unknown: false, idle: false });
+                // Our own idle read-only, nothing reported over it: the base
+                // stays (never adopted read-only), and it is what the page is.
+                let ours_idle = entry.idle && !entry.unknown && old == PAGE_READONLY;
+                if !seen {
+                    old_first = if ours_idle { entry.base } else { old };
+                    seen = true;
+                }
+                if entry.holds.is_empty() && entry.base != old && !ours_idle {
+                    ADOPTED.fetch_add(1, Relaxed);
+                    entry.base = base_of(old);
+                }
+                if entry.idle {
+                    unidle(entry);
+                    if ours_idle && kind == Kind::Lease {
+                        IDLE_REUSED.fetch_add(1, Relaxed);
+                    }
+                }
+                if !entry.holds.contains(&(kind, owner)) {
+                    entry.holds.push((kind, owner));
+                    HOLD_N.fetch_add(1, Relaxed);
+                }
+                holds.push(Hold { page: index, kind, owner });
+            }
+            let read_only = old == PAGE_READONLY || set_run(a, b - a, PAGE_READONLY);
+            if old != PAGE_READONLY && read_only {
+                TO_RO.fetch_add((b - a) as u64, Relaxed);
+            }
+            if read_only {
+                for index in a..b {
+                    if let Some(entry) = map.get_mut(&index) {
+                        entry.unknown = false;
+                    }
+                }
+            } else {
+                for index in a..b {
+                    if let Some(entry) = map.get_mut(&index)
+                        && let Some(i) = entry.holds.iter().position(|&x| x == (kind, owner))
+                    {
+                        entry.holds.remove(i);
+                        HOLD_N.fetch_sub(1, Relaxed);
+                        entry.unknown = true;
+                    }
+                }
+                holds.retain(|h| h.page < a || h.page >= b);
+                HOLD_FAILED.fetch_add((b - a) as u64, Relaxed);
+            }
+        }
+    }
+    (holds, old_first)
+}
+
+/// Give back the idle run around `page` (inside its 64 KiB group) under the
+/// group's lock, already held as `map`: one `VirtualProtect` per run of one
+/// base. Only idle pages with no outside change reported over them. Returns
+/// how many pages went back.
+fn give_back_idle(map: &mut BTreeMap<usize, PageState>, from: usize, to: usize) -> u64 {
+    let mut runs = Runs::default();
+    let mut n = 0;
+    for index in from..to {
+        match map.get_mut(&index) {
+            Some(entry) if entry.idle && !entry.unknown && entry.holds.is_empty() => {
+                unidle(entry);
+                runs.add(index, entry.base);
+                n += 1;
+            }
+            _ => runs.flush(),
+        }
+    }
+    runs.flush();
+    n
+}
+
+/// The run of idle pages (with no outside change reported) that holds `page`,
+/// inside its group: `[from, to)`.
+fn idle_run(map: &BTreeMap<usize, PageState>, page: usize) -> Option<(usize, usize)> {
+    let idle = |p: usize| map.get(&p).is_some_and(|e| e.idle && !e.unknown && e.holds.is_empty());
+    if !idle(page) {
+        return None;
+    }
+    let g0 = page / GROUP * GROUP;
+    let mut from = page;
+    while from > g0 && idle(from - 1) {
+        from -= 1;
+    }
+    let mut to = page + 1;
+    while to < g0 + GROUP && idle(to) {
+        to += 1;
+    }
+    Some((from, to))
+}
+
+/// A write fault at `at` (stage B): if its page is idle, give its idle run
+/// back to the base under the page's lock and say so (the store retries).
+/// The look and the change are one step under the lock that every hold and
+/// drop of the page takes, so no hold can come between them. Counted
+/// (`idle_repaired`).
+pub(crate) fn repair_idle(at: usize) -> bool {
+    if IDLE_NOW.load(Relaxed) == 0 {
+        return false;
+    }
+    let page = at / PAGE;
+    let mut map = stripe(page);
+    let Some((from, to)) = idle_run(&map, page) else { return false };
+    if give_back_idle(&mut map, from, to) == 0 {
+        return false;
+    }
+    IDLE_REPAIRED.fetch_add(1, Relaxed);
+    true
+}
+
+/// Before a kernel write into `[at, at + len)` (a file read, a DirectStorage
+/// read): the kernel's write fails on a read-only page instead of faulting,
+/// so idle pages there go back to their base first, under their locks.
+/// Counted (`idle_woken`). Nothing to do while no page is idle.
+pub(crate) fn wake(at: usize, len: usize) {
+    if len == 0 || IDLE_NOW.load(Relaxed) == 0 {
+        return;
+    }
+    let first = at / PAGE;
+    let last = at.saturating_add(len).div_ceil(PAGE);
+    let mut page = first;
+    while page < last {
+        let stop = last.min((page / GROUP + 1) * GROUP);
+        let mut map = stripe(page);
+        let n = give_back_idle(&mut map, page, stop);
+        IDLE_WOKEN.fetch_add(n, Relaxed);
+        page = stop;
+    }
+}
+
+/// Another owner is about to change the protection of `[start, start + len)`
+/// (the title's own `VirtualProtect`): our idle read-only there goes back to
+/// its base FIRST (so the title's call sees and replaces the page's real
+/// protection), every page of ours there is marked unknown, and the change
+/// runs while the groups' locks are held, so no hold or drop of ours can
+/// interleave with it (the records and the protection agree when the locks
+/// go). Past 64 groups the locks are taken one group at a time, and the
+/// range is told again after the change (`touched`).
+pub(crate) fn outside_change<T>(start: usize, len: usize, change: impl FnOnce() -> T) -> T {
+    let first = start / PAGE;
+    let last = start.saturating_add(len.max(1)).div_ceil(PAGE);
+    let (g0, g1) = (first / GROUP, last.div_ceil(GROUP));
+    let mark = |map: &mut BTreeMap<usize, PageState>, a: usize, b: usize| {
+        let _ = give_back_idle(map, a, b);
+        for (_, entry) in map.range_mut(a..b) {
+            entry.unknown = true;
+            TOUCHED.fetch_add(1, Relaxed);
+        }
+    };
+    if g1 - g0 <= 64 {
+        let mut stripes: Vec<usize> = (g0..g1).map(|g| stripe_index(g * GROUP)).collect();
+        stripes.sort_unstable();
+        stripes.dedup();
+        // Ascending stripe order: no other path holds two stripes at once.
+        let mut taken: Vec<(usize, Taken)> = stripes.into_iter().map(|i| (i, take(i))).collect();
+        let mut page = first;
+        while page < last {
+            let stop = last.min((page / GROUP + 1) * GROUP);
+            let i = stripe_index(page);
+            let map = &mut taken.iter_mut().find(|(j, _)| *j == i).expect("taken above").1;
+            mark(map, page, stop);
+            page = stop;
+        }
+        return change();
+    }
+    let mut page = first;
+    while page < last {
+        let stop = last.min((page / GROUP + 1) * GROUP);
+        let mut map = stripe(page);
+        mark(&mut map, page, stop);
+        page = stop;
+    }
+    let r = change();
+    touched(start, len);
+    r
+}
+
+/// What the title's `VirtualProtect` import is bound to: at level >= 1 our
+/// wrapper ([`title_virtual_protect`]), else the system's own.
+pub(crate) fn bind_title_protect(address: usize) -> usize {
+    if lazy_level() == 0 {
+        return address;
+    }
+    TITLE_PROTECT_REAL.store(address, Relaxed);
+    tracing::info!("PROT-LAZY: the title's VirtualProtect import goes through the protection arbiter");
+    title_virtual_protect as *const () as usize
+}
+
+static TITLE_PROTECT_REAL: AtomicUsize = AtomicUsize::new(0);
+
+/// The title's `VirtualProtect`, told to the arbiter ([`outside_change`]).
+unsafe extern "system" fn title_virtual_protect(at: *const core::ffi::c_void, size: usize, new: u32, old: *mut u32) -> i32 {
+    TITLE_PROTECTS.fetch_add(1, Relaxed);
+    // SAFETY: the system's VirtualProtect, stored at binding.
+    let real: unsafe extern "system" fn(*const core::ffi::c_void, usize, u32, *mut u32) -> i32 =
+        unsafe { std::mem::transmute(TITLE_PROTECT_REAL.load(Relaxed)) };
+    // SAFETY: the title's own call, as it made it.
+    outside_change(at as usize, size, || unsafe { real(at, size, new, old) })
+}
+
 /// Pages to give back, gathered into runs of one base.
 #[derive(Default)]
 struct Runs(Option<(usize, usize, u32)>);
@@ -435,6 +829,7 @@ fn release_piece(
     a: usize,
     b: usize,
     before: u32,
+    lazy: bool,
     mut remove: impl FnMut(usize, &mut PageState),
 ) -> (bool, bool) {
     let mut seen = false;
@@ -449,7 +844,17 @@ fn release_piece(
         remove(index, entry);
         // Looked at now: a page still held is known read-only only if it is.
         entry.unknown = !entry.holds.is_empty() && before != PAGE_READONLY;
-        if entry.holds.is_empty() {
+        if entry.holds.is_empty() && lazy && before == PAGE_READONLY && entry.base != PAGE_READONLY {
+            // PROT-LAZY stage B: read-only by our own hold, under this lock:
+            // left so, marked idle, no give-back syscall.
+            runs.flush();
+            if !entry.idle {
+                entry.idle = true;
+                IDLE_NOW.fetch_add(1, Relaxed);
+            }
+            IDLE_KEPT.fetch_add(1, Relaxed);
+            writable = false;
+        } else if entry.holds.is_empty() {
             match give_back_to(entry, before) {
                 Some(base) => runs.add(index, base),
                 None => runs.flush(),
@@ -484,6 +889,9 @@ pub(crate) fn drop_holds(holds: &[Hold]) -> (u32, bool) {
             next += 1;
         }
         let (first, last) = (h.page, holds[next - 1].page + 1);
+        let level = lazy_level();
+        let lazy = level >= 2 && h.kind == Kind::Lease;
+        let who = if level >= 1 && h.kind == Kind::Guard { Q_DROP | Q_GUARD } else { Q_DROP };
         // A lease's last drop is decided from our records (see `hold`); any
         // other kind asks when its drop leaves a page with no hold.
         let known = |map: &BTreeMap<usize, PageState>, a: usize, b: usize| {
@@ -493,9 +901,9 @@ pub(crate) fn drop_holds(holds: &[Hold]) -> (u32, bool) {
                 map.range(a..b).all(|(_, e)| !e.unknown && e.holds.iter().any(|&x| x != (h.kind, h.owner))).then_some(PAGE_READONLY)
             }
         };
-        each_piece(first, last, Q_DROP, known, |map, a, b, protect| {
+        each_piece(first, last, who, known, |map, a, b, protect| {
             let before = protect.unwrap_or(0);
-            let (any, all) = release_piece(map, a, b, before, |_, entry| {
+            let (any, all) = release_piece(map, a, b, before, lazy, |_, entry| {
                 if let Some(i) = entry.holds.iter().position(|&x| x == (h.kind, h.owner)) {
                     entry.holds.remove(i);
                     HOLD_N.fetch_sub(1, Relaxed);
@@ -553,7 +961,10 @@ pub(crate) fn forget(start: usize, len: usize) {
             let mut region_of: Option<(usize, Option<u32>)> = None;
             for p in gone {
                 if let Some(entry) = map.remove(&p) {
-                    if !entry.holds.is_empty() && entry.base != PAGE_READONLY {
+                    if entry.idle {
+                        IDLE_NOW.fetch_sub(1, Relaxed);
+                    }
+                    if (!entry.holds.is_empty() || entry.idle) && entry.base != PAGE_READONLY {
                         let protect = match region_of {
                             Some((end, protect)) if p < end => protect,
                             _ => {
@@ -587,7 +998,10 @@ pub(crate) fn forget(start: usize, len: usize) {
 
 /// A forgotten page: our holds go, and a read-only they made goes with them.
 fn let_go(page: usize, entry: &PageState) {
-    if !entry.holds.is_empty() {
+    if entry.idle {
+        IDLE_NOW.fetch_sub(1, Relaxed);
+    }
+    if !entry.holds.is_empty() || entry.idle {
         HOLD_N.fetch_sub(entry.holds.len() as u64, Relaxed);
         if entry.base != PAGE_READONLY && query_for(page, Q_FORGET) == Some(PAGE_READONLY) && set(page, entry.base) {
             TO_BASE.fetch_add(1, Relaxed);
@@ -613,6 +1027,9 @@ pub(crate) fn touched(start: usize, len: usize) {
             for (_, entry) in map.range_mut(first..last) {
                 entry.unknown = true;
                 TOUCHED.fetch_add(1, Relaxed);
+                if entry.idle {
+                    IDLE_TOUCHED.fetch_add(1, Relaxed);
+                }
             }
         }
         return;
@@ -624,6 +1041,9 @@ pub(crate) fn touched(start: usize, len: usize) {
         for (_, entry) in map.range_mut(page..stop) {
             entry.unknown = true;
             TOUCHED.fetch_add(1, Relaxed);
+            if entry.idle {
+                IDLE_TOUCHED.fetch_add(1, Relaxed);
+            }
         }
         page = stop;
     }
@@ -665,7 +1085,14 @@ pub(crate) enum Settle {
 pub(crate) fn settle(at: usize) -> Settle {
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_WRITECOPY};
     let page = at / PAGE;
-    let map = stripe(page);
+    let mut map = stripe(page);
+    // PROT-LAZY: our own idle read-only goes back under this lock.
+    if let Some((from, to)) = idle_run(&map, page)
+        && give_back_idle(&mut map, from, to) > 0
+    {
+        IDLE_REPAIRED.fetch_add(1, Relaxed);
+        return Settle::Writable;
+    }
     let leased = map.get(&page).is_some_and(|e| e.holds.iter().any(|(k, _)| *k == Kind::Lease));
     let writable = query_for(page, Q_OTHER).is_some_and(|p| {
         matches!(p & 0xff, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
@@ -720,11 +1147,21 @@ pub(crate) fn last_look(at: usize) -> LastLook {
     // SAFETY: a valid out pointer of the right size.
     let n = unsafe { VirtualQuery((page * PAGE) as *const _, &mut info, std::mem::size_of_val(&info)) };
     QUERY_N.fetch_add(1, Relaxed);
+    count_vq();
     if n == 0 || info.State != MEM_COMMIT {
         return LastLook::NotMapped;
     }
     if matches!(info.Protect & 0xff, PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) {
         return LastLook::Writable;
+    }
+    // PROT-LAZY: our own idle read-only (no hold, no outside change reported
+    // over it), private or mapped memory alike: given back under this lock.
+    if info.Protect == PAGE_READONLY
+        && let Some((from, to)) = idle_run(&map, page)
+        && give_back_idle(&mut map, from, to) > 0
+    {
+        IDLE_REPAIRED.fetch_add(1, Relaxed);
+        return LastLook::Repaired;
     }
     let Some(entry) = map.get_mut(&page) else { return LastLook::Foreign };
     if entry.holds.iter().any(|(k, _)| *k == Kind::Lease) {
@@ -800,6 +1237,7 @@ pub(crate) fn grant_rw(at: usize) -> bool {
             if old != entry.base && set(page, entry.base) {
                 TO_BASE.fetch_add(1, Relaxed);
             }
+            unidle(entry);
             entry.base != PAGE_READONLY
         }
         None => {
@@ -824,9 +1262,12 @@ pub(crate) fn drop_at(start: usize, len: usize, kind: Kind) -> (u32, bool) {
     let keeps = |map: &BTreeMap<usize, PageState>, a: usize, b: usize| {
         map.range(a..b).all(|(_, e)| !e.unknown && e.holds.iter().any(|&(k, _)| k != kind)).then_some(PAGE_READONLY)
     };
-    each_piece(first, last, Q_DROP, keeps, |map, a, b, protect| {
+    let who = if lazy_level() >= 1 && kind == Kind::Guard { Q_DROP | Q_GUARD } else { Q_DROP };
+    each_piece(first, last, who, keeps, |map, a, b, protect| {
         let before = protect.unwrap_or(0);
-        let (any, all) = release_piece(map, a, b, before, |_, entry| {
+        // Never idle: an opening (the watch's, a forced lease drop) wants
+        // the page writable now.
+        let (any, all) = release_piece(map, a, b, before, false, |_, entry| {
             entry.holds.retain(|&(k, _)| {
                 if k == kind {
                     HOLD_N.fetch_sub(1, Relaxed);
@@ -857,6 +1298,7 @@ pub(crate) fn restore_base(at: usize) -> bool {
     }
     if entry.base != PAGE_READONLY && query(page) == Some(PAGE_READONLY) {
         if set(page, entry.base) {
+            unidle(entry);
             SWEPT.fetch_add(1, Relaxed);
             return true;
         }
@@ -877,6 +1319,10 @@ pub(crate) fn self_check() -> Vec<usize> {
             let Some(protect) = query(page) else { continue };
             if entry.holds.is_empty() {
                 empty += 1;
+                if entry.idle && !entry.unknown && protect == PAGE_READONLY {
+                    // PROT-LAZY: our own idle read-only, as recorded.
+                    continue;
+                }
                 if protect == PAGE_READONLY && entry.base != PAGE_READONLY {
                     if set(page, entry.base) {
                         SWEPT.fetch_add(1, Relaxed);
@@ -894,7 +1340,8 @@ pub(crate) fn self_check() -> Vec<usize> {
         // Empty entries are only kept for the check: bound them.
         if empty > MOST_EMPTY / STRIPES {
             for (&page, entry) in map.iter() {
-                if entry.holds.is_empty() {
+                // (Idle entries stay: they name a read-only of ours.)
+                if entry.holds.is_empty() && !entry.idle {
                     trim.push(page);
                 }
             }
@@ -922,6 +1369,7 @@ pub(crate) fn reset_for_test() {
     UNMAPPED.store(0, Relaxed);
     ADOPTED.store(0, Relaxed);
     FORGOT.store(0, Relaxed);
+    IDLE_NOW.store(0, Relaxed);
 }
 
 /// Per-frame counters for the ARCH1 SECTION line: (holds standing, pages made
@@ -957,8 +1405,29 @@ pub(crate) fn cost() -> String {
     let touched = TOUCHED.swap(0, Relaxed);
     let adopted = ADOPTED.load(Relaxed);
     let failed = HOLD_FAILED.load(Relaxed);
+    let lazy = lazy_counters();
     format!(
-        "prot_cost[takes={takes} wait_ms={wait:.2} held_ms={held:.2} vq={qn} vq_ms={qms:.2} vq_by[hold,drop,can_write,grant,forget,other]={by:?} known={known} touched={touched} vp={pn} vp_ms={pms:.2} vp_pages={pages} adopted_total={adopted} hold_failed_total={failed}]"
+        "prot_cost[takes={takes} wait_ms={wait:.2} held_ms={held:.2} vq={qn} vq_ms={qms:.2} vq_by[hold,drop,can_write,grant,forget,other]={by:?} known={known} touched={touched} vp={pn} vp_ms={pms:.2} vp_pages={pages} adopted_total={adopted} hold_failed_total={failed}]{lazy}"
+    )
+}
+
+/// The PROT-LAZY fields of `cost` (swapped), empty at level 0 so the line
+/// stays today's.
+fn lazy_counters() -> String {
+    let level = lazy_level();
+    let swap = |a: &AtomicU64| a.swap(0, Relaxed);
+    let (kept, reused, repaired, woken, touched) =
+        (swap(&IDLE_KEPT), swap(&IDLE_REUSED), swap(&IDLE_REPAIRED), swap(&IDLE_WOKEN), swap(&IDLE_TOUCHED));
+    let (hold_skip, drop_skip) = (swap(&HOLD_VQ_SKIPPED), swap(&DROP_VQ_SKIPPED));
+    let guard = [swap(&QUERY_GUARD[0]), swap(&QUERY_GUARD[1])];
+    let title = swap(&TITLE_PROTECTS);
+    let forgot = swap(&FORGOT);
+    if level == 0 {
+        return String::new();
+    }
+    format!(
+        " prot_lazy[level={level} idle_kept={kept} idle_reused={reused} idle_repaired={repaired} idle_woken={woken} idle_touched={touched} idle_now={} hold_vq_skipped={hold_skip} drop_vq_skipped={drop_skip} vq_guard[hold,drop]={guard:?} title_protects={title} forgot={forgot}]",
+        IDLE_NOW.load(Relaxed)
     )
 }
 
@@ -1289,5 +1758,350 @@ mod tests {
         unsafe { VirtualProtect(private as *const _, PAGE, PAGE_READONLY, &mut old) };
         assert_eq!(last_look(private), LastLook::Foreign);
         assert_eq!(protect(private), PAGE_READONLY);
+    }
+
+    // ---- PROT-LAZY (VICTORY_PROT_LAZY) ----------------------------------
+
+    /// PROT-LAZY tests share the idle counters: one at a time.
+    static LAZY_TESTS: Mutex<()> = Mutex::new(());
+
+    fn lazy(level: u8) -> std::sync::MutexGuard<'static, ()> {
+        let g = LAZY_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_LEVEL.with(|c| c.set(Some(level)));
+        g
+    }
+
+    /// This thread's (VirtualQuery, VirtualProtect) calls so far.
+    fn syscalls() -> (u64, u64) {
+        (MY_VQ.with(|c| c.get()), MY_VP.with(|c| c.get()))
+    }
+
+    fn n(a: &AtomicU64) -> u64 {
+        a.load(Relaxed)
+    }
+
+    /// A 64 KiB-aligned run of 16 pages (one lock group) of private memory.
+    fn group() -> usize {
+        let raw = pages(32);
+        (raw + GROUP * PAGE - 1) / (GROUP * PAGE) * (GROUP * PAGE)
+    }
+
+    fn is_idle(at: usize) -> bool {
+        let page = at / PAGE;
+        stripe(page).get(&page).is_some_and(|e| e.idle)
+    }
+
+    /// Stage B, the prize: a lease's last drop leaves the pages read-only and
+    /// idle with no syscall, and the next lease takes them with no syscall at
+    /// all (no VirtualQuery, no VirtualProtect). Positive controls of
+    /// idle_kept, idle_reused, drop_vq_skipped and hold_vq_skipped.
+    /// MUST FAIL (M1) if a hold re-protects an idle page.
+    #[test]
+    fn a_re_lease_of_an_idle_page_makes_no_protection_syscall() {
+        let _l = lazy(2);
+        let at = group();
+        let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7001);
+        assert_eq!(protect(at + 3 * PAGE), PAGE_READONLY);
+        let (kept, drop_skip) = (n(&IDLE_KEPT), n(&DROP_VQ_SKIPPED));
+        let s0 = syscalls();
+        let (_, writable) = drop_holds(&h);
+        assert_eq!(syscalls(), s0, "the last drop of a lease makes no syscall (stage B)");
+        assert!(!writable, "idle pages are read-only");
+        assert_eq!(n(&IDLE_KEPT) - kept, GROUP as u64, "idle_kept fires per page");
+        assert!(n(&DROP_VQ_SKIPPED) > drop_skip, "drop_vq_skipped fires");
+        assert!(is_idle(at) && is_idle(at + 15 * PAGE));
+        assert_eq!(protect(at), PAGE_READONLY, "left read-only");
+        let (reused, hold_skip) = (n(&IDLE_REUSED), n(&HOLD_VQ_SKIPPED));
+        let s0 = syscalls();
+        let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7002);
+        assert_eq!(syscalls(), s0, "MUST FAIL (M1): a re-lease of an idle page asks and protects nothing");
+        assert_eq!(h.len(), GROUP);
+        assert_eq!(n(&IDLE_REUSED) - reused, GROUP as u64, "idle_reused fires per page");
+        assert!(n(&HOLD_VQ_SKIPPED) > hold_skip, "hold_vq_skipped fires");
+        assert!(!is_idle(at), "held, not idle");
+        assert_eq!(holds_on(at), vec![(Kind::Lease, 7002)]);
+        assert_eq!(protect(at + 9 * PAGE), PAGE_READONLY);
+        drop_holds(&h);
+        forget(at, GROUP * PAGE);
+    }
+
+    /// Level 0 stays today's: the last drop gives the base back (one
+    /// VirtualProtect) and nothing is left idle.
+    #[test]
+    fn level_zero_gives_back_at_the_last_drop_as_today() {
+        let _l = lazy(0);
+        let at = group();
+        let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7101);
+        let (_, vp0) = syscalls();
+        let (_, writable) = drop_holds(&h);
+        assert!(writable);
+        assert_eq!(syscalls().1 - vp0, 1, "one give-back call");
+        assert!(!is_idle(at));
+        assert_eq!(protect(at), PAGE_READWRITE);
+        forget(at, GROUP * PAGE);
+    }
+
+    /// Stage A: a lease piece half held by an overlapping entry (another
+    /// owner) and half given back is decided page by page from the records:
+    /// no VirtualQuery, one VirtualProtect for the run not yet read-only.
+    /// Today's rule (level 0) asks the system for such a piece.
+    #[test]
+    fn stage_a_decides_a_mixed_lease_piece_from_records() {
+        for (level, asks) in [(0u8, true), (1, false)] {
+            let _l = lazy(level);
+            let at = group();
+            // Seen once (entries with their base), then given back.
+            let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7201);
+            drop_holds(&h);
+            // Another entry holds the first half (a view at a 4 KiB offset).
+            let (other, _) = hold(at, 8 * PAGE, Kind::Lease, 7202);
+            let skip = n(&HOLD_VQ_SKIPPED);
+            let (vq0, vp0) = syscalls();
+            let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7203);
+            let (vq, vp) = (syscalls().0 - vq0, syscalls().1 - vp0);
+            assert_eq!(h.len(), GROUP);
+            if asks {
+                assert!(vq > 0, "level 0 asks for a mixed piece (today's cost)");
+            } else {
+                assert_eq!(vq, 0, "stage A asks nothing for a mixed piece");
+                assert_eq!(vp, 1, "one VirtualProtect for the given-back half");
+                assert!(n(&HOLD_VQ_SKIPPED) > skip);
+            }
+            assert_eq!(protect(at + 12 * PAGE), PAGE_READONLY);
+            drop_holds(&other);
+            drop_holds(&h);
+            assert_eq!(protect(at + 2 * PAGE), PAGE_READWRITE, "level {level}: given back");
+            forget(at, GROUP * PAGE);
+        }
+    }
+
+    /// Calls `f`, which writes title memory, with a vectored handler at the
+    /// head that settles each write fault by the arbiter's last look (the
+    /// write watch's last step) and rescues anything else (counted, so a test
+    /// can fail instead of crashing). Returns (faults settled, rescued).
+    fn with_last_look(f: impl FnOnce()) -> (u64, u64) {
+        use std::sync::atomic::AtomicU64 as A;
+        use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+            RemoveVectoredExceptionHandler,
+        };
+        static SETTLED: A = A::new(0);
+        static RESCUED: A = A::new(0);
+        thread_local! { static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+        unsafe extern "system" fn on(info: *mut EXCEPTION_POINTERS) -> i32 {
+            // SAFETY: the record being dispatched.
+            let r = unsafe { &*(*info).ExceptionRecord };
+            if !ARMED.with(|a| a.get()) || r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS || r.ExceptionInformation[0] != 1 {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let at = r.ExceptionInformation[1];
+            match last_look(at) {
+                LastLook::Repaired | LastLook::Writable => {
+                    SETTLED.fetch_add(1, Relaxed);
+                }
+                _ => {
+                    RESCUED.fetch_add(1, Relaxed);
+                    let mut old = 0;
+                    // SAFETY: the test's own page.
+                    unsafe { VirtualProtect((at / PAGE * PAGE) as *const _, PAGE, RW, &mut old) };
+                }
+            }
+            EXCEPTION_CONTINUE_EXECUTION
+        }
+        let (s0, r0) = (SETTLED.load(Relaxed), RESCUED.load(Relaxed));
+        // SAFETY: a handler of our own, removed below.
+        let h = unsafe { AddVectoredExceptionHandler(1, Some(on)) };
+        ARMED.with(|a| a.set(true));
+        f();
+        ARMED.with(|a| a.set(false));
+        // SAFETY: the handle just added.
+        unsafe { RemoveVectoredExceptionHandler(h) };
+        (SETTLED.load(Relaxed) - s0, RESCUED.load(Relaxed) - r0)
+    }
+
+    /// Stage B: a title store into an idle page faults once, the fault gives
+    /// the idle run back to its base under the page's lock, and the store
+    /// lands; the page is writable at its base after. Positive control of
+    /// idle_repaired. MUST FAIL (M2) if the last look does not repair an idle
+    /// page (the store would be given up: an access violation).
+    #[test]
+    fn a_title_write_to_an_idle_page_faults_once_and_ends_writable_at_its_base() {
+        let _l = lazy(2);
+        let at = group();
+        let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7301);
+        drop_holds(&h);
+        assert!(is_idle(at + 5 * PAGE));
+        let repaired = n(&IDLE_REPAIRED);
+        let (settled, rescued) = with_last_look(|| {
+            // SAFETY: our own page; read-only (idle) until the fault repairs it.
+            unsafe { ((at + 5 * PAGE + 8) as *mut u64).write_volatile(0x5EED) };
+            // The rest of the run went back with it: no second fault.
+            unsafe { ((at + 6 * PAGE) as *mut u64).write_volatile(0x5EED) };
+        });
+        assert_eq!(rescued, 0, "MUST FAIL (M2): the idle page was not repaired");
+        assert_eq!(settled, 1, "one fault for the whole idle run");
+        assert_eq!(n(&IDLE_REPAIRED) - repaired, 1, "idle_repaired fires");
+        // SAFETY: as above.
+        assert_eq!(unsafe { ((at + 5 * PAGE + 8) as *const u64).read_volatile() }, 0x5EED, "the store landed");
+        assert_eq!(protect(at + 5 * PAGE), PAGE_READWRITE, "writable at its base");
+        assert!(!is_idle(at + 5 * PAGE));
+        // The lease handler's door (`repair_idle`) does the same.
+        let (h, _) = hold(at, GROUP * PAGE, Kind::Lease, 7302);
+        drop_holds(&h);
+        assert!(repair_idle(at + 2 * PAGE));
+        assert_eq!(protect(at + 2 * PAGE), PAGE_READWRITE);
+        assert!(!repair_idle(at + 2 * PAGE), "nothing idle left there");
+        forget(at, GROUP * PAGE);
+    }
+
+    /// Stage A/B: another owner's change reported through `touched` is
+    /// honoured on the next drop: the drop asks (no record is trusted), finds
+    /// the other owner's protection, adopts it, and leaves nothing idle; the
+    /// next hold makes it read-only again. MUST FAIL (M3) if a drop trusted a
+    /// record marked unknown (the page would be taken for our read-only, left
+    /// idle, and the next lease would skip its read-only).
+    #[test]
+    fn an_outside_change_told_by_touched_is_honoured_on_the_next_drop() {
+        let _l = lazy(2);
+        let at = group();
+        let (h, _) = hold(at, PAGE, Kind::Lease, 7401);
+        let mut old = 0;
+        // SAFETY: our own page: another owner changes it under the hold.
+        assert_ne!(unsafe { VirtualProtect(at as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut old) }, 0);
+        touched(at, PAGE);
+        let kept = n(&IDLE_KEPT);
+        let (vq0, _) = syscalls();
+        drop_holds(&h);
+        assert!(syscalls().0 > vq0, "a touched page is asked about at the drop");
+        assert_eq!(n(&IDLE_KEPT) - kept, 0, "MUST FAIL (M3): not idle: the page is not our read-only");
+        assert!(!is_idle(at));
+        assert_eq!(protect(at), PAGE_EXECUTE_READWRITE, "the other owner's protection stands");
+        let (h, _) = hold(at, PAGE, Kind::Lease, 7402);
+        assert_eq!(protect(at), PAGE_READONLY, "a new lease is read-only");
+        drop_holds(&h);
+        assert!(is_idle(at), "our own read-only now: idle");
+        forget(at, PAGE);
+        assert_eq!(protect(at), PAGE_EXECUTE_READWRITE, "the adopted base comes back");
+    }
+
+    /// A read-only base is never made writable: (a) a page whose own base is
+    /// read-only is never idle and never repaired; (b) a read-only another
+    /// owner put over an idle page and reported (`touched`) is theirs: no
+    /// fault repairs it, no wake opens it, the next hold adopts it as the base
+    /// and the last drop keeps it. Positive control of idle_touched. MUST
+    /// FAIL (M4) if an idle page marked unknown were repaired.
+    #[test]
+    fn a_read_only_base_is_never_made_writable_by_stage_b() {
+        let _l = lazy(2);
+        let mut old = 0;
+        // (a)
+        let a = group();
+        // SAFETY: our own page, read-only by its owner.
+        unsafe { VirtualProtect(a as *const _, PAGE, PAGE_READONLY, &mut old) };
+        let (h, _) = hold(a, PAGE, Kind::Lease, 7501);
+        drop_holds(&h);
+        assert!(!is_idle(a), "a read-only base is not our idle");
+        assert!(!repair_idle(a));
+        assert_eq!(last_look(a), LastLook::Foreign);
+        assert_eq!(protect(a), PAGE_READONLY);
+        // (b)
+        let b = group();
+        let (h, _) = hold(b, PAGE, Kind::Lease, 7502);
+        drop_holds(&h);
+        assert!(is_idle(b));
+        // Another owner makes it read-only (it already is) and says so.
+        // SAFETY: our own page.
+        unsafe { VirtualProtect(b as *const _, PAGE, PAGE_READONLY, &mut old) };
+        let t = n(&IDLE_TOUCHED);
+        touched(b, PAGE);
+        assert_eq!(n(&IDLE_TOUCHED) - t, 1, "idle_touched fires");
+        assert!(!repair_idle(b), "MUST FAIL (M4): an outside read-only is not repaired");
+        assert_eq!(last_look(b), LastLook::Foreign, "MUST FAIL (M4)");
+        wake(b, PAGE);
+        assert_eq!(protect(b), PAGE_READONLY, "not woken writable");
+        let (h, old_first) = hold(b, PAGE, Kind::Lease, 7503);
+        assert_eq!(old_first, PAGE_READONLY, "adopted: the other owner's read-only is the base");
+        drop_holds(&h);
+        assert!(!is_idle(b));
+        assert_eq!(protect(b), PAGE_READONLY);
+        assert!(matches!(can_write(b), Write::Foreign));
+        forget(a, PAGE);
+        forget(b, PAGE);
+        assert_eq!(protect(b), PAGE_READONLY, "forget never makes a read-only base writable");
+    }
+
+    /// Unmapping (`forget`, as title_memory_unmapping / remapped / freed call
+    /// it) drops the idle entry, and gives our read-only back first (a remap
+    /// at the same address may keep the page). MUST FAIL (M5) if forget left
+    /// an idle read-only behind.
+    #[test]
+    fn unmapping_drops_the_idle_entry() {
+        let _l = lazy(2);
+        let at = mapped_page();
+        let (h, _) = hold(at, PAGE, Kind::Lease, 7601);
+        drop_holds(&h);
+        assert!(is_idle(at));
+        let idle_before = n(&IDLE_NOW);
+        forget(at, PAGE);
+        assert!(!is_idle(at), "the entry is gone");
+        assert!(stripe(at / PAGE).get(&(at / PAGE)).is_none());
+        assert_eq!(n(&IDLE_NOW), idle_before - 1, "the gauge follows");
+        assert_eq!(protect(at), PAGE_READWRITE, "MUST FAIL (M5): our idle read-only went with the entry");
+    }
+
+    /// Kernel writes fail (not fault) on a read-only page: `wake` gives idle
+    /// pages back first. Positive control of idle_woken, with the kernel's
+    /// write shown failing before and landing after.
+    #[test]
+    fn a_kernel_write_meets_no_idle_read_only_after_wake() {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let _l = lazy(2);
+        let at = group();
+        let (h, _) = hold(at, 2 * PAGE, Kind::Lease, 7701);
+        drop_holds(&h);
+        let src = [7u8; 64];
+        let kernel_write = || {
+            let mut done = 0usize;
+            // SAFETY: the kernel copies 64 bytes of ours into our page.
+            unsafe { ReadProcessMemory(GetCurrentProcess(), src.as_ptr().cast(), at as *mut _, 64, &mut done) != 0 }
+        };
+        assert!(!kernel_write(), "the kernel's write fails on the idle read-only");
+        let woken = n(&IDLE_WOKEN);
+        wake(at, 64);
+        assert_eq!(n(&IDLE_WOKEN) - woken, 1, "idle_woken fires for the page written");
+        assert!(kernel_write(), "and lands after wake");
+        assert_eq!(protect(at), PAGE_READWRITE);
+        assert!(is_idle(at + PAGE), "a page the write does not reach stays idle");
+        forget(at, 2 * PAGE);
+    }
+
+    /// The title's VirtualProtect, through the arbiter: an idle page goes back
+    /// to its base first (the title's `old` is the page's real protection, not
+    /// our leftover), the change is made, and the records are unknown, so the
+    /// next hold asks and adopts. Positive control of title_protects.
+    #[test]
+    fn the_titles_virtual_protect_is_told_to_the_arbiter() {
+        let _l = lazy(2);
+        TITLE_PROTECT_REAL.store(VirtualProtect as *const () as usize, Relaxed);
+        let at = group();
+        let (h, _) = hold(at, PAGE, Kind::Lease, 7801);
+        drop_holds(&h);
+        assert!(is_idle(at));
+        let calls = n(&TITLE_PROTECTS);
+        let mut old = 0u32;
+        // SAFETY: the wrapper over the system's call, on our own page.
+        let ok = unsafe { title_virtual_protect(at as *const _, PAGE, PAGE_EXECUTE_READWRITE, &mut old) };
+        assert_ne!(ok, 0);
+        assert_eq!(n(&TITLE_PROTECTS) - calls, 1, "title_protects fires");
+        assert_eq!(old, PAGE_READWRITE, "the title sees the base, not our idle read-only");
+        assert!(!is_idle(at));
+        assert_eq!(protect(at), PAGE_EXECUTE_READWRITE);
+        let (h, old_first) = hold(at, PAGE, Kind::Lease, 7802);
+        assert_eq!(old_first, PAGE_EXECUTE_READWRITE, "asked again: the title's protection is the base");
+        drop_holds(&h);
+        forget(at, PAGE);
+        assert_eq!(protect(at), PAGE_EXECUTE_READWRITE);
     }
 }

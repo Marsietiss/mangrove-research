@@ -205,6 +205,11 @@ type Set = unsafe extern "system-unwind" fn(*mut u8, i32, usize) -> *mut u8;
 /// What the title's import of `name`, which the host has at `address`, is
 /// bound to.
 pub fn import(name: &str, address: usize) -> usize {
+    // PROT-LAZY: the title's own protection changes are told to the
+    // protection arbiter (VICTORY_PROT_LAZY >= 1; else the system's).
+    if name == "VirtualProtect" {
+        return crate::prot::bind_title_protect(address);
+    }
     let (which, ours) = match name {
         "memcpy" => (0, copy as *const () as usize),
         "memmove" => (1, shift as *const () as usize),

@@ -1328,6 +1328,11 @@ fn resolve(at: usize) -> bool {
         passed_on(at, "conflict: leased and writable", lease_at_entry, ro_at_entry);
         return true;
     }
+    // PROT-LAZY stage B: an idle page (a lease's leftover read-only, no hold)
+    // goes back to its base under its lock, and the store retries.
+    if prot::repair_idle(at) {
+        return true;
+    }
     match prot::can_write(at) {
         Write::Granted => {
             // Gives back a page whose holds are gone (idempotent when writable).
@@ -1369,6 +1374,10 @@ fn resolve(at: usize) -> bool {
                     }
                 });
                 if writable_now(at) {
+                    return true;
+                }
+                // PROT-LAZY stage B: the last lease left the page idle.
+                if prot::repair_idle(at) {
                     return true;
                 }
                 let holds = prot::holds_on(at);
