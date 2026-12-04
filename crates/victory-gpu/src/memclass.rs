@@ -135,6 +135,9 @@ pub fn title_memory_protection(at: usize, len: usize, protect: u32, flags: u64, 
     if len == 0 {
         return;
     }
+    // PROT-OWNER: the title (or we, for it) set this protection outside the
+    // arbiter: its records of these pages are looked at again.
+    crate::prot::touched(at, len);
     let (a, b) = (at as u64, (at as u64).saturating_add(len as u64));
     let mut r = RECORDS.write().unwrap_or_else(|e| e.into_inner());
     let protect = if reserve {
@@ -207,6 +210,9 @@ pub fn title_memory_protection_unknown(at: usize, len: usize) {
     if len == 0 {
         return;
     }
+    // PROT-OWNER: the title (or we, for it) set this protection outside the
+    // arbiter: its records of these pages are looked at again.
+    crate::prot::touched(at, len);
     let (a, b) = (at as u64, (at as u64).saturating_add(len as u64));
     let mut r = RECORDS.write().unwrap_or_else(|e| e.into_inner());
     cut(&mut r.ranges, a, b);

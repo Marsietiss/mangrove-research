@@ -758,6 +758,45 @@ fn retire_spares<T: 'static>(spares: T) {
     push_retired((number, Retired::Any(Box::new(spares))));
 }
 
+/// LEASE-DURATION: submission number -> the host fence value whose completion
+/// means every list of that submission ran on the card (its LAST signal). A
+/// read lease ends there, not at `FINISHED` (which is stored only after the
+/// landing: read-backs, late writes). Never assumed equal: the host fence is
+/// also signalled for other work. A ring; an entry is valid only for its own
+/// number (checked twice around the value).
+const SUB_RING: usize = 1024;
+static SUB_NO: [AtomicU64; SUB_RING] = [const { AtomicU64::new(0) }; SUB_RING];
+static SUB_VAL: [AtomicU64; SUB_RING] = [const { AtomicU64::new(0) }; SUB_RING];
+
+fn note_submission_fence(n: u64, value: u64) {
+    let i = n as usize % SUB_RING;
+    SUB_NO[i].store(0, Ordering::Release);
+    SUB_VAL[i].store(value, Ordering::Release);
+    SUB_NO[i].store(n, Ordering::Release);
+}
+
+/// The host fence value that completes submission `n`, once it is known (its
+/// lists' signal is assigned). `None`: not assigned yet (still recording).
+pub(crate) fn submission_fence(n: u64) -> Option<u64> {
+    let i = n as usize % SUB_RING;
+    if SUB_NO[i].load(Ordering::Acquire) != n {
+        return None;
+    }
+    let value = SUB_VAL[i].load(Ordering::Acquire);
+    (SUB_NO[i].load(Ordering::Acquire) == n).then_some(value)
+}
+
+/// The host fence (a clone of the COM pointer) and its completed value.
+pub(crate) fn host_fence() -> Option<ID3D12Fence> {
+    host().map(|h| h.fence.clone())
+}
+
+/// The host fence's completed value (0: no host).
+pub(crate) fn host_fence_completed() -> u64 {
+    // SAFETY: a plain query on our fence.
+    host().map(|h| unsafe { h.fence.GetCompletedValue() }).unwrap_or(0)
+}
+
 /// The number of the newest submission begun, and of the newest of which all
 /// before it have finished too.
 pub(crate) fn submissions() -> (u64, u64) {
@@ -7697,6 +7736,11 @@ pub(crate) fn l0_prompt_value() -> u64 {
 pub(crate) fn l0_prompt_completed() -> u64 {
     send::prompt_completed()
 }
+
+/// The prompt fence (a clone), for a lease's event wait.
+pub(crate) fn l0_prompt_fence() -> Option<ID3D12Fence> {
+    send::prompt_fence()
+}
 #[cfg(feature = "diagnostics")]
 pub(crate) mod spans;
 mod torn;
@@ -12245,6 +12289,7 @@ impl Host {
             // any thread, signals a higher one. The rest is the sender's
             // ([`Host::send_published`]).
             *submitted += 1;
+            note_submission_fence(this_submission, *submitted);
             if refresh_from_writers_mode() == 2 && crate::shadow::any_ahead() {
                 crate::shadow::extend_ahead_for_frame(crate::passframe::key(crate::passframe::Kind::Ahead), *submitted);
             }
@@ -12316,6 +12361,7 @@ impl Host {
         let sending = crate::timeline::ticks();
         if late {
             *submitted += 1;
+            note_submission_fence(this_submission, *submitted);
             #[cfg(feature = "diagnostics")]
             if let Some([front, behind]) = self.span_lists() {
                 lists.insert(0, Some(front));
@@ -12387,6 +12433,8 @@ impl Host {
         #[cfg(not(feature = "diagnostics"))]
         let groups = [&lists[..]];
         submitting(2, runs.len());
+        // The LAST group's signal completes the submission.
+        note_submission_fence(this_submission, *submitted + groups.len() as u64);
         for (i, group) in groups.iter().enumerate() {
             *submitted += 1;
             let started = std::time::Instant::now();

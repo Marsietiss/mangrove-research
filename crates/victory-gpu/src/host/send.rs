@@ -315,6 +315,11 @@ pub(super) fn prompt_value() -> u64 {
     PROMPT_VALUE.load(Ordering::Acquire)
 }
 
+/// The prompt fence (a clone), taken under the lock and waited on without it.
+pub(super) fn prompt_fence() -> Option<ID3D12Fence> {
+    PROMPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|g| g.fence.clone())
+}
+
 /// The prompt fence's completed value (`u64::MAX`: no prompt list ever ran).
 pub(super) fn prompt_completed() -> u64 {
     let guard = PROMPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -403,19 +408,18 @@ fn prompt_send(
     let samples = runs.iter().filter(|r| r.section && r.sample.is_some()).count() as u64;
     let mut lease_ids: Vec<u64> = Vec::new();
     if crate::shadow::arch1_lease::enabled() {
-        let mut spans: std::collections::BTreeMap<usize, (u64, u64)> = std::collections::BTreeMap::new();
+        // LEASE-SCOPE: the exact runs per section, not their hull.
+        let mut spans: std::collections::BTreeMap<usize, Vec<(u64, u64)>> = std::collections::BTreeMap::new();
         for run in runs.iter().filter(|r| r.section) {
-            let e = spans.entry(run.handle).or_insert((run.from, run.from + run.len));
-            e.0 = e.0.min(run.from);
-            e.1 = e.1.max(run.from + run.len);
+            spans.entry(run.handle).or_default().push((run.from, run.len));
         }
-        for (handle, (from, to)) in spans {
+        for (handle, reads) in spans {
             let mut stage: Vec<(u64, u64, &mut Option<Vec<u8>>)> = runs
                 .iter_mut()
                 .filter(|r| r.section && r.handle == handle)
                 .map(|r| (r.from, r.len, &mut r.sample))
                 .collect();
-            let id = crate::shadow::arch1_lease::acquire_staged(handle, from, to - from, Some(value), samples, &mut stage);
+            let id = crate::shadow::arch1_lease::acquire_runs(handle, &reads, Some(value), samples, &mut stage);
             if id != 0 {
                 lease_ids.push(id);
             }
@@ -585,6 +589,10 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
         let leased = !lease_ids.is_empty();
         let mut broken = false;
         for &id in lease_ids {
+            // The readback ran after the prompt list: the lease's target is
+            // reached. Release it HERE (its bypass check included) if no fault
+            // or reap has, so no sample is judged before that check.
+            crate::shadow::arch1_lease::abandon(id);
             if crate::shadow::arch1_lease::take_outcome(id) == Some(true) {
                 broken = true;
             }
@@ -1124,14 +1132,13 @@ impl Own {
         // submission), so FINISHED >= STARTED confirms its list ran. One lease
         // per section handle covering the span its deferred runs read.
         if crate::shadow::arch1_lease::enabled() && !deferred_sections.is_empty() {
-            let mut spans: std::collections::BTreeMap<usize, (u64, u64)> = std::collections::BTreeMap::new();
+            // LEASE-SCOPE: the exact runs per section, not their hull.
+            let mut spans: std::collections::BTreeMap<usize, Vec<(u64, u64)>> = std::collections::BTreeMap::new();
             for (handle, off, n) in deferred_sections {
-                let e = spans.entry(handle).or_insert((off, off + n));
-                e.0 = e.0.min(off);
-                e.1 = e.1.max(off + n);
+                spans.entry(handle).or_default().push((off, n));
             }
-            for (handle, (from, to)) in spans {
-                crate::shadow::arch1_lease::acquire(handle, from, to - from, None, 0);
+            for (handle, reads) in spans {
+                crate::shadow::arch1_lease::acquire_runs(handle, &reads, None, 0, &mut []);
             }
         }
         // Every laid-out direct run is in this list now: a let-go may sample

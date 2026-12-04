@@ -391,14 +391,20 @@ pub(crate) fn say(frames: f64) {
     let issued_runs = ISSUED_RUNS.swap(0, Relaxed);
     let (stalls, lease_ms, broken, judged, judged_div, failed, orphans) = super::arch1_lease::stats();
     let (bypassed, views_added, host_waits, watch_held) = super::arch1_lease::lookup_stats();
+    let (lost_ro, restore_failed, unclaimed_ro) = super::arch1_lease::leak_stats();
     let unleased = if super::arch1_lease::on() { 0 } else { issued_runs };
+    let (orphan_src, races) = super::arch1_lease::orphan_sources();
+    let (wait_max, wait_kinds, wait_parts, landing_lag) = super::arch1_lease::wait_split();
     tracing::info!(
-        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} working_set_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls={stalls} lease_ms={lease_ms:.3} broken_leases={broken} unleased_reads={unleased} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={} judged_samples={judged} judged_divergences={judged_div} failed_samples={failed} orphan_protections={orphans} bypassed_leases={bypassed} lease_views_added={views_added} host_write_waits={host_waits} watch_opens_held={watch_held}",
+        "ARCH1 SECTION per frame: sections_opened={} heaps_live={live} heap_MiB={:.2} process_commit_MiB={:?} working_set_MiB={:?} private_MiB={:?} direct_MiB/frame={:.3} gpu_reads_issued={issued_runs} copied_MiB/frame:{copied} lease_stalls={stalls} lease_ms={lease_ms:.3} broken_leases={broken} unleased_reads={unleased} fence_waits={} fence_max_ms={:.3} fence_timeouts={} canary_samples={} canary_divergences={} judged_samples={judged} judged_divergences={judged_div} failed_samples={failed} orphan_protections={orphans} bypassed_leases={bypassed} lease_views_added={views_added} host_write_waits={host_waits} watch_opens_held={watch_held} lost_ro={lost_ro} restore_failed={restore_failed} unclaimed_ro={unclaimed_ro} watch_redispatched={} trace_handler_seen={} trace[stale_retry,notmapped,foreign,guard,gone,onlyguard_or_conflict]={:?} orphan_src[dead_entry,entry_gone,conflict,deadline]={:?} races[hold_gone,hold_taken]={:?} lease_wait_max_ms={:.3} waits[prompt,submission](n,ms)={:?} wait_parts_ms[not_sent,fence_event,release]={:.2?} landing_lag_saved={} release_us[lock_wait,bypass_check,drop_pages,already_gone]={:?} acquire_us[views,lock_wait,holds,attach,inflight_waits]={:?} {}",
         OPENED.load(Relaxed), mib(heap_bytes), queried.then(|| mib(memory.PagefileUsage as u64)),
         queried.then(|| mib(memory.WorkingSetSize as u64)),
         queried.then(|| mib(memory.PrivateUsage as u64)), per_frame(ISSUED_BYTES.swap(0, Relaxed)),
         FENCE_WAITS.swap(0, Relaxed), FENCE_MAX_US.swap(0, Relaxed) as f64 / 1000.0,
         FENCE_TIMEOUTS.swap(0, Relaxed), CANARY_SAMPLES.swap(0, Relaxed), CANARY_DIVERGENCES.swap(0, Relaxed),
+        crate::watch::REDISPATCHED.load(Relaxed), super::arch1_lease::handler_seen(), super::arch1_lease::passed_on_counts(),
+        orphan_src, races, wait_max, wait_kinds, wait_parts, landing_lag, super::arch1_lease::release_split(), super::arch1_lease::acquire_split(),
+        crate::prot::cost(),
     );
 }
 

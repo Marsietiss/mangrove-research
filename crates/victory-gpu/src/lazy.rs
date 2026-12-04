@@ -465,7 +465,11 @@ fn protect(at: usize, len: usize, protection: u32) -> bool {
     let mut old = 0;
     // SAFETY: pages of a lazy copy's title memory, private memory of the
     // title's whose protection is ours to change (see the file).
-    unsafe { VirtualProtect(at as *const _, len, protection, &mut old) != 0 }
+    let ok = unsafe { VirtualProtect(at as *const _, len, protection, &mut old) != 0 };
+    // PROT-OWNER: not an arbiter client yet (P2): tell it AFTER the change,
+    // so its records of these pages are looked at again before trusted.
+    crate::prot::touched(at, len);
+    ok
 }
 
 impl Lander {

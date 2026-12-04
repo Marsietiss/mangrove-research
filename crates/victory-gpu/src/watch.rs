@@ -851,6 +851,9 @@ fn prepare_rw(start: u64, len: u64) {
                 // asked about just above; restored to read-write, write watch
                 // kept. A refusal is ignored (the open then refuses, counted).
                 unsafe { VirtualProtect(from as *const _, (to - from) as usize, PAGE_READWRITE, &mut old) };
+                // Changed outside the arbiter: its records of these pages are
+                // no longer to be trusted without a look.
+                crate::prot::touched(from as usize, (to - from) as usize);
             }
         }
         at = next;
@@ -3406,6 +3409,55 @@ pub(crate) fn lease_block_guarded(block: usize) -> bool {
     PROTECTED.any(block, block + 1)
 }
 
+/// ARCH-1 B1-LEASE: whether an opening for writing of `block` is under way
+/// ([`OPENING`], its protection change runs outside the guards' lock). The
+/// lease's release must not put such a page back read-only: the opening wants
+/// it writable and will clear its notes after.
+pub(crate) fn lease_block_opening(block: usize) -> bool {
+    OPENING.any(block, block + 1)
+}
+
+/// PROT-OWNER: a guard's read-only as a hold in the protection arbiter. Returns
+/// the protection the first block had before the hold (the `guardable` test)
+/// and whether every block got its hold (a page that is not committed does not:
+/// the caller rolls back). The arbiter changes the protection, not this.
+fn guard_hold(from: usize, to: usize) -> (u32, bool) {
+    let mut old_first = windows_sys::Win32::System::Memory::PAGE_READWRITE;
+    let mut seen = false;
+    let mut all = true;
+    for block in from..to {
+        let (holds, old) = crate::prot::hold(block * BLOCK, BLOCK, crate::prot::Kind::Guard, block as u64);
+        if !seen {
+            old_first = old;
+            seen = true;
+        }
+        // The whole block or nothing (as the whole-block VirtualProtect it
+        // replaces): a block only partly committed is not guarded, so pages
+        // committed into it later are never left unwatched.
+        if holds.len() != BLOCK / crate::prot::PAGE {
+            all = false;
+            break;
+        }
+    }
+    if !all {
+        let _ = crate::prot::drop_at(from * BLOCK, (to - from) * BLOCK, crate::prot::Kind::Guard);
+    }
+    (old_first, all)
+}
+
+/// PROT-OWNER: drop a guard's holds on `block`. `true` when the block is
+/// writable now (no read lease holds it); `false` when a lease still does, so
+/// the caller must NOT make it writable: the lease's release (or the next
+/// fault, which the lease handler resolves) gives it back.
+fn guard_open(block: usize) -> (u32, bool) {
+    let (old, writable) = crate::prot::drop_at(block * BLOCK, BLOCK, crate::prot::Kind::Guard);
+    if !writable && crate::prot::lease_holds(block * BLOCK) {
+        // Counted (`watch_opens_held`): the lease's release gives it back.
+        crate::shadow::arch1_lease::watch_opens_held(block * BLOCK);
+    }
+    (old, writable)
+}
+
 /// Tests: the write watch opens `block` (`unguard`, under the guards' lock),
 /// as a view mapped elsewhere or a kernel write would.
 #[cfg(test)]
@@ -3426,6 +3478,37 @@ pub(crate) fn lease_test_guard(block: usize, guarded: bool) {
     } else {
         PROTECTED.clear(block);
     }
+}
+
+/// Tests: mark a block as being opened for writing outside the lock (the
+/// `OPENING` note), so the lease release's composition with an opening under
+/// way can be exercised, and clear it after.
+#[cfg(test)]
+pub(crate) fn lease_test_opening(block: usize, opening: bool) {
+    if opening {
+        OPENING.claim(block);
+    } else {
+        OPENING.clear(block);
+    }
+}
+
+/// Tests: whether the outside-the-lock opening would claim `block`
+/// ([`open_alone_note`]), without a `Guards`: the lease must refuse it for a
+/// block it holds. The lease-side note is not touched (the call returns early
+/// on a leased block).
+#[cfg(test)]
+pub(crate) fn lease_test_open_alone_note(block: usize) -> bool {
+    let mut g = guards();
+    let claimed = open_alone_note(&mut g, block);
+    if claimed {
+        // The probe claimed it: give the note back as `open_alone_finish`
+        // would (no protection change is made here).
+        OPENING.clear(block);
+        OPENING_N.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        g.protected.remove(block);
+        g.clean.remove(block);
+    }
+    claimed
 }
 
 #[track_caller]
@@ -4886,18 +4969,16 @@ impl Arming {
             // holds its 4 MiB stripe, so another asking on the same stripe
             // waits and one on another goes at once (one read when off).
             let _vp = lock_vp_range(from, to);
-            let mut old = 0;
             let timed = protection_timed();
             #[cfg(feature = "diagnostics")]
             let started = std::time::Instant::now();
-            // SAFETY: title view memory; only its protection changes.
-            let mut done = unsafe {
-                VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, PAGE_READONLY, &mut old) != 0
-            };
+            // PROT-OWNER: the arbiter makes the pages read-only and names the
+            // hold (it is the one place that changes a title page's protection).
+            let (old, mut done) = guard_hold(from, to);
             if done && !crate::lazy::guardable(from * BLOCK, old) {
-                // Not for us to guard (as `protect_here`): as it was.
-                // SAFETY: as above.
-                unsafe { VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, old, &mut old) };
+                // Not for us to guard (as `protect_here`): the arbiter gives it
+                // back.
+                let _ = crate::prot::drop_at(from * BLOCK, (to - from) * BLOCK, crate::prot::Kind::Guard);
                 done = false;
             }
             if done {
@@ -5023,17 +5104,11 @@ fn settle_arming(g: &mut Guards, done: ArmDone) {
             g.arming.remove(block);
             ARMING.clear(block);
             if g.disturbed.remove(block) {
-                let mut old = 0;
-                // SAFETY: a block of ours opened while it was being made
-                // read-only: writable, as the opening left it.
-                unsafe {
-                    if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0
-                        && !crate::lazy::guardable(block * BLOCK, old)
-                    {
-                        VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
-                    }
-                    crate::lazy::keep_ahead(block * BLOCK, BLOCK);
-                }
+                // PROT-OWNER: a block of ours opened while it was being made
+                // read-only: the arbiter gives it back (a lease holding it keeps
+                // it read-only).
+                let (_old, _writable) = guard_open(block);
+                crate::lazy::keep_ahead(block * BLOCK, BLOCK);
             }
         }
         let mut uncommitted_until = 0;
@@ -5064,17 +5139,9 @@ fn settle_arming(g: &mut Guards, done: ArmDone) {
                 g.arming.remove(block);
                 ARMING.clear(block);
                 if g.disturbed.remove(block) {
-                    let mut old = 0;
-                    // SAFETY: a block of ours opened while it was being made
-                    // read-only: writable, as the opening left it.
-                    unsafe {
-                        if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0
-                            && !crate::lazy::guardable(block * BLOCK, old)
-                        {
-                            VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
-                        }
-                        crate::lazy::keep_ahead(block * BLOCK, BLOCK);
-                    }
+                    // PROT-OWNER: as above, through the arbiter.
+                    let (_old, _writable) = guard_open(block);
+                    crate::lazy::keep_ahead(block * BLOCK, BLOCK);
                     crate::wtaudit::protected(block, 1, false);
                 }
             }
@@ -5237,12 +5304,11 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
     }
     // Ahead of the protection.
     PROTECTED.set(block);
-    let mut old = 0;
     let timed = protection_timed();
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
-    // SAFETY: title view memory; only its protection changes.
-    let done = unsafe { VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READONLY, &mut old) } != 0;
+    // PROT-OWNER: the arbiter makes the page read-only and names the hold.
+    let (old, done) = guard_hold(block, block + 1);
     #[cfg(feature = "diagnostics")]
     {
         tally(5, 1);
@@ -5258,9 +5324,8 @@ fn protect_alias(g: &mut Guards, block: usize) -> bool {
         return true;
     }
     if done {
-        // Not for us to guard: as it was.
-        // SAFETY: as above.
-        unsafe { VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old) };
+        // Not for us to guard: the arbiter gives it back.
+        let _ = crate::prot::drop_at(block * BLOCK, BLOCK, crate::prot::Kind::Guard);
     }
     PROTECTED.clear(block);
     false
@@ -5271,24 +5336,15 @@ fn protect_here(g: &mut Guards, from: usize, to: usize) {
     let _timed = under(HERE);
     use windows_sys::Win32::System::Memory::{PAGE_READONLY, PAGE_READWRITE, VirtualProtect};
     let set = |from: usize, to: usize| {
-        let mut old = 0;
         let timed = protection_timed();
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
-        // SAFETY: title view memory; only its protection changes.
-        let mut done = unsafe {
-            VirtualProtect(
-                (from * BLOCK) as *const _,
-                (to - from) * BLOCK,
-                PAGE_READONLY,
-                &mut old,
-            ) != 0
-        };
+        // PROT-OWNER: the arbiter makes the pages read-only and names the hold.
+        let (old, mut done) = guard_hold(from, to);
         if done && !crate::lazy::guardable(from * BLOCK, old) {
             // What is there is not for us to guard (code, or memory the
-            // title protects itself): as it was.
-            // SAFETY: as above.
-            unsafe { VirtualProtect((from * BLOCK) as *const _, (to - from) * BLOCK, old, &mut old) };
+            // title protects itself): the arbiter gives it back.
+            let _ = crate::prot::drop_at(from * BLOCK, (to - from) * BLOCK, crate::prot::Kind::Guard);
             done = false;
         }
         if done {
@@ -5562,6 +5618,18 @@ fn open_alone_here(g: &Guards, block: usize) -> bool {
 /// [`SOLE`] cleared here and lets it go; the caller opens under the lock).
 fn open_alone_note(g: &mut Guards, block: usize) -> bool {
     let _timed = under(OPEN);
+    // ARCH-1 B1-LEASE: a block a read lease holds is opened only through
+    // `unguard`, under the lock, which defers to the lease and leaves the page
+    // read-only until the last release makes it writable. An opening here would
+    // take that page writable outside the lock, under the lease, and clear
+    // `PROTECTED` after it: the lease's own restore could then find the block
+    // guarded and put the page back read-only with no owner, and the store the
+    // handler retried would fault where no handler claims it (ARCH1-LEASE-CRASH-1,
+    // run 20261204-052342: write 0xe320086: read-only, guarded=true,
+    // cover_run=true, leased=false, owned=false).
+    if crate::prot::lease_holds(block * BLOCK) {
+        return false;
+    }
     OPENING_N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     SOLE.clear(block);
     if !OPENING.claim(block) {
@@ -5608,12 +5676,14 @@ fn open_small_map(block: usize) -> bool {
         };
         if asked != 0 && info.State == MEM_COMMIT && info.Protect == PAGE_READONLY {
             let run = next.min(end) - page;
-            let mut old = 0;
-            // SAFETY: committed read-only pages inside our block, asked about
-            // just above.
-            if unsafe { VirtualProtect(page as *const _, run, PAGE_READWRITE, &mut old) } != 0 {
-                any = true;
-            }
+            // PROT-OWNER: the arbiter gives the guard's holds back, page by
+            // page, so a block mapped smaller than itself opens exactly the
+            // pages that exist (and a lease holding one keeps it read-only).
+            let (_, writable) = crate::prot::drop_at(page, run, crate::prot::Kind::Guard);
+            any |= writable;
+            // A read-only page with no arbiter entry is NOT ours to open: every
+            // guard of the watch holds through the arbiter, so it belongs to
+            // another owner (a lazy window, the title's own read-only).
         }
         page = next;
     }
@@ -5649,18 +5719,13 @@ fn open_alone_finish(block: usize) {
     let timed = protection_timed();
     #[cfg(test)]
     slow_open_in_test(block);
-    // SAFETY: a block we made read-only; nobody guards it again or maps
-    // other memory there before `OPENING` is cleared.
-    unsafe {
-        if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 {
-            if !crate::lazy::guardable(block * BLOCK, old) {
-                VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
-            }
-        } else if small_map_open() {
-            open_small_map(block);
-        }
-        crate::lazy::keep_ahead(block * BLOCK, BLOCK);
-    }
+    // PROT-OWNER: dropping the guard's hold gives write access unless a read
+    // lease took the page meanwhile; then it stays read-only and the lease's
+    // release gives it back. The arbiter is the one place that decides, so no
+    // protection change lands outside it (ARCH1-LEASE-CRASH-1's race).
+    let _ = old;
+    let _writable = guard_open(block);
+    crate::lazy::keep_ahead(block * BLOCK, BLOCK);
     protection_changed(timed, false);
     crate::wtaudit::protected(block, 1, false);
     PROTECTED.clear(block);
@@ -6072,6 +6137,11 @@ fn open_aliased_note(g: &mut Guards, block: usize) -> Option<Vec<usize>> {
     if opened.iter().any(|&b| g.arming.contains(b)) {
         return None;
     }
+    // ARCH-1 B1-LEASE: a block a read lease holds is opened only through
+    // `unguard` (which defers to the lease, `open_alone_note`'s reason).
+    if opened.iter().any(|&b| crate::prot::lease_holds(b * BLOCK)) {
+        return None;
+    }
     // Claimed all, or none (as `open_alone_note`, each).
     OPENING_N.fetch_add(opened.len(), SeqCst);
     for (i, &b) in opened.iter().enumerate() {
@@ -6408,25 +6478,14 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
         let began = timed.then(std::time::Instant::now);
         #[cfg(test)]
         slow_open_in_test(block);
-        // ARCH-1 B1-LEASE: a page a read lease holds stays read-only until the
-        // lease's last release, which then makes it read-write (the notes
-        // above are the watch's own and change as before).
-        let leased = crate::shadow::arch1_lease::watch_opens_held(block * BLOCK);
-        // SAFETY: a block we made read-only.
-        unsafe {
-            if !leased {
-                if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 {
-                    if !crate::lazy::guardable(block * BLOCK, old) {
-                        // Not what we left there: the address is other memory's
-                        // (code's, say), which keeps its protection.
-                        VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
-                    }
-                } else if small_map_open() {
-                    open_small_map(block);
-                }
-            }
-            crate::lazy::keep_ahead(block * BLOCK, BLOCK);
-        }
+        // PROT-OWNER: dropping the guard's hold gives write access, unless a
+        // read lease still holds the page; then it stays read-only and the
+        // lease's release (or the next fault, which the lease handler resolves)
+        // gives it back. The arbiter is the one place that decides.
+        #[cfg(test)]
+        slow_open_in_test(block);
+        let (_old, _writable) = guard_open(block);
+        crate::lazy::keep_ahead(block * BLOCK, BLOCK);
         protection_changed(began, true);
         crate::wtaudit::protected(block, 1, false);
         PROTECTED.clear(block);
@@ -7092,6 +7151,8 @@ fn remap_invalidate(at: usize, len: usize) {
 /// neither guarded nor writable) and a kernel read into it fail, so the
 /// write access is given back.
 pub fn title_memory_remapped(at: usize, len: usize) {
+    // PROT-OWNER: holds and bases were of the memory that was there.
+    crate::prot::forget(at, len);
     remap_invalidate(at, len);
     views_forget(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
     crate::texback::remapped(at, len);
@@ -7110,6 +7171,8 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
     if len != 0 && crate::wcnoback::any() {
         crate::wcnoback::memory_gone(at, at.saturating_add(len));
     }
+    // PROT-OWNER: holds and bases are of the memory that is going.
+    crate::prot::forget(at, len);
     remap_invalidate(at, len);
     views_forget(at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
     crate::texback::remapped(at, len);
@@ -7150,6 +7213,11 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 /// was noted of its blocks (guarded, clean, absent) would be taken for true
 /// of the next memory at the address.
 pub fn title_memory_freed(at: usize, len: usize) {
+    // PROT-OWNER: holds and bases are of the memory that is going.
+    {
+        let end = if len != 0 { at.saturating_add(len) } else { allocation_end(at, at).max(at.saturating_add(1)) };
+        crate::prot::forget(at, end - at);
+    }
     // ARCH1-FIX-2: a heap the card opened on this memory makes the title's
     // VirtualFree fail (error 87) while it stands. The low-private let-go
     // (`xmem::lowprivate::back`) only covers the <4 GiB reservation runs; the
@@ -7631,13 +7699,35 @@ pub(crate) fn install() {
                 return EXCEPTION_CONTINUE_EXECUTION;
             }
         }
+        // PROT-OWNER routing, ONE look under the page's lock (`prot::settle`):
+        // writable now -> a stale fault, retried; a read lease holds it (taken
+        // after the lease handler passed this fault on, run 20261204-070306)
+        // -> re-dispatched, so it faults again into the lease handler, which
+        // waits. Never given up on either (run 20261204-073512: the two
+        // looks apart raced a lease taking the page).
+        match crate::prot::settle(at) {
+            crate::prot::Settle::Writable => return EXCEPTION_CONTINUE_EXECUTION,
+            crate::prot::Settle::Leased => {
+                REDISPATCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            crate::prot::Settle::Other => {}
+        }
+        // (A page no arbiter look can settle: the plain query too, for memory
+        // the arbiter never saw.)
         if writable(at) {
             return EXCEPTION_CONTINUE_EXECUTION;
         }
         match ours {
-            Some(exit) => fail(exit),
+            Some(exit) => {
+                gave_up_note(at);
+                fail(exit)
+            }
             None if came_back(at, true) => EXCEPTION_CONTINUE_EXECUTION,
-            None => EXCEPTION_CONTINUE_SEARCH,
+            None => {
+                gave_up_note(at);
+                EXCEPTION_CONTINUE_SEARCH
+            }
         }
     }
     // SAFETY: the handler only touches our guard state and protections.
@@ -7658,6 +7748,47 @@ pub(crate) fn install() {
             crate::shadow::arch1_lease::install_handler();
         }
     });
+}
+
+/// PROT-OWNER: stores the write watch handed back to the lease handler (the
+/// page leased after the lease handler passed the fault on). Since the start.
+pub(crate) static REDISPATCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// PROT-OWNER diagnostic: the write watch passes on a store into a committed
+/// read-only page (the next handler, or none: an access violation). Names who
+/// the arbiter says holds it and what the watch's lock-free bits say, so the
+/// owner of the read-only is known from one run. Rate-limited.
+fn gave_up_note(at: usize) {
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    static LOGGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    if n == 0 || info.Protect == windows_sys::Win32::System::Memory::PAGE_READWRITE {
+        return;
+    }
+    let k = LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if k >= 32 && !k.is_multiple_of(256) {
+        return;
+    }
+    let block = at / BLOCK;
+    tracing::error!(
+        at = format_args!("{at:#x}"),
+        base = format_args!("{:#x}", info.BaseAddress as usize),
+        alloc = format_args!("{:#x}", info.AllocationBase as usize),
+        state = info.State,
+        kind = info.Type,
+        protect = info.Protect,
+        region = info.RegionSize,
+        holds = %crate::prot::describe(at),
+        protected = PROTECTED.any(block, block + 1),
+        opening = OPENING.any(block, block + 1),
+        sole = SOLE.any(block, block + 1),
+        published = PUBLISHED.any(block, block + 1),
+        lazy_on = crate::lazy::on(),
+        "PROT-OWNER: the write watch passes on a store into a read-only page"
+    );
 }
 
 /// Whether `at` is committed read-write memory now.
@@ -7957,13 +8088,33 @@ mod tests {
         // SAFETY: inside our reservation.
         unsafe {
             assert!(!VirtualAlloc(base as _, 8192, MEM_COMMIT, PAGE_READWRITE).is_null());
+        }
+        // Guarded through the arbiter, as every guard of the watch is (the
+        // pages that exist get holds).
+        let (held, _) = crate::prot::hold(base, BLOCK, crate::prot::Kind::Guard, (base / BLOCK) as u64);
+        assert_eq!(held.len(), 2);
+        // SAFETY: inside our reservation.
+        unsafe {
             let mut old = 0;
-            assert_ne!(VirtualProtect(base as _, 8192, PAGE_READONLY, &mut old), 0);
             assert_eq!(VirtualProtect(base as _, BLOCK, PAGE_READWRITE, &mut old), 0, "the whole block fails");
         }
         assert!(!writable(base));
         assert!(open_small_map(base / BLOCK));
         assert!(writable(base) && writable(base + 4096));
+        // A read-only page the arbiter never held is another owner's: left alone.
+        // SAFETY: inside our reservation.
+        unsafe {
+            let mut old = 0;
+            assert_ne!(VirtualProtect(base as _, 4096, PAGE_READONLY, &mut old), 0);
+        }
+        crate::prot::forget(base, BLOCK);
+        assert!(!open_small_map(base / BLOCK), "MUST FAIL if the fallback opened a page nobody held through the arbiter");
+        assert!(!writable(base));
+        // SAFETY: inside our reservation.
+        unsafe {
+            let mut old = 0;
+            assert_ne!(VirtualProtect(base as _, 4096, PAGE_READWRITE, &mut old), 0);
+        }
         // Nothing left to open.
         assert!(!open_small_map(base / BLOCK));
         // The counter only counts (other tests' faults share it: no exact

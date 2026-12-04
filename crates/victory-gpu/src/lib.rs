@@ -69,6 +69,8 @@ mod indirect;
 #[cfg(windows)]
 mod inplace;
 #[cfg(windows)]
+mod prot;
+#[cfg(windows)]
 mod land;
 #[cfg(windows)]
 mod lazy;
