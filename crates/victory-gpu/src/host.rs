@@ -16068,6 +16068,7 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
         return;
     }
     let _backing_write = if title_dst && crate::arch2::on() { crate::watch::backing::writer(dst as usize, len) } else { None };
+    let _protection = title_dst.then(|| crate::prot::pin_copy_destination(dst as usize, len));
     if title_dst {
         crate::arch2::trace(dst as usize, len, format_args!("copy_mapped into title"));
         // The kernel writes the destination: it must not be guarded, nor a page a lazy copy holds ahead (`crate::lazy`).
