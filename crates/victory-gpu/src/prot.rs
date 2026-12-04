@@ -236,7 +236,7 @@ static TITLE_PROTECT_BOUND: AtomicU64 = AtomicU64::new(0);
 victory_core::launch_var!(
     "VICTORY_PROT_LAZY",
     "0",
-    "Protection arbiter syscall cuts: 0 off; 1 lease holds from records; 2 = 1 + idle lease pages"
+    "Protection arbiter syscall cuts: 0 off; 1 lease holds from records; 2 = 1 + idle lease pages; 3 = 1 + guard records; 4 = 2 + 3"
 );
 victory_core::launch_var!("VICTORY_PROT_STRIPES", "1024", "Protection arbiter lock stripes (power of two, 1..=1024)");
 
@@ -255,8 +255,8 @@ fn stage_b(level: u8) -> bool {
 }
 
 /// Guard records (PROT-LAZY-2) at this level.
-fn guard_records(_level: u8) -> bool {
-    false
+fn guard_records(level: u8) -> bool {
+    level >= 3
 }
 
 /// A base a store may land on (an idle page goes back to it on the first
@@ -291,7 +291,7 @@ pub(crate) fn lazy_level() -> u8 {
     if l != u8::MAX {
         return l;
     }
-    let v = std::env::var("VICTORY_PROT_LAZY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0).min(2);
+    let v = std::env::var("VICTORY_PROT_LAZY").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(0).min(4);
     LEVEL.store(v, Relaxed);
     v
 }
@@ -2903,6 +2903,99 @@ mod tests {
         joined.unwrap().join().unwrap();
         assert!(!got_in, "MUST FAIL (P1-G): a hold got in during the outside change");
         forget(at, groups * GROUP * PAGE);
+    }
+
+    /// PROT-LAZY-2 guard records (level 3): a guard's hold and drop on a page
+    /// the records know make NO VirtualQuery (one VirtualProtect each, as
+    /// today); the first hold asks (no record yet). Level 2 (old guard rule)
+    /// asks at every hold and last drop: the control. Positive controls of
+    /// guard_vq_skipped and probed. MUST FAIL on 5eac7d38d (no level 3: it
+    /// clamps to 2 and asks).
+    #[test]
+    fn guard_records_make_no_query_for_a_known_page() {
+        for (level, asks) in [(2u8, true), (3, false)] {
+            let _l = lazy(level);
+            let at = group();
+            let (g, _) = hold(at, GROUP * PAGE, Kind::Guard, 8801);
+            drop_holds(&g);
+            assert_eq!(protect(at), PAGE_READWRITE);
+            let (skip, probed) = ([n(&GUARD_VQ_SKIPPED[0]), n(&GUARD_VQ_SKIPPED[1])], n(&PROBED[1]));
+            let s0 = syscalls();
+            let (g, old) = hold(at, GROUP * PAGE, Kind::Guard, 8802);
+            let s1 = syscalls();
+            assert_eq!(old, PAGE_READWRITE, "the guardable test sees the base");
+            assert_eq!(protect(at + 9 * PAGE), PAGE_READONLY);
+            let s2 = syscalls();
+            let (_, writable) = drop_at(at, GROUP * PAGE, Kind::Guard);
+            let s3 = syscalls();
+            assert!(writable);
+            assert_eq!(protect(at + 9 * PAGE), PAGE_READWRITE);
+            // (The test's own `protect` looks are left out of the count.)
+            let (vq, vp) = ((s1.0 - s0.0) + (s3.0 - s2.0), (s1.1 - s0.1) + (s3.1 - s2.1));
+            assert_eq!(vp, 2, "level {level}: one VirtualProtect each way");
+            if asks {
+                assert!(vq >= 2, "level {level}: the old guard rule asks at the hold and the drop");
+            } else {
+                assert_eq!(vq, 0, "MUST FAIL on 5eac7d38d: guard records ask nothing");
+                assert!(n(&GUARD_VQ_SKIPPED[0]) > skip[0] && n(&GUARD_VQ_SKIPPED[1]) > skip[1], "guard_vq_skipped fires");
+                assert_eq!(n(&PROBED[1]) - probed, 2, "probed fires: both calls checked the record");
+            }
+            drop(g);
+            forget(at, GROUP * PAGE);
+        }
+    }
+
+    /// Guard records keep the untold-replacement rule (`other_memory_at_a_
+    /// guarded_address_*`): a page changed behind the arbiter's back while
+    /// nobody held it is seen by the hold's own `VirtualProtect` (its old
+    /// value): that protection is the base reported to the watch's guardable
+    /// test and the one given back. Positive control of probe_miss. MUST FAIL
+    /// if the hold trusted the record (the drop would make it plain writable).
+    #[test]
+    fn guard_records_adopt_an_untold_change_seen_by_the_hold() {
+        use windows_sys::Win32::System::Memory::PAGE_EXECUTE_READ;
+        let _l = lazy(3);
+        let at = group();
+        let (g, _) = hold(at, GROUP * PAGE, Kind::Guard, 8901);
+        drop_holds(&g);
+        let mut old = 0;
+        // SAFETY: our own pages, changed with nothing told (as new memory at
+        // the address would be).
+        unsafe { VirtualProtect(at as *const _, GROUP * PAGE, PAGE_EXECUTE_READ, &mut old) };
+        let miss = n(&PROBE_MISS[1]);
+        let (g, old_first) = hold(at, GROUP * PAGE, Kind::Guard, 8902);
+        assert_eq!(old_first, PAGE_EXECUTE_READ, "MUST FAIL: the guardable test sees what was there");
+        assert_eq!(n(&PROBE_MISS[1]) - miss, 1, "probe_miss fires");
+        assert_eq!(protect(at), PAGE_READONLY, "held");
+        drop_holds(&g);
+        assert_eq!(protect(at + 5 * PAGE), PAGE_EXECUTE_READ, "MUST FAIL: given back to what was there");
+        forget(at, GROUP * PAGE);
+    }
+
+    /// Guard records: a page changed behind the arbiter's back UNDER a guard's
+    /// hold is seen by the drop's `VirtualProtect` (its old value is not our
+    /// read-only): that protection is put back and adopted, as the asking
+    /// drop would have left it. MUST FAIL if the drop trusted the record (the
+    /// other owner's protection would be replaced by the base).
+    #[test]
+    fn guard_records_put_back_an_untold_change_seen_by_the_drop() {
+        let _l = lazy(3);
+        let at = group();
+        let (g, _) = hold(at, GROUP * PAGE, Kind::Guard, 9001);
+        drop_holds(&g);
+        let (g, _) = hold(at, GROUP * PAGE, Kind::Guard, 9002);
+        let mut old = 0;
+        // SAFETY: our own pages, changed under the hold with nothing told.
+        unsafe { VirtualProtect(at as *const _, GROUP * PAGE, PAGE_EXECUTE_READWRITE, &mut old) };
+        let miss = n(&PROBE_MISS[1]);
+        drop_holds(&g);
+        assert_eq!(protect(at + 7 * PAGE), PAGE_EXECUTE_READWRITE, "MUST FAIL: the other owner's protection stands");
+        assert_eq!(n(&PROBE_MISS[1]) - miss, 1, "probe_miss fires");
+        let (g, old_first) = hold(at, GROUP * PAGE, Kind::Guard, 9003);
+        assert_eq!(old_first, PAGE_EXECUTE_READWRITE, "adopted as the base");
+        drop_holds(&g);
+        assert_eq!(protect(at), PAGE_EXECUTE_READWRITE);
+        forget(at, GROUP * PAGE);
     }
 
     /// Stage B observer: a lease taking an idle page looks at a sample of

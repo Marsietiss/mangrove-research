@@ -9511,6 +9511,18 @@ mod tests {
         other_memory_at_a_guarded_address();
     }
 
+    /// The same with the arbiter's guard records on (PROT-LAZY-2,
+    /// `VICTORY_PROT_LAZY=3`): a guard's hold and drop trust the records, and
+    /// the `VirtualProtect` they make checks them by its old value, so code
+    /// and private memory put at a guarded address untold keep their
+    /// protection. MUST FAIL if guard records trusted the record unchecked.
+    #[test]
+    fn other_memory_at_a_guarded_address_keeps_its_protection_with_guard_records() {
+        crate::prot::set_test_level(Some(3));
+        other_memory_at_a_guarded_address();
+        crate::prot::set_test_level(None);
+    }
+
     fn other_memory_at_a_guarded_address() {
         use windows_sys::Win32::System::Memory::{
             CreateFileMappingW, MEM_PRESERVE_PLACEHOLDER, MEM_REPLACE_PLACEHOLDER, MapViewOfFile3, PAGE_EXECUTE_READ,
