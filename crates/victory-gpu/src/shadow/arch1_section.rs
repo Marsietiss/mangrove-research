@@ -293,8 +293,14 @@ pub(super) fn extra_buffer(
 ) -> Option<(inplace::Placed, bool, super::alias_extra::Epoch)> {
     use super::alias_extra::Refuse as R;
     let Ok(_mapping) = REMAPPING.try_read() else { return R::no(0) };
-    let (Cover::Run(handle, offset), Some((section_bytes, _))) = inplace::section_source(address, len) else {
-        return R::no(1);
+    let (cover, section) = inplace::section_source(address, len);
+    let (Cover::Run(handle, offset), Some((section_bytes, _))) = (cover, section) else {
+        return R::no(match cover {
+            _ if crate::heap_twin::private_heap(address, len) => 12,
+            Cover::Holes => 13,
+            Cover::Scattered => 14,
+            _ => 1,
+        });
     };
     let end = offset.checked_add(len as u64).or_else(|| R::no(2))?;
     if end > section_bytes || !section_bytes.is_multiple_of(64 << 10) {

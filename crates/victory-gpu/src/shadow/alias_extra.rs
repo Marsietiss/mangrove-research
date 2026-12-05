@@ -14,20 +14,37 @@ pub(crate) fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("VICTORY_ALIAS_EXTRA_BUFFERS").is_some_and(|value| value == "1"))
 }
 
-static STATS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+static STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 /// Why a structured view fell back (FULL-ARCH-1, MAX 12-05: run 183354 had 42362 looked = 42362 fallback,
 /// 0 created, reasons lumped): 0 remapping, 1 no section cover, 2 past the section / section not 64 KiB,
 /// 3 not GPU-read-only, 4 no placement origin for the stride, 5 raw view bias, 6 heap open failed,
 /// 7 heap retiring, 8 placement failed, 9 placement epoch moved, 10 late submission on, 11 len/stride shape.
-static REFUSED: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+/// Reason 1 split (run 191543: 218-280 views, all reason 1 or 0): 1 no view holds the first byte, outside the
+/// heap twin; 12 inside the heap twin's private heap and the twin did not place it (its mode/class rule); 13 holes
+/// (views hold a part only); 14 scattered (views of more than one place).
+static REFUSED: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
 
 pub(crate) struct Refuse;
+
+thread_local! {
+    /// The last reason [`Refuse::no`] counted on this thread.
+    static LAST: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
 
 impl Refuse {
     pub(crate) fn no<T>(why: usize) -> Option<T> {
         REFUSED[why].fetch_add(1, Relaxed);
+        LAST.with(|last| last.set(why));
         None
+    }
+
+    /// A refusal that a later look may not meet (0: a remap held the lock;
+    /// 9: the epoch moved while placing). Not kept for the epoch: run 191543
+    /// refused 37-86 views a second on 0, each then on the copy path until the
+    /// next remap.
+    fn passing() -> bool {
+        LAST.with(|last| matches!(last.get(), 0 | 9))
     }
 }
 
@@ -72,17 +89,40 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
         views.1.clear();
     }
     let key = (address, len, stride, require_raw);
-    let shadow = views.1.entry(key).or_insert_with(|| {
-        let (placed, made, placement_epoch) = super::arch1_section::extra_buffer(
-            &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
-        )?;
-        if placement_epoch != current {
-            return Refuse::no(9);
+    let shadow = match views.1.get(&key) {
+        Some(known) => known.clone(),
+        None => {
+            LAST.with(|last| last.set(usize::MAX));
+            let made_now = (|| {
+                // Two admission paths (user 12-05): the heap twin's private
+                // heap (no section covers it; the card reads the twin there
+                // already), else a title section (ARCH-1).
+                let (placed, made, placement_epoch) = if crate::heap_twin::private_heap(address as usize, len as usize) {
+                    let placed = crate::heap_twin::place_view(address, len, stride).or_else(|| Refuse::no(12))?;
+                    if require_raw && !placed.bias.is_multiple_of(16) {
+                        return Refuse::no(5);
+                    }
+                    STATS[6].fetch_add(1, Relaxed);
+                    (placed, true, current)
+                } else {
+                    super::arch1_section::extra_buffer(
+                        &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
+                    )?
+                };
+                if placement_epoch != current {
+                    return Refuse::no(9);
+                }
+                STATS[2].fetch_add(u64::from(made), Relaxed);
+                crate::inplace::counted(true, len);
+                Some(Arc::new(Shadow::placed(placed, address, len, true)))
+            })();
+            // A passing refusal is asked again at the next look.
+            if made_now.is_some() || !Refuse::passing() {
+                views.1.insert(key, made_now.clone());
+            }
+            made_now
         }
-        STATS[2].fetch_add(u64::from(made), Relaxed);
-        crate::inplace::counted(true, len);
-        Some(Arc::new(Shadow::placed(placed, address, len, true)))
-    });
+    };
     if shadow.is_some() {
         STATS[3].fetch_add(1, Relaxed);
         STATS[4].fetch_add(len, Relaxed);
@@ -96,15 +136,17 @@ pub(crate) fn line(frames: f64) {
     if !enabled() {
         return;
     }
-    let [looked, fallback, created, served, bytes, bound] = STATS.each_ref().map(|n| n.swap(0, Relaxed));
-    let refused: [u64; 12] = REFUSED.each_ref().map(|n| n.swap(0, Relaxed));
-    tracing::info!(looked, fallback, created, served, bound, ?refused, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
+    let [looked, fallback, created, served, bytes, bound, twin_made] = STATS.each_ref().map(|n| n.swap(0, Relaxed));
+    let refused: [u64; 15] = REFUSED.each_ref().map(|n| n.swap(0, Relaxed));
+    // served share of looks: the direct-read coverage of structured views.
+    let served_pct = if looked == 0 { 0.0 } else { 100.0 * served as f64 / looked as f64 };
+    tracing::info!(looked, fallback, created, served, served_pct, twin_made, bound, ?refused, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
         "alias extra buffers: structured view coverage since the last frame line");
 }
 
 /// (Heap placement offset, descriptor byte offset). Inspect at most one
 /// period of the congruence, so an address with no solution also ends quickly.
-pub(super) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
+pub(crate) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
     if stride == 0 || !stride.is_multiple_of(4) || stride > 2048 {
         return None;
     }

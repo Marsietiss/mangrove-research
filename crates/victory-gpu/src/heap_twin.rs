@@ -908,6 +908,67 @@ pub(crate) fn place(start: u64, len: u64, window: bool) -> Option<crate::inplace
     Some(crate::inplace::Placed { buffer, heap: t.heap.clone()?, gpu, bias: start - at as u64 })
 }
 
+/// FULL-ARCH-1 (user 12-05): a structured view `[start, start + len)` of
+/// `stride`-byte elements in the twin, for `crate::shadow::alias_extra`. The
+/// buffer starts at a 64 KiB boundary of the twin chosen so the view begins on
+/// a whole element (`bias` a multiple of `stride`;
+/// `crate::shadow::alias_extra::origin`, the section path's rule). The same
+/// admission as [`place`] (mode on, private heap, every piece of a class the
+/// mode takes), the same cover and fill, so the twin's syncs keep these bytes
+/// as they keep the twin's buffers. Section memory has its own path
+/// (`crate::shadow::arch1_section::extra_buffer`); the twin's heap is private
+/// memory that no section covers (run 191543: 218-280 views a second refused
+/// for "no section"). One buffer per 64 KiB start, to the twin's end, kept.
+pub(crate) fn place_view(start: u64, len: u64, stride: u32) -> Option<crate::inplace::Placed> {
+    let mode = mode();
+    if !mode.on() || !PRIVATE.load(Relaxed) || !in_heap(start as usize, len as usize) || !eligible(mode, start, len) {
+        return None;
+    }
+    let t = twin()?;
+    let host = crate::host::host()?;
+    if (start as usize) < t.start || (start + len.max(1)) as usize > t.end {
+        return None;
+    }
+    let (base, bias) = crate::shadow::alias_extra::origin(start - t.start as u64, stride)?;
+    let at = t.start + base as usize;
+    let buffer = {
+        let mut views = VIEW_BUFFERS.lock().unwrap_or_else(|e| e.into_inner());
+        match views.get(&at) {
+            Some(buffer) => buffer.clone(),
+            None => {
+                let buffer = place_plain(&host.device, t.heap.as_ref()?, base, (t.end - at) as u64).ok()?;
+                views.insert(at, buffer.clone());
+                buffer
+            }
+        }
+    };
+    // What the card reads from now on: as `place`, cut at 64 KiB.
+    let from = (start as usize) & !(K64 - 1);
+    let end = ((start + len.max(1)) as usize).next_multiple_of(K64).min(t.end);
+    let earlier = {
+        let mut earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        joined(&mut earlier);
+        earlier
+    };
+    if !earlier.iter().any(|&(s, e)| s <= from && end <= e) {
+        let (first, last) = chunk_span(t.start, t.used.len(), from, end - from);
+        t.cover(from, end, first, last);
+        if fills_new() {
+            let n = fill_uncovered(t, from, end, &earlier);
+            add(C::PlaceFilledBytes, n as u64);
+        }
+    }
+    add(C::Placed, 1);
+    add(C::PlacedBytes, len);
+    crate::inplace::counted(false, len);
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() } + bias;
+    Some(crate::inplace::Placed { buffer, heap: t.heap.clone()?, gpu, bias })
+}
+
+/// [`place_view`]'s buffers by their start in title memory.
+static VIEW_BUFFERS: Mutex<BTreeMap<usize, windows::Win32::Graphics::Direct3D12::ID3D12Resource>> = Mutex::new(BTreeMap::new());
+
 /// Placements made since the start: count, bytes (the frame line's
 /// per-frame `placed` is 0 once every part is made).
 static PLACED_TOTAL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
