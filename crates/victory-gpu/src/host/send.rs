@@ -778,6 +778,64 @@ fn laid_out_with<'a>(
     (Copy { runs, l0_runs, sections: Vec::new(), pairs: (pairs, words as u32) }, pieces)
 }
 
+/// The CPU sends of a copy's `runs` (offset in the copy, offset in the
+/// submission's memory at `data`, bytes) as (source, destination, bytes):
+/// out of the mirror (`moves`), or, DIRECT-NO-MIRROR-1, the pieces whose
+/// mirror is stale straight out of title memory (`title_moves`). Off: every
+/// run out of the mirror, as before.
+fn split_moves(
+    shadow: &Shadow,
+    runs: &[(usize, u64, usize)],
+    data: usize,
+    moves: &mut Vec<(usize, usize, usize)>,
+    title_moves: &mut Vec<(usize, usize, usize)>,
+) {
+    let from = shadow.card_data() as usize;
+    if !shadow.dnm_any() {
+        moves.extend(runs.iter().map(|&(a, to, n)| (from + a, data + to as usize, n)));
+        return;
+    }
+    let title = shadow.title_start();
+    for &(a, to, n) in runs {
+        for (x, y, stale) in shadow.dnm_split(a, a + n) {
+            let dst = data + to as usize + (x - a);
+            if stale {
+                title_moves.push((title + x, dst, y - x));
+            } else {
+                moves.push((from + x, dst, y - x));
+            }
+        }
+    }
+}
+
+/// Tests: [`split_moves`].
+#[cfg(test)]
+pub(crate) fn split_moves_for_test(
+    shadow: &Shadow,
+    runs: &[(usize, u64, usize)],
+    data: usize,
+    moves: &mut Vec<(usize, usize, usize)>,
+    title_moves: &mut Vec<(usize, usize, usize)>,
+) {
+    split_moves(shadow, runs, data, moves, title_moves);
+}
+
+/// DIRECT-NO-MIRROR-1 poison check (`VICTORY_DIRECT_NO_MIRROR=poison`): a
+/// send out of the mirror that carries the poison pattern sent a stale
+/// mirror byte. Off / on: nothing.
+fn poison_check(src: usize, dst: usize, len: usize) {
+    use crate::shadow::dnm;
+    if dnm::mode() != dnm::Mode::Poison {
+        return;
+    }
+    // SAFETY: the upload memory just written, `len` bytes.
+    let sent = unsafe { std::slice::from_raw_parts(dst as *const u8, len) };
+    dnm::add(dnm::stat::POISON_LOOKED, len as u64);
+    if dnm::carries_poison(src, sent) {
+        dnm::add(dnm::stat::POISON_SENT, 1);
+    }
+}
+
 /// Takes what `dirty` sends up out of the CPU sides.
 /// Target bytes per parallel `memcpy` job when filling upload memory
 /// (`VICTORY_SEND_OVERLAP`).
@@ -826,6 +884,10 @@ pub(super) struct Prepared<'a> {
     work: Vec<(usize, &'a [(usize, usize)], usize)>,
     moves: Vec<(usize, usize, usize)>,
     move_chunks: Vec<std::ops::Range<usize>>,
+    /// DIRECT-NO-MIRROR-1: runs whose mirror is stale, read straight from
+    /// title memory (`copy_mapped`, as the refresh read it); empty when off.
+    title_moves: Vec<(usize, usize, usize)>,
+    title_chunks: Vec<std::ops::Range<usize>>,
     began: std::time::Instant,
 }
 
@@ -836,7 +898,7 @@ impl Prepared<'_> {
 
     /// Independent jobs: the pair stores, then the copy chunks.
     pub(super) fn job_count(&self) -> usize {
-        self.work.len() + self.move_chunks.len()
+        self.work.len() + self.move_chunks.len() + self.title_chunks.len()
     }
 
     pub(super) fn elapsed_us(&self) -> u64 {
@@ -868,10 +930,19 @@ impl Prepared<'_> {
         if index < self.work.len() {
             return self.run_work(index);
         }
-        let chunk = &self.move_chunks[index - self.work.len()];
+        let index = index - self.work.len();
+        if index >= self.move_chunks.len() {
+            // DIRECT-NO-MIRROR-1: title memory -> upload memory, one CPU copy.
+            for &(src, dst, len) in &self.title_moves[self.title_chunks[index - self.move_chunks.len()].clone()] {
+                crate::host::copy_mapped(dst as *mut u8, src as *const u8, len, false);
+            }
+            return;
+        }
+        let chunk = &self.move_chunks[index];
         for &(src, dst, len) in &self.moves[chunk.clone()] {
             // SAFETY: disjoint ranges of live CPU-side shadow memory and upload memory.
             unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len) };
+            poison_check(src, dst, len);
         }
     }
 
@@ -905,6 +976,14 @@ pub(super) fn prepare<'a>(
     // marks a heap gone after the look but before the count below waits here.
     let mut l0_in_layout: Option<L0InLayout> = None;
     for (shadow, ranges) in dirty {
+        // DIRECT-NO-MIRROR-1: the pair words are read from the mirror by the
+        // stores below: its stale parts are refreshed from title memory now
+        // (and sent from it here). Off: nothing is stale.
+        if shadow.dnm_any() {
+            for &(a, b) in ranges.iter().filter(|r| short(r)) {
+                shadow.dnm_fill(a, b, crate::shadow::dnm::Why::Pairs, false);
+            }
+        }
         let private = shadow.has_l0_dma();
         let section = arch1_section::candidate(shadow);
         if private || section {
@@ -913,20 +992,35 @@ pub(super) fn prepare<'a>(
         // `VICTORY_LOW_L0_DMA`: this copy's large runs may go straight from
         // the title's memory to the card's side (`Shadow::card_l0_dma_allows`).
         let mut sections = Vec::new();
+        // DIRECT-NO-MIRROR-1: an admitted run whose mirror is stale is read by
+        // the card alone (no CPU copy at all): counted.
+        let direct = |a: usize, b: usize| {
+            if shadow.dnm_any() {
+                crate::shadow::dnm::add(crate::shadow::dnm::stat::DIRECT, shadow.dnm_stale_bytes(a, b) as u64);
+            }
+            true
+        };
         let mut l0 = |a: usize, b: usize| {
             if private && shadow.card_l0_dma_allows(a, b) {
-                return true;
+                return direct(a, b);
             }
             if section && let Some(source) = arch1_section::admit(&host.device, shadow, a, b) {
                 let sample = arch1_section::should_sample().then(|| {
+                    // DIRECT-NO-MIRROR-1: a stale mirror is not what the CPU
+                    // path would send: title memory is (read now).
+                    if shadow.dnm_stale_bytes(a, b) > 0 {
+                        let mut title = vec![0u8; b - a];
+                        crate::host::copy_mapped(title.as_mut_ptr(), (shadow.title_start() + a) as *const u8, b - a, false);
+                        return title;
+                    }
                     // This is the same staging span the memcpy job would use.
                     // SAFETY: the live card copy contains the admitted range.
                     unsafe { std::slice::from_raw_parts(shadow.card_data().add(a), b - a) }.to_vec()
                 });
                 sections.push(SectionRun { at: a, source, sample });
-                return true;
+                return direct(a, b);
             }
-            !private && shadow.card_l0_dma_allows(a, b)
+            !private && shadow.card_l0_dma_allows(a, b) && direct(a, b)
         };
         if one_pass {
             let (mut copy, pieces) = laid_out_with(ranges, &mut at, l0);
@@ -972,13 +1066,14 @@ pub(super) fn prepare<'a>(
     let memory = memory(host, at.max(16))?;
     TAKE_NS[0].fetch_add(roomed.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let mut moves: Vec<(usize, usize, usize)> = Vec::with_capacity(copies.iter().map(|c| c.runs.len()).sum());
+    let mut title_moves: Vec<(usize, usize, usize)> = Vec::new();
     let mut work: Vec<(usize, &'a [(usize, usize)], usize)> = Vec::new();
     if one_pass {
         work = laid.into_iter().map(|(from, ranges, to)| (from, ranges, memory.data + to)).collect();
     }
     for ((shadow, ranges), copy) in dirty.iter().zip(&copies) {
         let from = shadow.card_data() as usize;
-        moves.extend(copy.runs.iter().map(|&(a, to, n)| (from + a, memory.data + to as usize, n)));
+        split_moves(shadow, &copy.runs, memory.data, &mut moves, &mut title_moves);
         if one_pass {
             continue;
         }
@@ -995,10 +1090,19 @@ pub(super) fn prepare<'a>(
     STATS[0].fetch_add(moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
     STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
     STATS[2].fetch_add(copies.iter().map(|c| u64::from(c.pairs.1)).sum(), Ordering::Relaxed);
+    if !title_moves.is_empty() {
+        use crate::shadow::dnm::{add, stat};
+        add(stat::SENT_TITLE, title_moves.iter().map(|m| m.2 as u64).sum());
+        add(stat::SENT_TITLE_RUNS, title_moves.len() as u64);
+        STATS[0].fetch_add(title_moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
+        STATS[1].fetch_add(title_moves.len() as u64, Ordering::Relaxed);
+    }
     let (moves, move_chunks) = if chunked { chunk_moves(&moves, MOVE_CHUNK_BYTES) } else { (moves, Vec::new()) };
+    let (title_moves, title_chunks) =
+        if chunked { chunk_moves(&title_moves, MOVE_CHUNK_BYTES) } else { (title_moves, Vec::new()) };
     // Nothing went straight: no hold is kept (and it is released now).
     let l0_in_layout = l0_in_layout.filter(|_| l0_total > 0);
-    Some(Prepared { own: Own { memory, copies, l0_in_layout }, work, moves, move_chunks, began })
+    Some(Prepared { own: Own { memory, copies, l0_in_layout }, work, moves, move_chunks, title_moves, title_chunks, began })
 }
 
 /// Takes what `dirty` sends up out of the CPU sides.
@@ -1008,11 +1112,21 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, crate::shadow:
     crate::land::each_under(prepared.work.len(), &|i| prepared.run_work(i));
     TAKE_NS[1].fetch_add(paired.elapsed().as_nanos() as u64, Ordering::Relaxed);
     let copying = std::time::Instant::now();
-    let Prepared { own, moves, began, .. } = prepared;
-    if send_wide() {
+    let Prepared { own, moves, title_moves, began, .. } = prepared;
+    if crate::shadow::dnm::mode() == crate::shadow::dnm::Mode::Poison {
+        for &(src, dst, len) in &moves {
+            // SAFETY: as `copy_all`'s.
+            unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len) };
+            poison_check(src, dst, len);
+        }
+    } else if send_wide() {
         crate::shadow::copy_all_from(moves, WIDE_FROM);
     } else {
         crate::shadow::copy_all(moves);
+    }
+    // DIRECT-NO-MIRROR-1: title memory -> upload memory (empty when off).
+    for (src, dst, len) in title_moves {
+        crate::host::copy_mapped(dst as *mut u8, src as *const u8, len, false);
     }
     TAKE_NS[2].fetch_add(copying.elapsed().as_nanos() as u64, Ordering::Relaxed);
     STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);

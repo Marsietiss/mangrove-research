@@ -303,6 +303,9 @@ pub(crate) struct Shadow {
     /// while this holds it (the old behaviour, the safe side). Empty with the
     /// switch off.
     rw_pending: Mutex<Vec<(usize, usize)>>,
+    /// DIRECT-NO-MIRROR-1 (`dnm`): offsets whose mirror (CPU-side) bytes are
+    /// undefined; empty with the switch off.
+    mirror_stale: dnm::Stale,
 }
 
 /// What a copy in the card's memory ([`cards`]) has beside the buffer
@@ -1559,6 +1562,7 @@ pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
 /// scan is small.
 pub(crate) mod arch1_section;
 pub(crate) mod arch1_lease;
+pub(crate) mod dnm;
 
 struct L0HeapRegistry {
     private: Vec<L0HeapReg>,
@@ -6808,6 +6812,7 @@ impl Shadow {
             ub_left: AtomicBool::new(false),
             ro_left: Mutex::default(),
             rw_pending: Mutex::default(),
+            mirror_stale: dnm::Stale::default(),
         }
     }
 
@@ -7266,6 +7271,24 @@ impl Shadow {
         // the card (`Host::card_before` reads the declared ranges from the
         // lists).
         if self.card.is_some() {
+            // DIRECT-NO-MIRROR-1 (LD-A1): the landing finds what shaders wrote
+            // by comparing the card's bytes with the mirror, so the mirror must
+            // be what the card held when they started: a stale part of the
+            // declared range's pieces (64 KiB, as the compare cuts them) is
+            // filled from title memory now and sent up again from the mirror
+            // ahead of this submission's lists. Off: nothing is stale.
+            if self.mirror_stale.any() {
+                let start = self.start as usize;
+                let (from, to) = self.inside(address, len);
+                let lo = ((start + from) / PIECE * PIECE).max(start) - start;
+                let hi = ((start + to).next_multiple_of(PIECE) - start).min(self.len as usize);
+                drop(pending);
+                self.dnm_fill(lo, hi, dnm::Why::Declare, true);
+                pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if pending.contains(&range) {
+                    return;
+                }
+            }
             pending.push(range);
             self.has_pending.store(true, Ordering::Release);
             return;
@@ -7709,6 +7732,11 @@ impl Shadow {
             return None;
         }
         let (at, n) = (from - start, to - from);
+        // DIRECT-NO-MIRROR-1: a stale mirror cannot tell.
+        if self.mirror_stale.overlaps(at, at + n) {
+            dnm::add(dnm::stat::UNTOLD, 1);
+            return None;
+        }
         // (Locks in the order of `same_as_reference`.)
         let declared = joined(self.pending.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let mut title = vec![0u8; n];
@@ -7801,6 +7829,11 @@ impl Shadow {
             return None;
         }
         if self.card.is_some() {
+            // DIRECT-NO-MIRROR-1: a stale mirror cannot tell.
+            if self.mirror_stale.overlaps(at, at + n) {
+                dnm::add(dnm::stat::UNTOLD, 1);
+                return None;
+            }
             // SAFETY: inside the mapping (the caller cut the range to the
             // copy); what writes these bytes holds the locks held here, or
             // is this thread (a refresh).
@@ -8838,7 +8871,11 @@ impl Shadow {
         crate::copystat::add(crate::copystat::C::WholeBytes, (to - from) as u64);
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
-        self.copy(from, to);
+        // DIRECT-NO-MIRROR-1: the whole copy of unwatched memory is skipped as
+        // the watched one's is (off: `None`, the copy as before).
+        if self.dnm_skip(from, to).is_none() {
+            self.copy(from, to);
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::whole(from, to - from, started.elapsed().as_micros() as u64);
         to - from
@@ -9209,6 +9246,25 @@ impl Shadow {
         if self.wcnb_up.load(Ordering::Relaxed) == 3 {
             crate::wcnoback::upstream_sent((to - from) as u64);
         }
+        // DIRECT-NO-MIRROR-1: no title -> mirror copy (the send reads title
+        // memory). Off: `None` at once.
+        if let Some(bytes) = self.dnm_skip(from, to) {
+            return bytes;
+        }
+        // DNM: a refresh that compares title memory with the mirror (the word
+        // runs below, a landing's echo) finds the mirror defined first, and the
+        // filled bytes go up again (the card may hold newer title bytes than
+        // the mirror had: an A->B->A store would otherwise be missed).
+        if self.card.is_some() && self.mirror_stale.any() {
+            let diff = self.changes_only.load(Ordering::Relaxed)
+                || send_changed()
+                || self.ub_left.load(Ordering::Relaxed) && crate::perf::UNIFIED_KEEP_STORES.on();
+            let echo = known && self.landing.load(Ordering::Acquire) && land_echo() && !crate::host::upcheck::on();
+            if diff || echo {
+                let start = self.start as usize;
+                self.dnm_fill(from.saturating_sub(start), to.saturating_sub(start), dnm::Why::Take, true);
+            }
+        }
         thread_local! {
             /// A page of title memory, as read.
             static TITLE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -9330,6 +9386,10 @@ impl Shadow {
             } else {
                 crate::memclass::card_whole_over_left((to - from) as u64);
             }
+        }
+        // DNM: the mirror is defined there now (off: nothing is stale).
+        if from < to {
+            self.mirror_stale.clear(from - start, to - start);
         }
         // After the bytes are in: a snapshot taken meanwhile is not current.
         self.changed(from - start, to - start);
@@ -9466,6 +9526,8 @@ impl Shadow {
             // SAFETY: inside the mapping of the CPU's side, in a range no
             // refresh writes; the lock keeps the landing out.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.data.add(from), bytes.len()) };
+            // DIRECT-NO-MIRROR-1: the mirror is defined there (what the card gets).
+            self.mirror_stale.clear(from, to);
         } else if let Some(snapshot) = self.before.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             // SAFETY: the snapshot's allocation holds the copy's length.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), snapshot.as_mut_ptr().add(from), bytes.len()) };
@@ -9709,6 +9771,141 @@ impl Shadow {
         self.data
     }
 
+    /// DIRECT-NO-MIRROR-1 ([`dnm`]): the refresh's copy of title memory
+    /// `[from, to)` (title addresses, cut to the buffer) into the mirror is
+    /// not made. What the copy would have recorded is recorded (changed, the
+    /// card's dirty list), and the range is marked stale in the same call,
+    /// before the dirty push is visible: a send of it reads title memory, and
+    /// a reader of the mirror refreshes it first ([`Shadow::dnm_fill`]).
+    /// `None`: the copy is to be made (switch off, or a copy whose refresh
+    /// diffs against the mirror or whose mirror may hold the truth).
+    fn dnm_skip(&self, from: usize, to: usize) -> Option<usize> {
+        if !dnm::on() {
+            return None;
+        }
+        dnm::add(dnm::stat::LOOKED, 1);
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
+        let (from, to) = (from.max(start), to.min(end));
+        if from >= to {
+            return None;
+        }
+        let n = (to - from) as u64;
+        if self.card.is_none() || self.place.is_some() {
+            dnm::add(dnm::stat::KEPT_NOT_CARD, n);
+            return None;
+        }
+        // The refresh compares title memory with the mirror (word runs, the
+        // echo of a landing): the mirror must be what the card holds.
+        if self.changes_only.load(Ordering::Relaxed)
+            || send_changed()
+            || self.ub_left.load(Ordering::Relaxed) && crate::perf::UNIFIED_KEEP_STORES.on()
+        {
+            dnm::add(dnm::stat::KEPT_DIFF, n);
+            return None;
+        }
+        // `crate::lazy`: pages ahead hold the truth in the mirror.
+        if self.lazy.load(Ordering::Acquire) >= 2 {
+            dnm::add(dnm::stat::KEPT_LAZY, n);
+            return None;
+        }
+        // ARCH-2 / its epoch snapshots serve the copy from their own bytes.
+        if crate::arch2::on() || crate::watch::epoch::current().is_some() {
+            dnm::add(dnm::stat::KEPT_EPOCH, n);
+            return None;
+        }
+        // `copy_now`'s bookkeeping, without the bytes.
+        if self.ub_left.load(Ordering::Relaxed) {
+            crate::memclass::card_whole_over_left(n);
+        }
+        if dnm::mode() == dnm::Mode::Poison {
+            // SAFETY: inside the mapping (cut to the buffer above); the
+            // refresh's parts lie apart, as for the copy it replaces.
+            unsafe { std::ptr::write_bytes(self.data.add(from - start), dnm::POISON, to - from) };
+            dnm::add(dnm::stat::POISONED, n);
+        }
+        self.mirror_stale.add(from - start, to - start);
+        self.changed(from - start, to - start);
+        self.card_changed(from - start, to - start);
+        dnm::add(dnm::stat::SKIPPED, n);
+        dnm::add(dnm::stat::SKIPPED_RUNS, 1);
+        Some(to - from)
+    }
+
+    /// DNM: makes the mirror defined over offsets `[from, to)` where it is
+    /// stale: title memory is copied in (pages a lazy copy holds ahead keep
+    /// the mirror's bytes). `resend`: the filled bytes go to the card again
+    /// (the reader needs mirror == card and the card may hold other bytes);
+    /// else the caller sends them from the mirror now. Returns the bytes.
+    pub(crate) fn dnm_fill(&self, from: usize, to: usize, why: dnm::Why, resend: bool) -> usize {
+        let taken = self.mirror_stale.take(from, to.min(self.len as usize));
+        if taken.is_empty() {
+            return 0;
+        }
+        let start = self.start as usize;
+        let mut bytes = 0usize;
+        for (a, b) in taken {
+            let runs: Vec<(usize, usize)> = match self.lazy_runs(start + a, start + b) {
+                Some(runs) => runs.into_iter().map(|(x, y)| (x - start, y - start)).collect(),
+                None => vec![(a, b)],
+            };
+            for (x, y) in runs {
+                if x >= y {
+                    continue;
+                }
+                if dnm::mode() == dnm::Mode::Poison && y - x >= 16 {
+                    // SAFETY: inside the mapping (offsets in the copy).
+                    let head = unsafe { std::slice::from_raw_parts(self.data.add(x).cast_const(), 16) };
+                    if head.iter().all(|&v| v == dnm::POISON) {
+                        dnm::add(dnm::stat::POISON_SEEN, 1);
+                    }
+                }
+                // SAFETY: inside the mapping; title memory as the refresh reads it.
+                crate::host::copy_mapped(unsafe { self.data.add(x) }, (start + x) as *const u8, y - x, false);
+                bytes += y - x;
+                if resend {
+                    self.card_changed(x, y);
+                }
+            }
+        }
+        dnm::add(why.slot(), bytes as u64);
+        bytes
+    }
+
+    /// DNM, at a landing: the card's bytes `card` at offset `at` are taken as
+    /// the mirror's where it is stale (so the landing writes nothing there:
+    /// the title's bytes are kept). Counted: a declared range was filled at
+    /// its declaration, so this must stay 0.
+    pub(crate) fn dnm_adopt(&self, at: usize, card: &[u8]) {
+        for (a, b) in self.mirror_stale.take(at, at + card.len()) {
+            // SAFETY: inside the mapping (the landing checked its piece).
+            unsafe { std::ptr::copy_nonoverlapping(card.as_ptr().add(a - at), self.data.add(a), b - a) };
+            dnm::add(dnm::stat::LANDING_STALE, (b - a) as u64);
+        }
+    }
+
+    /// DNM: offsets `[from, to)` cut at the mirror's stale edges.
+    pub(crate) fn dnm_split(&self, from: usize, to: usize) -> Vec<(usize, usize, bool)> {
+        self.mirror_stale.split(from, to)
+    }
+
+    /// DNM: whether any of the mirror is stale.
+    pub(crate) fn dnm_any(&self) -> bool {
+        self.mirror_stale.any()
+    }
+
+    /// DNM: of `[from, to)`, the stale bytes.
+    pub(crate) fn dnm_stale_bytes(&self, from: usize, to: usize) -> usize {
+        if !self.mirror_stale.any() {
+            return 0;
+        }
+        self.mirror_stale.split(from, to).iter().filter(|p| p.2).map(|p| p.1 - p.0).sum()
+    }
+
+    /// The title's start address of the copy.
+    pub(crate) fn title_start(&self) -> usize {
+        self.start as usize
+    }
+
     /// Diagnostics: of a copy in the card's memory, what its CPU side holds
     /// at offsets `[at, at + len)` (cut to the copy).
     pub(crate) fn card_held(&self, at: usize, len: usize) -> Vec<u8> {
@@ -9909,6 +10106,8 @@ impl Shadow {
         if self.card.is_none() || at + gpu.len() > self.len as usize {
             return 0;
         }
+        // DIRECT-NO-MIRROR-1: no stale baseline is merged (title bytes kept).
+        self.dnm_adopt(at, gpu);
         // SAFETY: inside the mapping (checked above); only the submitting
         // thread writes it.
         let old = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), gpu.len()) };
@@ -9975,6 +10174,8 @@ impl Shadow {
             return 0;
         }
         let _side = self.before.lock().unwrap_or_else(|e| e.into_inner());
+        // DIRECT-NO-MIRROR-1: no stale baseline is merged (title bytes kept).
+        self.dnm_adopt(at, gpu);
         // SAFETY: inside the mapping (checked above). The offsets are in a
         // range declared and not done with, which no refresh writes; what
         // does write it (the title's bytes put in under shader writes)
@@ -10220,6 +10421,9 @@ impl Shadow {
             if lo >= hi || hi > self.len as usize {
                 continue;
             }
+            // DIRECT-NO-MIRROR-1: no stale baseline is merged (title bytes kept).
+            // SAFETY: the piece's fetched bytes at `now` (the caller's).
+            self.dnm_adopt(lo, unsafe { std::slice::from_raw_parts(now as *const u8, hi - lo) });
             if !held_to.is_empty() {
                 for &(a, b) in &held_to {
                     let (a, b) = (a.max(lo), b.min(hi));
