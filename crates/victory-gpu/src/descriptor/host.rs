@@ -4895,8 +4895,9 @@ fn buffer_srv(
     let start = address + own.FirstElement * unit;
     let kind = (own.StructureByteStride, own.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0, desc.Format.0 as u32);
     let (home, epoch) = view_home(shadow.clone(), start, u64::from(own.NumElements) * unit, kind, true);
-    let direct = epoch.is_some() && home.in_place();
-    if !std::sync::Arc::ptr_eq(&home, &shadow) {
+    let replaced = !std::sync::Arc::ptr_eq(&home, &shadow);
+    let direct = replaced && epoch.is_some() && home.in_place();
+    if replaced {
         // An exact copy starts at byte zero. An extra buffer starts at its
         // heap placement origin, before the first byte of this view.
         offset = home.offset(start);
