@@ -4559,6 +4559,9 @@ pub(crate) fn split_send() -> bool {
         && !upcheck::on()
         && !flight::on()
         && !crate::tiles::wanted()
+        // If a no-mirror section lease is refused, its upload must still
+        // read the title bytes through this submission's normal ordering.
+        && !(crate::shadow::dnm::on() && crate::shadow::arch1_section::enabled())
 }
 
 /// How the thread that lands flights fetches card copies' pieces
@@ -7530,6 +7533,7 @@ fn late_line(frames: f64) {
         );
     }
     crate::shadow::arch1_section::say(frames);
+    crate::shadow::dnm::say(frames);
     if crate::shadow::low_l0_dma() {
         let [bytes, runs, ..] = crate::shadow::L0_DMA_STATS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
         let [opened, opened_bytes] = crate::shadow::L0_OPENED.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -7723,6 +7727,11 @@ mod lazy;
 mod panel;
 pub(crate) mod place;
 mod send;
+#[cfg(test)]
+pub(crate) use send::{
+    fill_direct_fallback as send_direct_fallback_for_test, poison_check as send_poison_check_for_test,
+    split_moves_for_test as send_split_moves_for_test,
+};
 pub(crate) use send::{goes_as_words, words_under};
 
 /// `VICTORY_L0_PROMPT`: the newest prompt list's fence value
@@ -9789,6 +9798,14 @@ impl Host {
                         continue;
                     };
                     if own.is_none() {
+                        // DIRECT-NO-MIRROR-1: the card copies out of the
+                        // staging (the mirror): its stale parts are refreshed
+                        // from title memory first. Off: nothing is stale.
+                        if shadow.dnm_any() {
+                            for &(a, b) in ranges.iter() {
+                                shadow.dnm_fill(a, b, crate::shadow::dnm::Why::NoOwn, false);
+                            }
+                        }
                         for &(a, b) in ranges.iter() {
                             list.CopyBufferRegion(&shadow.buffer, a as u64, staging, a as u64, (b - a) as u64);
                         }
