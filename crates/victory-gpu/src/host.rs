@@ -7186,6 +7186,20 @@ pub(crate) fn landed_items() -> u64 {
     line().landed_items
 }
 
+/// [`landed_items`] that never waits for [`LINE`]: `None` while another
+/// thread holds it (`VICTORY_PACE_COUNT` skips and counts that look, so
+/// counting never stalls the title's thread behind a submission).
+pub(crate) fn landed_items_try() -> Option<u64> {
+    if !relay() {
+        return Some(u64::MAX);
+    }
+    match LINE.try_lock() {
+        Ok(line) => Some(line.landed_items),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().landed_items),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 /// The line's count of things once everything in it now has landed (0
 /// without [`relay`]: nothing to wait for), for [`wait_landed`].
 pub(crate) fn line_mark() -> u64 {
@@ -11149,6 +11163,7 @@ impl Host {
             // title memory.
             let mark = line.landed_items + line.taking + line.line.len() as u64;
             crate::throttle::flight(crate::passframe::entry_frame(), mark, writer != 0);
+            crate::throttle::count::l0_flight(crate::passframe::entry_frame(), mark);
             if let Some(prepared) = prepared {
                 let writes: Vec<(usize, usize)> = card_steps::writers(&line.line[first..]).iter().map(card_steps::Writer::span).collect();
                 crate::throttle::probe::flight(crate::passframe::entry_frame(), mark, prepared, writes);
@@ -11342,6 +11357,7 @@ impl Host {
             if writer != 0 {
                 crate::throttle::flight(crate::passframe::entry_frame(), mark, true);
             }
+            crate::throttle::count::l0_flight(crate::passframe::entry_frame(), mark);
             if let Some(prepared) = prepared {
                 let writes: Vec<(usize, usize)> = card_steps::writers(&line.line[first..]).iter().map(card_steps::Writer::span).collect();
                 crate::throttle::probe::flight(crate::passframe::entry_frame(), mark, prepared, writes);
@@ -11958,6 +11974,9 @@ impl Host {
         publish: bool,
     ) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
         let _submitting = crate::watch::submitwait::submitting();
+        // `VICTORY_PACE_COUNT`: direct runs laid out by an earlier submission
+        // of this thread that never flew are not this one's (off: one read).
+        crate::throttle::count::l0_reset();
         // `prep_split`: this submission's time cut at each stage
         // (`prep_split`; at 0 no clock is read).
         let mut lap = crate::prepsplit::Lap::begin();

@@ -1116,6 +1116,8 @@ pub(super) fn prepare<'a>(
             copies.iter().map(|c| c.l0_runs.len() as u64).sum::<u64>(),
             Ordering::Relaxed,
         );
+        // `VICTORY_PACE_COUNT`: the runs laid out here (the flight enters next).
+        crate::throttle::count::l0_laid_out(copies.iter().map(|c| c.l0_runs.len() as u64).sum::<u64>());
     }
     let roomed = std::time::Instant::now();
     // (16 bytes when every run went straight: nothing to copy into it.)

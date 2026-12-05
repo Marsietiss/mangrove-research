@@ -123,6 +123,9 @@ pub(crate) extern "system" fn set_interval(
     // the console, which refuses others) is the title's own pipelining
     // depth: logged, not yet used (CONFORMANCE-1 item 13).
     tracing::info!(?interval, title = ?asked_by_title, period, flags, "frame interval");
+    // `VICTORY_PACE_COUNT`: the period is read by the count only.
+    #[cfg(windows)]
+    crate::throttle::count::asked(period);
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -402,6 +405,12 @@ pub(crate) extern "system" fn wait(
             // SAFETY: checked non-null; the title passes its token.
             unsafe { token.write(frame) };
         }
+    }
+    // `VICTORY_PACE_COUNT`: how the origin returned (count only; off: one read).
+    #[cfg(windows)]
+    if origin {
+        let flag = flags & TOKEN_ON_TIMEOUT != 0;
+        crate::throttle::count::done(hr == S_OK, hr == S_OK || flag, flag, timeout_ms, FRAME.load(Ordering::Relaxed));
     }
     #[cfg(feature = "diagnostics")]
     tracing::debug!(
