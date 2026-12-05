@@ -82,6 +82,11 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
         REFUSED[11].fetch_add(1, Relaxed);
         return (None, None);
     }
+    // Two admission paths (user 12-05). The heap twin's private heap: no
+    // section covers it, and the card reads the twin there already.
+    if crate::heap_twin::private_heap(address as usize, len as usize) {
+        return twin_view((address, len, stride, require_raw));
+    }
     // Late submission: a section view needs the remap hold of a synchronous
     // submission ([`submitting`]). A view in the heap twin does not: it reads
     // the twin's bytes, which the twin's own syncs and waits keep ordered
@@ -105,21 +110,9 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
         None => {
             LAST.with(|last| last.set(usize::MAX));
             let made_now = (|| {
-                // Two admission paths (user 12-05): the heap twin's private
-                // heap (no section covers it; the card reads the twin there
-                // already), else a title section (ARCH-1).
-                let (placed, made, placement_epoch) = if crate::heap_twin::private_heap(address as usize, len as usize) {
-                    let placed = crate::heap_twin::place_view(address, len, stride).or_else(|| Refuse::no(12))?;
-                    if require_raw && !placed.bias.is_multiple_of(16) {
-                        return Refuse::no(5);
-                    }
-                    STATS[6].fetch_add(1, Relaxed);
-                    (placed, true, current)
-                } else {
-                    super::arch1_section::extra_buffer(
-                        &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
-                    )?
-                };
+                let (placed, made, placement_epoch) = super::arch1_section::extra_buffer(
+                    &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
+                )?;
                 if placement_epoch != current {
                     return Refuse::no(9);
                 }
@@ -141,6 +134,43 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
         STATS[1].fetch_add(1, Relaxed);
     }
     (shadow.clone(), Some(current))
+}
+
+/// Twin views by key. Not cleared at a remap: a twin buffer lives as long as
+/// the twin, and the twin's syncs keep its bytes whatever the title maps
+/// (`crate::heap_twin`). Refusals are kept until the memory classes change.
+static TWIN_VIEWS: Mutex<(u64, BTreeMap<ViewKey, Option<Arc<Shadow>>>)> = Mutex::new((0, BTreeMap::new()));
+
+/// A structured view in the heap twin ([`crate::heap_twin::place_view`]).
+/// A served view carries no mapping epoch, so its slot is never rebound
+/// (`rebind_alias_slots` walks every epoch-carrying slot at every
+/// submission: run 193252, 12.1 ms a frame with every view epoch-bound);
+/// a refused one carries the epoch, so its slot is tried again.
+fn twin_view(key: ViewKey) -> (Option<Arc<Shadow>>, Option<Epoch>) {
+    let (address, len, stride, require_raw) = key;
+    let mut views = TWIN_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let generation = crate::memclass::generation();
+    if views.0 != generation {
+        views.0 = generation;
+        views.1.retain(|_, served| served.is_some());
+    }
+    let shadow = views.1.entry(key).or_insert_with(|| {
+        let placed = crate::heap_twin::place_view(address, len, stride).or_else(|| Refuse::no(12))?;
+        if require_raw && !placed.bias.is_multiple_of(16) {
+            return Refuse::no(5);
+        }
+        STATS[2].fetch_add(1, Relaxed);
+        STATS[6].fetch_add(1, Relaxed);
+        Some(Arc::new(Shadow::placed(placed, address, len, true)))
+    }).clone();
+    if shadow.is_some() {
+        STATS[3].fetch_add(1, Relaxed);
+        STATS[4].fetch_add(len, Relaxed);
+        (shadow, None)
+    } else {
+        STATS[1].fetch_add(1, Relaxed);
+        (None, Some(epoch()))
+    }
 }
 
 pub(crate) fn line(frames: f64) {

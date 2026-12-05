@@ -945,12 +945,10 @@ pub(crate) fn place_view(start: u64, len: u64, stride: u32) -> Option<crate::inp
     // What the card reads from now on: as `place`, cut at 64 KiB.
     let from = (start as usize) & !(K64 - 1);
     let end = ((start + len.max(1)) as usize).next_multiple_of(K64).min(t.end);
-    let earlier = {
-        let mut earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        joined(&mut earlier);
-        earlier
-    };
-    if !earlier.iter().any(|&(s, e)| s <= from && end <= e) {
+    // (Spans are kept joined: one of them holds a covered range whole.)
+    let covered = t.spans.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(s, e)| s <= from && end <= e);
+    if !covered {
+        let earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let (first, last) = chunk_span(t.start, t.used.len(), from, end - from);
         t.cover(from, end, first, last);
         if fills_new() {
@@ -980,7 +978,14 @@ impl Twin {
     /// time) are copied at the next sync.
     fn cover(&self, at: usize, end: usize, first: usize, last: usize) {
         let mut after = self.after.lock().unwrap_or_else(|e| e.into_inner());
-        self.spans.lock().unwrap_or_else(|e| e.into_inner()).push((at, end));
+        {
+            // Kept joined (run 193252: ~450 view placements a second, each
+            // pushed a span; every placement cloned and sorted them all and
+            // every sync's `clip` walked them all).
+            let mut spans = self.spans.lock().unwrap_or_else(|e| e.into_inner());
+            spans.push((at, end));
+            joined(&mut spans);
+        }
         for c in first..=last {
             after[c] = 0;
             self.used[c].store(true, SeqCst);
