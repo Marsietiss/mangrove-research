@@ -4973,6 +4973,22 @@ fn flying() -> bool {
     line.settling || line.line.iter().any(|l| matches!(l, Late::Run(_)))
 }
 
+/// FA-TWIN-SYNC-2: whether flights in the air, or being landed, declare
+/// writes into `spans` (in order, joined): their landing writes title memory
+/// the heap twin serves (`crate::heap_twin`, O3).
+pub(crate) fn writes_in_air(spans: &[(usize, usize)]) -> bool {
+    if !late() || spans.is_empty() {
+        return false;
+    }
+    let line = line();
+    crate::heap_twin::overlaps(&line.written, spans)
+}
+
+/// Whether anything is in the air or being landed (the heap twin's counts).
+pub(crate) fn anything_in_air() -> bool {
+    flying()
+}
+
 /// With flights in the air ([`late`]): why `runs` cannot be prepared
 /// before they are settled, if so. Preparing reads title memory on the
 /// CPU (the title's buffer copies, fills of upload memory, textures) and
@@ -11099,6 +11115,13 @@ impl Host {
             (writes_title(&sent, &runs), crate::throttle::probe::on().then(|| prepared_ranges(&runs)))
         };
         crate::throttle::writer_kinds(writer);
+        // FA-TWIN-SYNC-2: what it writes, for the heap twin's count of
+        // flights writing its spans (counted once it is in the line).
+        let twin_writes: Vec<(usize, usize)> = if crate::heap_twin::live() {
+            sent.back.iter().flat_map(|(_, r)| r.iter().copied()).chain(sent.texture_back_ranges.iter().copied()).collect()
+        } else {
+            Vec::new()
+        };
         let most = {
             let mut line = line();
             let first = line.line.len();
@@ -11132,6 +11155,9 @@ impl Host {
             }
             most
         };
+        if !twin_writes.is_empty() {
+            crate::heap_twin::flight_sent(twin_writes.into_iter());
+        }
         // Published: in the air from here on; the sender sends it.
         if let Some(handoff) = sent.handoff {
             publish(handoff);
@@ -11284,6 +11310,11 @@ impl Host {
         let writer = writes_title(&sent, &[list]);
         crate::throttle::writer_kinds(writer);
         let prepared = crate::throttle::probe::on().then(|| prepared_ranges(&[list]));
+        let twin_writes: Vec<(usize, usize)> = if crate::heap_twin::live() {
+            sent.back.iter().flat_map(|(_, r)| r.iter().copied()).chain(sent.texture_back_ranges.iter().copied()).collect()
+        } else {
+            Vec::new()
+        };
         let mark = {
             let mut line = line();
             let first = line.line.len();
@@ -11317,11 +11348,61 @@ impl Host {
             }
             mark
         };
+        if !twin_writes.is_empty() {
+            crate::heap_twin::flight_sent(twin_writes.into_iter());
+        }
         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
         LINE_MOVED.notify_one();
         RELAY_MOVED.notify_one();
         drop(submitted);
         (number, mark)
+    }
+
+    /// FA-TWIN-SYNC-2 (`crate::heap_twin`, "Ordering under late
+    /// submission"), before the heap twin's sync of a submission sent ahead
+    /// of the card:
+    /// - O4: a step of these lists writes title memory the twin serves on
+    ///   the CPU (a title buffer copy, a copy at its place, a step of ours
+    ///   that may write anywhere): every flight lands first, as what the
+    ///   step writes reaches the twin before the card has run them (a copy
+    ///   is written through at once, the rest at the next sync).
+    /// - O3: a flight in the air or being landed declares writes into the
+    ///   twin's spans through another host copy: it lands first, and the
+    ///   sync that follows is made (not covered), so the card reads what its
+    ///   shaders wrote, as on the console (LD-A1).
+    ///
+    /// Each wait is counted on the twin's frame line, by kind, with its time.
+    fn twin_order(&self, submitted: &mut u64, runs: &[&HostList], redo: &mut bool) {
+        let spans = crate::heap_twin::served();
+        if spans.is_empty() {
+            return;
+        }
+        let hits = |at: usize, len: usize| len > 0 && crate::heap_twin::overlaps(&[(at, at + len)], &spans);
+        let ours = runs.iter().any(|l| {
+            l.deferred().copies.iter().any(|s| match s {
+                &Step::Copy(dst, _, len) => hits(dst, len),
+                Step::Placed(p) => hits(p.dst, p.len),
+                Step::Run(_) => true,
+                _ => false,
+            })
+        });
+        if ours && flying() {
+            let began = std::time::Instant::now();
+            self.settle(submitted, WHY_READ);
+            crate::heap_twin::waited(false, began.elapsed().as_micros() as u64);
+            *redo = true;
+        }
+        if writes_in_air(&spans) {
+            let began = std::time::Instant::now();
+            if relay() {
+                relay_wait(WHY_READ, |line| !crate::heap_twin::overlaps(&line.written, &spans));
+            } else {
+                self.settle(submitted, WHY_READ);
+            }
+            crate::heap_twin::waited(true, began.elapsed().as_micros() as u64);
+            crate::heap_twin::ours();
+            *redo = true;
+        }
     }
 
     /// Waits for the card to run every flight in the air ([`late`]) and
@@ -11914,6 +11995,11 @@ impl Host {
         }
         let was_working = working(true);
         submitting(1, runs.len());
+        // FA-TWIN-SYNC-2 (`VICTORY_HEAP_SYNC_FIRST`, Darner's): the heaps'
+        // records begun now, beside the planning of steps done on the card,
+        // the look at flights and the heap twin's sync; again after a wait
+        // for flights, whose landings wrote title memory.
+        let first_heaps = (late && crate::descriptor::sync_first()).then(crate::descriptor::begin_sync_heaps);
         lap.beside(crate::prepsplit::beside::LOCK);
         #[cfg(feature = "diagnostics")]
         let ahead = Split::begin();
@@ -11974,14 +12060,31 @@ impl Host {
         }
         lap.beside(crate::prepsplit::beside::WAITS);
         // The 32-bit graphics heap's twin brought up to what the title wrote
-        // (`VICTORY_HEAP_TWIN`; nothing without a twin, which is made only
-        // when every submission is waited for: none earlier is in flight).
+        // (`VICTORY_HEAP_TWIN`; nothing without a twin). Sent ahead, first
+        // what its ordering needs ([`Host::twin_order`], FA-TWIN-SYNC-2).
+        if late && crate::heap_twin::live() {
+            self.twin_order(&mut submitted, runs, &mut redo);
+        }
         crate::heap_twin::sync();
         #[cfg(feature = "diagnostics")]
         ahead.part(13);
         // Descriptors the title copied into placed heaps directly, before
         // command lists that index those slots are submitted.
-        let heaps_synced = crate::descriptor::begin_sync_heaps();
+        let heaps_synced = match first_heaps {
+            Some(first) if !redo => {
+                crate::descriptor::first_used(true);
+                first
+            }
+            first => {
+                // (Begun before a wait for flights: not waited for, as in
+                // Darner; a round begun now sees what they landed.)
+                if let Some(first) = first {
+                    crate::descriptor::first_used(false);
+                    std::mem::forget(first);
+                }
+                crate::descriptor::begin_sync_heaps()
+            }
+        };
         // That list runs first, and is one of the submission's from here on.
         let with: Vec<&HostList>;
         let runs = match &own {
@@ -14317,6 +14420,9 @@ impl HostList {
                     copy_mapped(dst as *mut u8, src as *const u8, len, true);
                     // With the submission's one asking: the journal learns it.
                     crate::watch::wrote(dst, len);
+                    // Into the heap's twin too, where it serves these bytes
+                    // (FA-TWIN-SYNC-2, O4; Darner's `wrote_through`).
+                    crate::heap_twin::wrote_through(dst, len);
                     // What the card holds there may be another value although
                     // ours did not change.
                     if send::own() {
@@ -14370,6 +14476,11 @@ impl HostList {
                     if let Some(bytes) = p.prepare(free) {
                         batch.placed.push((p.shadow.clone(), p.dst, bytes));
                     }
+                    // (Title memory the heap's twin may serve was written:
+                    // its next sync is made, FA-TWIN-SYNC-2 O4.)
+                    if free {
+                        crate::heap_twin::ours_at(p.dst, p.len);
+                    }
                     (started, p.len)
                 }
                 Step::Refresh(shadow, address, len) => {
@@ -14403,9 +14514,11 @@ impl HostList {
                     let _step = crate::timeline::span("a step of ours");
                     work();
                     // It wrote title memory, where is not known here: the
-                    // submission's one asking ends, later refreshes ask anew.
+                    // submission's one asking ends, later refreshes ask anew,
+                    // and the heap twin's next sync is made (FA-TWIN-SYNC-2).
                     if matches!(step, Step::Run(_)) {
                         crate::watch::ask_once_end();
+                        crate::heap_twin::ours();
                     }
                     #[cfg(feature = "diagnostics")]
                     {

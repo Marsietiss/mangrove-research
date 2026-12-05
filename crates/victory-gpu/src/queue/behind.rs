@@ -438,6 +438,9 @@ impl<W: Work> Lane<W> {
         };
         let (shows, mut runs) = (entry.what.shows(), usize::from(entry.what.runs()));
         let mut stamp = entry.stamp;
+        // FA-TWIN-SYNC-2: a list held by a title wait may read bytes written
+        // after its put (GX-A17): the heap twin's sync is not left out for it.
+        let mut held = forced || entry.what.ask().is_some();
         if entry.what.folded() {
             // Its parts take its place: behind everything before it, before
             // everything after it (they share its number; the first of them
@@ -454,6 +457,8 @@ impl<W: Work> Lane<W> {
         // queue ([`Lane::gather`]).
         if runs > 0 && !forced && W::merges() {
             runs += self.gather(&mut entry, limit, &mut stamp);
+            // (What it gathered is not looked at one by one here.)
+            held = true;
         }
         // What follows it in its queue, if that can go with it. (Nobody else
         // takes anything out, and what comes in goes to the end.)
@@ -478,10 +483,12 @@ impl<W: Work> Lane<W> {
                 break;
             }
             let Entry { number, queue, what, stamp: next_stamp, frame } = next;
+            let next_held = what.ask().is_some();
             match entry.what.take_along(what) {
                 Ok(run) => {
                     runs += usize::from(run);
                     stamp = stamp.max(next_stamp);
+                    held |= next_held;
                 }
                 Err(what) => {
                     self.lock().items.insert(at, Entry { number, queue, what, stamp: next_stamp, frame });
@@ -493,10 +500,12 @@ impl<W: Work> Lane<W> {
             STATS[SENT].fetch_add(1, Relaxed);
         }
         crate::descriptor::preparing_put_at(stamp);
+        crate::heap_twin::preparing_needs(if held { 0 } else { stamp });
         // Flights it makes are of the frame the title gave it in (the
         // oldest entry's: `crate::throttle` waits for them with that frame).
         crate::passframe::with_entry_frame(entry.frame, || entry.what.go(forced));
         crate::descriptor::preparing_put_at(0);
+        crate::heap_twin::preparing_needs(0);
         {
             let mut state = self.lock();
             state.running = None;
