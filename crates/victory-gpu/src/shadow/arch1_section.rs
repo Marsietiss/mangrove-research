@@ -291,35 +291,36 @@ pub(super) fn extra_buffer(
     stride: u32,
     require_raw: bool,
 ) -> Option<(inplace::Placed, bool, super::alias_extra::Epoch)> {
-    let _mapping = REMAPPING.try_read().ok()?;
+    use super::alias_extra::Refuse as R;
+    let Ok(_mapping) = REMAPPING.try_read() else { return R::no(0) };
     let (Cover::Run(handle, offset), Some((section_bytes, _))) = inplace::section_source(address, len) else {
-        return None;
+        return R::no(1);
     };
-    let end = offset.checked_add(len as u64)?;
+    let end = offset.checked_add(len as u64).or_else(|| R::no(2))?;
     if end > section_bytes || !section_bytes.is_multiple_of(64 << 10) {
-        return None;
+        return R::no(2);
     }
     // A write to a conventional GPU shadow would become visible in the
     // pool only at landing. A directly bound SRV must never bypass that
     // dependency. Admit only bytes that no mapped alias may shader-write.
     if !inplace::section_gpu_read_only(handle, offset, len) {
-        return None;
+        return R::no(3);
     }
-    let (base, bias) = super::alias_extra::origin(offset, stride)?;
+    let (base, bias) = super::alias_extra::origin(offset, stride).or_else(|| R::no(4))?;
     if require_raw && !bias.is_multiple_of(16) {
-        return None;
+        return R::no(5);
     }
     let mut heaps = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
-    let heap = heaps.sections.heaps.entry(handle).or_insert_with(|| Cache::open(device, handle, section_bytes)).as_mut().ok()?;
+    let heap = heaps.sections.heaps.entry(handle).or_insert_with(|| Cache::open(device, handle, section_bytes)).as_mut().ok().or_else(|| R::no(6))?;
     if heap.retiring {
-        return None;
+        return R::no(7);
     }
     let (buffer, made) = if base == 0 {
         (heap.buffer.clone(), false)
     } else { match heap.extra.entry(base) {
         std::collections::btree_map::Entry::Occupied(entry) => (entry.get().clone(), false),
         std::collections::btree_map::Entry::Vacant(entry) => {
-            let buffer = inplace::place(device, &heap._heap, base, section_bytes - base).ok()?;
+            let buffer = inplace::place(device, &heap._heap, base, section_bytes - base).ok().or_else(|| R::no(8))?;
             (entry.insert(buffer).clone(), true)
         }
     }};

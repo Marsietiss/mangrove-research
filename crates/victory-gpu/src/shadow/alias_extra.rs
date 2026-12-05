@@ -16,6 +16,21 @@ pub(crate) fn enabled() -> bool {
 
 static STATS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
+/// Why a structured view fell back (FULL-ARCH-1, MAX 12-05: run 183354 had 42362 looked = 42362 fallback,
+/// 0 created, reasons lumped): 0 remapping, 1 no section cover, 2 past the section / section not 64 KiB,
+/// 3 not GPU-read-only, 4 no placement origin for the stride, 5 raw view bias, 6 heap open failed,
+/// 7 heap retiring, 8 placement failed, 9 placement epoch moved, 10 late submission on, 11 len/stride shape.
+static REFUSED: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+
+pub(crate) struct Refuse;
+
+impl Refuse {
+    pub(crate) fn no<T>(why: usize) -> Option<T> {
+        REFUSED[why].fetch_add(1, Relaxed);
+        None
+    }
+}
+
 type ViewKey = (u64, u64, u32, bool);
 pub(crate) type Epoch = (u64, u64);
 
@@ -47,6 +62,7 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
     STATS[0].fetch_add(1, Relaxed);
     if crate::host::late() || len == 0 || stride == 0 || !len.is_multiple_of(u64::from(stride)) {
         STATS[1].fetch_add(1, Relaxed);
+        REFUSED[if crate::host::late() { 10 } else { 11 }].fetch_add(1, Relaxed);
         return (None, None);
     }
     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
@@ -61,7 +77,7 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
             &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
         )?;
         if placement_epoch != current {
-            return None;
+            return Refuse::no(9);
         }
         STATS[2].fetch_add(u64::from(made), Relaxed);
         crate::inplace::counted(true, len);
@@ -81,7 +97,8 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let [looked, fallback, created, served, bytes, bound] = STATS.each_ref().map(|n| n.swap(0, Relaxed));
-    tracing::info!(looked, fallback, created, served, bound, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
+    let refused: [u64; 12] = REFUSED.each_ref().map(|n| n.swap(0, Relaxed));
+    tracing::info!(looked, fallback, created, served, bound, ?refused, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
         "alias extra buffers: structured view coverage since the last frame line");
 }
 
