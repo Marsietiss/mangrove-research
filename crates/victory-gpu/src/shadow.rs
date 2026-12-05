@@ -8554,7 +8554,7 @@ impl Shadow {
         // ARCH2-BATCH (`VICTORY_ARCH2_BATCH=1`, off: per block as before): one
         // guards take finds the blocks with nothing dirty; only the others
         // take the per-block path (unchanged: re-snapshotted under `copied`).
-        // With the canary on nothing is skipped (it samples clean blocks).
+        // The canary also samples blocks accepted by the batch.
         let blocks: Vec<usize> = crate::inplace::shared_blocks(from / PAGE, to.div_ceil(PAGE));
         // ARCH2-VERFAST (`VICTORY_ARCH2_VERFAST=1`, off: as before): a block this
         // copy found clean is skipped on one lock-free version check while its
@@ -8571,7 +8571,7 @@ impl Shadow {
             let (clean, kept) = self.arch2_verfast_clean(&blocks, from, to);
             pre = kept;
             clean
-        } else if arch2_batch() && crate::arch2::canary_rate() == 0 && blocks.len() > 1 {
+        } else if arch2_batch() && blocks.len() > 1 {
             let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
             let span = (self.start as usize, (self.start + self.len) as usize);
             let items: Vec<(usize, (usize, usize))> =
@@ -8595,6 +8595,7 @@ impl Shadow {
                 crate::arch2::note_taken(true, 0);
                 if !verfast {
                     crate::arch2::note_batch_skip();
+                    self.arch2_check_batch_skip(block, (start, end));
                 }
             } else {
                 let carried = if copyfast { pre.get_mut(i).and_then(Option::take) } else { None };
@@ -8612,7 +8613,7 @@ impl Shadow {
     /// ARCH2-VERFAST: which of `blocks` (within `[from, to)`) are clean for this
     /// copy. First the lock-free check of the cached clean snapshots; the misses
     /// are then snapshotted under one guards take with `VICTORY_ARCH2_BATCH=1`
-    /// (when more than one, canary off), and every clean one of those is kept.
+    /// (when more than one), and every clean one of those is kept.
     /// With the canary on, 1 in N fast hits is re-checked against the locked
     /// snapshot first; a stale or raced one is counted and takes the locked path.
     ///
@@ -8659,11 +8660,9 @@ impl Shadow {
             }
         }
         let misses: Vec<usize> = (0..items.len()).filter(|&i| !clean[i]).collect();
-        // With the canary on nothing more is skipped: it samples clean blocks
-        // in the per-block path (as the BATCH gate in update_free).
         let mut kept: Vec<Option<crate::watch::backing::Snapshot>> =
             std::iter::repeat_with(|| None).take(items.len()).collect();
-        if arch2_batch() && crate::arch2::canary_rate() == 0 && misses.len() > 1 {
+        if arch2_batch() && misses.len() > 1 {
             let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
             let asked: Vec<(usize, (usize, usize))> = misses.iter().map(|&i| items[i]).collect();
             let snapshots = crate::watch::backing::snapshots(lifetime, span, &asked);
@@ -8672,6 +8671,8 @@ impl Shadow {
                 if snapshot.as_ref().is_some_and(|s| s.dirty == 0) {
                     clean[i] = true;
                     crate::arch2::note_batch_skip();
+                    let (block, range) = items[i];
+                    self.arch2_check_batch_skip(block, range);
                 } else {
                     // ARCH2-COPYFAST: hand the dirty take to `update_backing`.
                     kept[i] = snapshot.take();
@@ -8679,6 +8680,16 @@ impl Shadow {
             }
         }
         (clean, kept)
+    }
+
+    fn arch2_check_batch_skip(&self, block: usize, range: (usize, usize)) {
+        if crate::arch2::canary_sample_now() {
+            let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
+            let _copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+            if self.arch2_backing_canary(lifetime, block, range) {
+                crate::arch2::note_batch_canary(false);
+            }
+        }
     }
 
     fn update_backing(
@@ -8696,6 +8707,7 @@ impl Shadow {
         let mut bytes = 0;
         let mut taken = 0;
         let mut current = None;
+        let from_batch = carried.is_some();
         let mut carried = carried;
         // A new generation can arrive during the take. Give an observed
         // transition one more take before submission, and leave later writes
@@ -8764,27 +8776,27 @@ impl Shadow {
         if taken != 0 {
             crate::arch2::note_guard_report(taken);
         }
-        if crate::arch2::canary_sample_now() {
-            self.arch2_backing_canary(lifetime, block, span);
+        if crate::arch2::canary_sample_now() && self.arch2_backing_canary(lifetime, block, range) && from_batch {
+            crate::arch2::note_batch_canary(true);
         }
         drop(copied);
         bytes
     }
 
-    fn arch2_backing_canary(&self, lifetime: &Arc<()>, block: usize, span: (usize, usize)) {
+    /// Returns whether any part of the exercised view range was judged.
+    fn arch2_backing_canary(&self, lifetime: &Arc<()>, block: usize, range: (usize, usize)) -> bool {
         use crate::watch::backing;
         let base = block * PAGE;
-        let from = base.max(span.0);
-        let to = (base + PAGE).min(span.1);
+        let (from, to) = range;
         let scope = (0..16).filter(|&part| base + part * KERNEL_PAGE < to && base + (part + 1) * KERNEL_PAGE > from)
             .fold(0u16, |mask, part| mask | (1 << part));
         if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) {
             crate::arch2::note_unjudged(scope);
-            return;
+            return false;
         }
         let Some(before) = backing::observe(lifetime, block).filter(|view| view.clean & scope != 0) else {
             crate::arch2::note_unjudged(scope);
-            return;
+            return false;
         };
         let mut title = vec![0; to - from];
         crate::host::copy_mapped(title.as_mut_ptr(), from as *const u8, title.len(), false);
@@ -8792,10 +8804,10 @@ impl Shadow {
         let clean = if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) { 0 } else { clean };
         crate::arch2::note_unjudged(scope & !clean);
         if clean == 0 {
-            return;
+            return false;
         }
         // SAFETY: this is inside the copy and the copied lock is held.
-        let held = unsafe { std::slice::from_raw_parts(self.data.add(from - span.0), to - from) };
+        let held = unsafe { std::slice::from_raw_parts(self.data.add(from - self.start as usize), to - from) };
         let mut diverged = 0;
         for part in (0..16).filter(|&part| clean & (1 << part) != 0) {
             let a = (base + part * KERNEL_PAGE).max(from) - from;
@@ -8810,6 +8822,7 @@ impl Shadow {
             crate::watch::arch2_fallback_whole(block);
             crate::arch2::note_canary_fallback();
         }
+        true
     }
 
     fn update_free_legacy(&self, from: usize, to: usize) -> usize {
