@@ -41,10 +41,11 @@ pub fn enabled() -> bool {
 // are leased). Each lever is its own launch switch; off/unset = today's
 // admission exactly (no look, no count, no line). A refused run takes the CPU
 // path every non-section run takes (mirror -> upload; the title -> mirror
-// refresh of the run was done this frame as for every dirty range), so no
-// title write is lost by refusing (MEM-A10 kept); fewer leases means fewer
-// read-only pages (WT-A1 untouched: a lease never makes a store wrong, only
-// slow).
+// refresh of the run was done this frame as for every dirty range), so a
+// refused run keeps today's CPU-path read moment (CP-A2) and no title write
+// is lost by refusing; fewer leases means fewer read-only pages and fewer
+// waits (WT-A1: a title store waits on nothing but time; MEM-A11: fewer
+// pages a query sees read-only). No protection call is added (MEM-A10).
 victory_core::launch_var!("VICTORY_UMAPOS_MIN_KB", "", "UMA-POSITIVE-1: the smallest section run (KiB) that goes straight from title memory to the card under a read lease; smaller runs take the CPU upload (a lease costs a VirtualProtect pair and stall exposure per 4 KiB page, far more than a memcpy of a few KiB). 0/unset = off (today: every run from 512 B)");
 victory_core::launch_var!("VICTORY_UMAPOS_RO_ONLY", "", "UMA-POSITIVE-1: 1 = a section run goes straight only if every 4 KiB page of it is read-only by the protection arbiter's own records right now (a guard or lease hold), so its lease takes no VirtualProtect on the submitting thread; other runs take the CPU upload. Unset/0 = off");
 victory_core::launch_var!("VICTORY_UMAPOS_REAP", "", "UMA-POSITIVE-1: 1 = release every lease whose fence is reached at each submission's record (outside the prompt lock), not only at the once-a-second section line or a title store's fault. Unset/0 = off");
