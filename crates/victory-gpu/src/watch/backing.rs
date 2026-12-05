@@ -435,9 +435,8 @@ pub(crate) struct Snapshot {
     pub(crate) dirty: u16,
     pub(crate) known: bool,
     covered: u16,
-    /// ARCH2-VERFAST: the Key's version when this was taken, read under the
-    /// guards' lock at the end of the take (0: the switch is off, or the Key was
-    /// never bumped: never served by the fast path).
+    /// The backing's version under the guards' lock. A version of zero cannot
+    /// serve VERFAST or validate BATCH without the guards' lock.
     version: u64,
     /// No view of the backing was exposed (and it was not capped) at `version`.
     closed: bool,
@@ -445,10 +444,28 @@ pub(crate) struct Snapshot {
     requested: u16,
     /// This copy's consumer's last-ask frame (only with the switch on).
     stamp: Option<Arc<AtomicU64>>,
-    /// ARCH2-COPYFAST: the backing's atomics and this copy's consumer entry,
-    /// so [`consumed`] and [`still_closed`] answer without the guards' lock.
+    /// ARCH2-COPYFAST reads the backing atomics and this copy's consumer
+    /// entry so [`consumed`] can advance the consumer without the guards' lock.
     shared: Arc<PageShared>,
     consumer: Arc<Consumer>,
+}
+
+/// Verify the batch's answer at the point where this copy will act on it.
+pub(crate) fn batch_current(block: usize, snapshot: &Snapshot) -> bool {
+    if snapshot.version != 0 {
+        return snapshot.consumer.live.load(Acquire)
+            && unchanged(block, snapshot.key, snapshot.version).is_ok();
+    }
+    let g = super::arch2_guards(Cost::TakeLock);
+    g.arch2_backing.views.get(&block) == Some(&snapshot.key)
+        && g.arch2_backing.pages.get(&snapshot.key).is_some_and(|page| {
+            Arc::ptr_eq(&page.shared, &snapshot.shared)
+                && snapshot.consumer.live.load(Relaxed)
+                && !page.shared.capped.load(Relaxed)
+                && !page.fallback
+                && page.shared.written.iter().zip(&snapshot.written).all(|(now, then)| now.load(Relaxed) == *then)
+                && exposure(page) & snapshot.requested == 0
+        })
 }
 
 pub(crate) fn still_closed(block: usize, snapshot: &Snapshot) -> bool {
@@ -495,6 +512,7 @@ pub(crate) fn snapshots(
 ) -> Vec<Option<Snapshot>> {
     super::install();
     let mut g = super::arch2_guards(Cost::TakeLock);
+    crate::arch2::note_batch_take(items.len());
     items.iter().map(|&(block, range)| snapshot_in(&mut g, lifetime, block, span, range)).collect()
 }
 
@@ -565,7 +583,7 @@ fn snapshot_in(
         dirty: dirty & requested,
         known,
         covered: eligible,
-        version: if verfast { version } else { 0 },
+        version,
         closed: exposed == 0,
         fallback,
         requested,
@@ -731,6 +749,8 @@ fn rearm(g: &mut Guards, block: usize, key: Key) {
 }
 
 pub(crate) struct Observation {
+    backing: Arc<PageShared>,
+    version: u64,
     written: [u64; PARTS],
     pub(crate) clean: u16,
 }
@@ -743,7 +763,10 @@ pub(crate) fn observe(lifetime: &Arc<()>, block: usize) -> Option<Observation> {
         .pages
         .get(g.arch2_backing.views.get(&block)?)?;
     let consumer = page.consumers.get(&(Arc::as_ptr(lifetime) as u64, block))?;
-    let clean = if page.shared.capped.load(Relaxed) {
+    let writer_open = g.kernel.iter().any(|&(first, last)| {
+        page.exposed.range(first..last).next().is_some()
+    });
+    let clean = if page.shared.capped.load(Relaxed) || writer_open {
         0
     } else {
         (0..PARTS)
@@ -754,6 +777,8 @@ pub(crate) fn observe(lifetime: &Arc<()>, block: usize) -> Option<Observation> {
             & !exposure(page)
     };
     Some(Observation {
+        backing: page.shared.clone(),
+        version: page.version,
         written: page.shared.written.each_ref().map(|g| g.load(Relaxed)),
         clean,
     })
@@ -761,6 +786,9 @@ pub(crate) fn observe(lifetime: &Arc<()>, block: usize) -> Option<Observation> {
 
 impl Observation {
     pub(crate) fn stable(&self, after: &Self) -> u16 {
+        if !Arc::ptr_eq(&self.backing, &after.backing) || self.version != after.version {
+            return 0;
+        }
         let same = (0..PARTS)
             .filter(|&part| self.written[part] == after.written[part])
             .fold(0, |mask, part| mask | (1 << part));
@@ -768,8 +796,8 @@ impl Observation {
     }
 }
 
-// --- ARCH2-VERFAST (`VICTORY_ARCH2_VERFAST=1`; off: no slot is ever made,
-// no version kept, nothing below runs but a null look in `unpublish`) ---
+// --- Backing versions for VERFAST and BATCH. With both off, no slots are
+// allocated and `unpublish` only looks for an existing slot. ---
 //
 // A per-Key version, published lock-free per view block. Invariants
 // (ARCH2-VERSION-FASTPATH-1.md):
@@ -914,7 +942,7 @@ fn unpublish(view: usize, _site: Site) {
 
 /// A new version for `key`, mirrored into the slot of every view that shows it.
 fn bump(b: &mut Backings, key: Key, _site: Site) {
-    if !crate::arch2::verfast() {
+    if !crate::arch2::verfast() && !crate::shadow::arch2_batch() {
         return;
     }
     #[cfg(test)]

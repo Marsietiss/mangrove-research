@@ -427,8 +427,16 @@ fn cost_line(frame: u64) {
     }
     let skipped = BATCH_SKIP.swap(0, Relaxed);
     let [checked_clean, checked_dirty] = BATCH_CANARY.each_ref().map(|count| count.swap(0, Relaxed));
-    if skipped != 0 || saved[CF_SNAPSHOT] != 0 || checked_clean != 0 || checked_dirty != 0 {
-        tracing::info!(target: "victory_gpu::host", "ARCH2 batch frame {frame}: clean shared blocks skipped after one batched snapshot {skipped}; judged clean skips {checked_clean}, judged carried COPYFAST snapshots {checked_dirty}");
+    let [bad_clean, bad_dirty] = BATCH_DIVERGED.each_ref().map(|count| count.swap(0, Relaxed));
+    let [calls, blocks] = BATCH_TAKES.each_ref().map(|count| count.swap(0, Relaxed));
+    let refreshed = BATCH_REFRESH.swap(0, Relaxed);
+    if calls != 0 || refreshed != 0 || skipped != 0 || saved[CF_SNAPSHOT] != 0 || checked_clean != 0 || checked_dirty != 0 {
+        let [clean_control, dirty_control] = BATCH_CONTROL.each_ref().map(|count| match count.load(Relaxed) {
+            2 => "caught",
+            3 => "missed",
+            _ => "pending",
+        });
+        tracing::info!(target: "victory_gpu::host", "ARCH2 batch frame {frame}: batches {calls}, blocks {blocks}, re-snapshotted {refreshed}, clean shared blocks skipped after one batched snapshot {skipped}; judged clean skips {checked_clean}, judged carried COPYFAST snapshots {checked_dirty}; divergent parts clean {bad_clean}, carried {bad_dirty}; controls clean {clean_control}, carried {dirty_control}");
     }
     let [landed, dropped] = LAZY_RW.each_ref().map(|c| c.swap(0, Relaxed));
     // (Zero with VICTORY_LAZY_LAND unset is no observer, not safety; the
@@ -445,9 +453,34 @@ static LAZY_RW: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 static BATCH_SKIP: AtomicU64 = AtomicU64::new(0);
 static BATCH_CANARY: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static BATCH_DIVERGED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static BATCH_CONTROL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static BATCH_TAKES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
-pub(crate) fn note_batch_canary(carried_dirty: bool) {
-    BATCH_CANARY[usize::from(carried_dirty)].fetch_add(1, Relaxed);
+static BATCH_REFRESH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn note_batch_refresh() {
+    BATCH_REFRESH.fetch_add(1, Relaxed);
+}
+
+pub(crate) fn note_batch_take(blocks: usize) {
+    BATCH_TAKES[0].fetch_add(1, Relaxed);
+    BATCH_TAKES[1].fetch_add(blocks as u64, Relaxed);
+}
+
+/// Schedule one planted comparison for each batch arm per process.
+pub(crate) fn note_batch_canary(carried: bool, diverged: u16) -> bool {
+    let arm = usize::from(carried);
+    BATCH_CANARY[arm].fetch_add(1, Relaxed);
+    BATCH_DIVERGED[arm].fetch_add(u64::from(diverged.count_ones()), Relaxed);
+    BATCH_CONTROL[arm].compare_exchange(0, 1, Relaxed, Relaxed).is_ok()
+}
+
+pub(crate) fn note_batch_control(carried: bool, block: usize, part: usize, caught: bool) {
+    BATCH_CONTROL[usize::from(carried)].store(if caught { 2 } else { 3 }, Relaxed);
+    let arm = if carried { "carried COPYFAST" } else { "clean skip" };
+    let verdict = if caught { "CAUGHT" } else { "MISSED" };
+    tracing::info!(target: "victory_gpu::host", "ARCH2 batch byte control {arm}: {verdict} planted stale part {part} in block {:#x}", block * crate::watch::PAGE);
 }
 
 /// ARCH2-BATCH: a shared block found clean by the batched snapshot, skipped.
@@ -682,6 +715,12 @@ pub(crate) fn note_canary_ww(n: u64) {
     CANARY_WW.fetch_add(n, Relaxed);
 }
 
+static CANARY_LATER_NOTE: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn note_canary_later_note(n: u64) {
+    CANARY_LATER_NOTE.fetch_add(n, Relaxed);
+}
+
 pub(crate) fn note_canary_fallback() {
     if on() {
         CANARY_FALLBACK.fetch_add(1, Relaxed);
@@ -746,12 +785,13 @@ pub(crate) fn report() {
     let addrs: Vec<String> = DIVERGED.lock().map(|v| v.iter().take(8).map(|&(a, m)| format!("{a:#x}:{m:#06x}")).collect()).unwrap_or_default();
     let fell = CANARY_FALLBACK.load(Relaxed);
     let unjudged = CANARY_UNJUDGED.load(Relaxed);
+    let later_notes = CANARY_LATER_NOTE.load(Relaxed);
     let canary_zero = if samples == 0 {
         format!("NO OBSERVATION (0 samples, {skip} skipped, canary rate {})", canary_rate())
     } else if diverge == 0 {
-        format!("0 among {samples} samples ({skip} skipped, control {}, whole-fallback {fell}, write-watch-set parts {})", CANARY_CONTROL.load(Relaxed), CANARY_WW.load(Relaxed))
+        format!("0 among {samples} samples ({skip} skipped, control {}, whole-fallback {fell}, write-watch-set parts {}, journal-advanced parts {later_notes})", CANARY_CONTROL.load(Relaxed), CANARY_WW.load(Relaxed))
     } else {
-        format!("{diverge} among {samples} samples ({skip} skipped, whole-fallback {fell}, write-watch-set parts {}) [{}]", CANARY_WW.load(Relaxed), addrs.join(" "))
+        format!("{diverge} among {samples} samples ({skip} skipped, whole-fallback {fell}, write-watch-set parts {}, journal-advanced parts {later_notes}) [{}]", CANARY_WW.load(Relaxed), addrs.join(" "))
     };
     let writers = format!(
         "writers [ours:{} file:{} pages:{} beside:{}]",
@@ -777,6 +817,13 @@ pub(crate) fn report() {
 /// Tests: reset the counters so each test starts from zero.
 #[cfg(test)]
 pub(crate) fn test_reset() {
+    BATCH_REFRESH.store(0, Relaxed);
+    CANARY_LATER_NOTE.store(0, Relaxed);
+    for slots in [&BATCH_CANARY, &BATCH_DIVERGED, &BATCH_CONTROL, &BATCH_TAKES] {
+        for slot in slots {
+            slot.store(0, Relaxed);
+        }
+    }
     for stage in &COST {
         for value in stage {
             value.store(0, Relaxed);
@@ -823,6 +870,12 @@ pub(crate) fn test_cost(stage: Cost) -> u64 {
 #[cfg(test)]
 pub(crate) fn test_count(which: &str) -> u64 {
     match which {
+        "batch_refresh" => BATCH_REFRESH.load(Relaxed),
+        "batch_clean" => BATCH_CANARY[0].load(Relaxed),
+        "batch_carried" => BATCH_CANARY[1].load(Relaxed),
+        "batch_clean_control" => BATCH_CONTROL[0].load(Relaxed),
+        "batch_carried_control" => BATCH_CONTROL[1].load(Relaxed),
+        "batch_clean_bad" => BATCH_DIVERGED[0].load(Relaxed),
         "part_faults" => PART_FAULTS.load(Relaxed),
         "escalations" => ESCALATIONS.load(Relaxed),
         "diverge" => CANARY_DIVERGE.load(Relaxed),
