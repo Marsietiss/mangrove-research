@@ -857,6 +857,8 @@ pub(crate) fn test_count(which: &str) -> u64 {
         "vf_raced" => VERFAST[VF_RACED].load(Relaxed),
         "cf_consumed" => COPYFAST_SAVED[CF_CONSUMED].load(Relaxed),
         "cf_snapshot" => COPYFAST_SAVED[CF_SNAPSHOT].load(Relaxed),
+        "batch_clean_judged" => BATCH_CANARY[0].load(Relaxed),
+        "batch_carried_judged" => BATCH_CANARY[1].load(Relaxed),
         _ => 0,
     }
 }

@@ -17,6 +17,31 @@ use super::*;
 use crate::shadow::Shadow;
 use std::sync::Arc;
 
+#[test]
+fn arch2_batch_byte_canary_judges_carried_snapshots_and_clean_skips() {
+    let rig = arch2_setup(10_000_000);
+    crate::arch2::test_verfast(Some(true));
+    crate::arch2::test_copyfast(Some(true));
+    crate::arch2::test_canary_rate(Some(1));
+    crate::shadow::test_batch(Some(true));
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    let copy = Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), (2 * BLOCK) as u64, false);
+    let carried = crate::arch2::test_count("batch_carried_judged");
+    let copied = copy.update(rig.two, 2 * BLOCK);
+    let observed_carried = crate::arch2::test_count("batch_carried_judged") - carried;
+
+    crate::arch2::test_verfast(Some(false));
+    let clean = crate::arch2::test_count("batch_clean_judged");
+    let skipped = copy.update(rig.two, 2 * BLOCK);
+    let observed_clean = crate::arch2::test_count("batch_clean_judged") - clean;
+    crate::shadow::test_batch(None);
+
+    assert_eq!(copied, 2 * BLOCK);
+    assert_eq!(observed_carried, 2, "the canary judged both carried snapshots");
+    assert_eq!(skipped, 0);
+    assert_eq!(observed_clean, 2, "the canary judged both clean skips");
+}
+
 fn take(consumer: &Arc<()>, block: usize, range: (usize, usize)) -> backing::Snapshot {
     backing::snapshot(consumer, block, range, range).expect("the rig's block is tracked")
 }
