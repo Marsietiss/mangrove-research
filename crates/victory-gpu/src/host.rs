@@ -7532,8 +7532,6 @@ fn late_line(frames: f64) {
             bytes / (1 << 20) as f64
         );
     }
-    crate::shadow::arch1_section::say(frames);
-    crate::shadow::dnm::say(frames);
     if crate::shadow::low_l0_dma() {
         let [bytes, runs, ..] = crate::shadow::L0_DMA_STATS.each_ref().map(|n| n.swap(0, Ordering::Relaxed));
         let [opened, opened_bytes] = crate::shadow::L0_OPENED.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -16772,6 +16770,11 @@ impl Meter {
         }
         crate::heap_twin::line(frames);
         crate::shadow::alias_extra::line(frames);
+        // B1 section and DIRECT-NO-MIRROR lines: printed whether or not late
+        // submission is on (inside late_line they were never printed with
+        // VICTORY_LATE_WAIT=0, a vacuous observer in the full-stack all-on run 183354).
+        crate::shadow::arch1_section::say(frames);
+        crate::shadow::dnm::say(frames);
         if let Some(line) = crate::watch::submitwait::line(frames) {
             tracing::info!("{line}");
         }
