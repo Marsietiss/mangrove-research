@@ -256,7 +256,8 @@ rem --- 0.4.5-exp2 defaults: the set judged in the batch runs on an RTX 5080 (fr
 rem descriptor table entries a list already brought up to date are left as they are (table_same; after trustno1-coder 426f5764a, 101Leafy)
 set "VICTORY_TABLE_SAME=1"
 rem our helper threads on the processors whose last-level cache is not the title's (two-die processors; one die: nothing changes; after DoubleGhosty/cool_fox #183)
-set "VICTORY_OWN_CPUS=auto"
+rem 12-05 (user): off by default. auto put our threads on the die the V-Cache driver parks while the game window is in front (focused 49-68 ms vs 30 ms unfocused, run 182638)
+set "VICTORY_OWN_CPUS=off"
 rem our own writes of title memory flush only what reads the written bytes (written_at; after trustno1-coder #3524), mark only the 4 KiB parts they met (wrote_parts), and blocking fence waits wait for their own value (fence_narrow; both after trustno1 #3500, SackDipo). wrote_parts and fence_narrow were the argument fast in 0.4.0-dev.1.
 set "VICTORY_WRITTEN_AT=1"
 set "VICTORY_WROTE_PARTS=1"
