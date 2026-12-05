@@ -774,3 +774,11 @@ evidence/runs/B1-ARBITER-2026-12-04.md	20261204-081502-mangrove-series-s-play/vi
 evidence/runs/B1-ARBITER-2026-12-04.md	20261204-082900-mangrove-series-s-play/victory.log	2026-12-04 08:33	6610347	883ce7e4544c4f36af96ce1d1f02790358d81b330128f9e13ec6c019396a96e5	numeric summary only
 evidence/runs/B1-ARBITER-2026-12-04.md	20261204-083408-mangrove-series-s-play/victory.log	2026-12-04 08:37	4908663	e93642ebb14f4e6139486626e289efc8fb97b760179ae39dc4f89abf1ff97965	numeric summary only
 evidence/runs/B1-ARBITER-2026-12-04.md	20261204-085021-mangrove-series-s-play/victory.log	2026-12-04 08:52	4376212	ec80af9a515100c422820bb685763c02c3ba5dccc6f2f4aa641226a7bae6102e	numeric summary only
+research/07-arch-experiments/FULL-ARCH-1-BRIEF-COMMON.md	W/FULL-ARCH-1-BRIEF-COMMON.md	2026-12-05 18:10	2580	4af647fb69342d6d0eb727d7347860cfc75d5397741f7ff0adb1a02c07ee684e	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/CODEX-FULL-ARCH-2.md	W/CODEX-FULL-ARCH-2.md	2026-12-05 18:27	10436	7c650e15873fc3b1d3e751ecaa982c780bc96afdc1d9fd035faadce81f00ea37	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/ARCH2-FIX-1.md	W/ARCH2-FIX-1.md	2026-12-05 18:27	6492	36fb5b7da390aa4cf0339bfd06c2a1d6b26f6a6f5a131e79604c7ef006fb9262	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/DIRECT-NO-MIRROR-1.md	W/DIRECT-NO-MIRROR-1.md	2026-12-05 18:35	16598	581dec4fd394aa6a12b763ddc2cd837c51354a07f0e234c2918dae4e00718957	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/UMA-POSITIVE-1.md	W/UMA-POSITIVE-1.md	2026-12-05 04:44	14914	58e9f4f31647490925462b9f005596d31c3edffd47c00575fb50e763de0c0171	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/GUARD-HOT-REVIEW-2.md	W/GUARD-HOT-REVIEW-2.md	2026-12-05 04:52	16120	eb8b07dbf7e14b9f3a47d19a4d81053e8294134771a61cc6530f71d7e750bddb	workspace=0 userpath=0 email=0 secret=0
+research/07-arch-experiments/TWIN-SYNC-1.md	W/TWIN-SYNC-1.md	2026-12-05 19:10	14728	af549a1271bb80fba61c802e11440367350f0bf8d2b9a60318d5a2e03b183150	workspace=0 userpath=0 email=0 secret=0
+gpl/patches/95ed9599a-full-arch-stack.patch	git diff 611cbbe04 95ed9599a (exp/codex-full-arch)	2026-12-05 19:10	854542	ec654378903f21c3214a2f4a48c5193b4dde192a2b73144fb59c4198250c5440	scanned: 0 user paths, 0 e-mails

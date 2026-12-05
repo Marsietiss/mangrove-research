@@ -76,3 +76,24 @@ Not resolvable locally:
 - `c7a5bb0`, head of `codex/zero-copy-op1-op8-followup`: preserved in the private remote as `archive/public-mangrove/*`.
 - `df08f665` in run 20261202-070512 is an executable hash, not a commit.
 - `c8ed98c73`, `b9704be09`, `6cd1a2a14` (Chezzuss) are on fetched `codex/zero-copy-l0-heap-lifetime` refs.
+| 12-05 04:20 | `e3de1549f` | Marsietiss | UMA-POSITIVE-1: section admission levers and record-time lease reap (all off by default) | ext/VIctory | exp/codex-full-arch |
+| 12-05 04:21 | `b61026de3` | Marsietiss | UMA-POSITIVE-1: name the contract rules the levers keep (comment only) | ext/VIctory | exp/codex-full-arch |
+| 12-05 05:07 | `83c6742ce` | Marsietiss | DIRECT-NO-MIRROR-1: skip the title->mirror refresh copy of plain-copy card copies (VICTORY_DIRECT_NO_MIRROR, off = today) | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:11 | `047a7f0b3` | Marsietiss | Observe ARCH-2 batch path in byte canary | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:16 | `b981b8c12` | Marsietiss | Port independently gated presentation and visual corrections | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:11 | `9db957dc7` | Marsietiss | Observe ARCH-2 batch path in byte canary | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:16 | `266780d00` | Marsietiss | Gate heap twin on effective submission ordering | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:16 | `105bb608a` | Marsietiss | Bind structured pool views through extra heap buffers | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:16 | `adc94a319` | Marsietiss | Integrate UMA admission levers and record-time lease reap | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:19 | `a8e8967b9` | Marsietiss | DIRECT-NO-MIRROR-2: finish the no-mirror send (B1 lease gate, echo/writer/twin refusals) and arm a cheap poison check with a positive control | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:23 | `310daeb7e` | Marsietiss | Count only extra buffers that replaced the original view | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:23 | `1a240eaef` | Marsietiss | Cover both BATCH byte-canary paths | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:23 | `2d6330b17` | Marsietiss | Report when DXGI accepts a tearing present | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:21 | `dd2a017e0` | Marsietiss | Keep ARCH-2 batch and epoch reads ordered with writes | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:32 | `20f8b4adc` | Marsietiss | FULL-ARCH-1: merge exp/arch2-fix (dd2a017e0) into the integration branch | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:32 | `39047ea23` | Marsietiss | FULL-ARCH-1: merge exp/direct-no-mirror (a8e8967b9) into the integration branch | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:32 | `48b7419ee` | Marsietiss | FULL-ARCH-1: epochs::Table::last outside cfg(test) (arch2-fix's ARCH-2 byte canary reads it in release builds) | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:37 | `d48a731c5` | Marsietiss | FULL-ARCH-1: print the B1 section and DIRECT-NO-MIRROR lines outside late_line | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:39 | `b405f8509` | Marsietiss | Launchers: VICTORY_OWN_CPUS off by default (user, 12-05) | ext/VIctory | exp/codex-full-arch |
+| 12-05 19:09 | `95ed9599a` | Marsietiss | FULL-ARCH-1: alias extra buffers count why a structured view falls back | ext/VIctory | exp/codex-full-arch |
+| 12-05 18:31 | `548b5bba0` | Marsietiss | FA-TWIN-SYNC-2: heap twin sync timing (Darner's) with the ordering kept under late submission | ext/VIctory | exp/twin-sync |

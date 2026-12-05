@@ -124,6 +124,11 @@ stability by read lease; aliases as access paths.
     section 1; notes ARCH1-B1-*, ARCH1-LEASEFIX-1, ARCH1-LEASE-LOOKUP-REVIEW, CODEX-B1-* in research/07.
   - The later `611cbbe04` arbiter produced clean all-section gameplay. The historical lease revision above remains a
     separate baseline. [One arbiter handback](research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md)
+  - **12-05, FULL-ARCH-1 (integration)**: one branch exp/codex-full-arch (`95ed9599a`, patch in gpl/patches). COPY baseline
+    28.5-30.5 ms @ ~2670 draws. Title->mirror elimination EXERCISED + CORRECT (24 MB/frame CPU copy removed, poison control
+    7988/7988) at PARITY with COPY; B1 loses to COPY (37.8 ms); alias extra buffers not exercised (all fall back);
+    focus slowdown traced to OWN_CPUS=auto and fixed. [Run summary](evidence/runs/FULL-ARCH-2026-12-05.md),
+    [six-state ledger](research/07-arch-experiments/CODEX-FULL-ARCH-2.md)
   - PB-23 (ring slot reuse before an L0 read): likely cause is that frame events are clock ticks so the title runs ahead
     (CODE; not measured for this title). Pacing, PresentX hold, epoch classes and a ring book were designed; the reuse
     count was not built because its hook would have been blind (false zero).

@@ -68,3 +68,6 @@ time (some approximate, "22:3x", and not strictly in order), so trust commit has
 | 12-04 03:40-03:46 | Gates clean (shadow 151/0; arch2 61/0); VERFAST correctness arm requires a positive judged count (`601b701b2`); mutation controls, byte-equivalence and a clean judged run still owed | H | board, SYNC-2026-12-04 |
 | 12-04 08:15-08:34 | All-section arbiter runs 081502 and 082900 yielded clean judged gameplay. Run 083408 was the lease-off control | D | CODEX-PROT-OWNER-HANDBACK-1 |
 | 12-04 08:50-09:11 | Lease linger was reverted after bypasses and no resolved speedup. The clean arbiter was committed as `611cbbe04`. The prompt timing diagnostic `ea55719cc` is staged with build and run pending | D / H | CODEX-PROT-OWNER-HANDBACK-1, CODEX-B1-PROMPT-TIMING-1 |
+| 12-05 18:1x-19:1x | FULL-ARCH-1 integration branch exp/codex-full-arch built and run (exes 227760a2, f3026c0c); OWN_CPUS=auto found to cause the focus slowdown, launchers set to off (user sign-off) | D / H | CODEX-FULL-ARCH-2, evidence/runs/FULL-ARCH-2026-12-05 |
+| 12-05 19:05 | DIRECT-NO-MIRROR run 190507: 24 MB/frame CPU copy removed, poison control PASS, frame time at parity with COPY | D | DIRECT-NO-MIRROR-1 |
+| 12-05 19:10-19:3x | Alias refusal counters `95ed9599a`; heap twin sync timing `548b5bba0` handed back and merged (not yet run) | H | TWIN-SYNC-1 |
