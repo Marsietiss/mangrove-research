@@ -77,9 +77,20 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
         return (None, None);
     }
     STATS[0].fetch_add(1, Relaxed);
-    if crate::host::late() || len == 0 || stride == 0 || !len.is_multiple_of(u64::from(stride)) {
+    if len == 0 || stride == 0 || !len.is_multiple_of(u64::from(stride)) {
         STATS[1].fetch_add(1, Relaxed);
-        REFUSED[if crate::host::late() { 10 } else { 11 }].fetch_add(1, Relaxed);
+        REFUSED[11].fetch_add(1, Relaxed);
+        return (None, None);
+    }
+    // Late submission: a section view needs the remap hold of a synchronous
+    // submission ([`submitting`]). A view in the heap twin does not: it reads
+    // the twin's bytes, which the twin's own syncs and waits keep ordered
+    // under late submission (FA-TWIN-SYNC-2, O1-O4), as for the twin's
+    // buffers. (The twin is private only when admitted: VICTORY_TWIN_LATE=0
+    // refuses it under late submission, and then this refuses too.)
+    if crate::host::late() && !crate::heap_twin::private_heap(address as usize, len as usize) {
+        STATS[1].fetch_add(1, Relaxed);
+        REFUSED[10].fetch_add(1, Relaxed);
         return (None, None);
     }
     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
@@ -169,6 +180,22 @@ pub(crate) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run 191543: refusal 0 (a remap held the lock) was kept for the
+    /// epoch. Passing reasons (0, 9) must be asked again; every other reason
+    /// is kept (the must-fail side: a lasting refusal reported as passing
+    /// would re-ask the section registry on every look).
+    #[test]
+    fn passing_refusals_are_not_kept() {
+        for why in [0, 9] {
+            assert!(Refuse::no::<()>(why).is_none());
+            assert!(Refuse::passing(), "reason {why} is passing");
+        }
+        for why in [1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14] {
+            assert!(Refuse::no::<()>(why).is_none());
+            assert!(!Refuse::passing(), "reason {why} is kept");
+        }
+    }
 
     #[test]
     fn alias_base_preserves_the_physical_byte_for_real_structured_strides() {
