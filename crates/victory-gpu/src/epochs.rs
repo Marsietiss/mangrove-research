@@ -308,7 +308,6 @@ impl Table {
     }
 
     /// The last note of `page` (0: none).
-    #[cfg(test)]
     pub(crate) fn last(&self, page: usize) -> u64 {
         self.leaf(page).map_or(0, |leaf| leaf.any[page & (LEAF - 1)].load(Ordering::Acquire))
     }
