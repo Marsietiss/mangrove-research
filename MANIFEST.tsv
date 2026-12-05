@@ -782,3 +782,5 @@ research/07-arch-experiments/UMA-POSITIVE-1.md	W/UMA-POSITIVE-1.md	2026-12-05 04
 research/07-arch-experiments/GUARD-HOT-REVIEW-2.md	W/GUARD-HOT-REVIEW-2.md	2026-12-05 04:52	16120	eb8b07dbf7e14b9f3a47d19a4d81053e8294134771a61cc6530f71d7e750bddb	workspace=0 userpath=0 email=0 secret=0
 research/07-arch-experiments/TWIN-SYNC-1.md	W/TWIN-SYNC-1.md	2026-12-05 19:10	14728	af549a1271bb80fba61c802e11440367350f0bf8d2b9a60318d5a2e03b183150	workspace=0 userpath=0 email=0 secret=0
 gpl/patches/95ed9599a-full-arch-stack.patch	git diff 611cbbe04 95ed9599a (exp/codex-full-arch)	2026-12-05 19:10	854542	ec654378903f21c3214a2f4a48c5193b4dde192a2b73144fb59c4198250c5440	scanned: 0 user paths, 0 e-mails
+gpl/patches/b4ea9748c-full-arch-stack.patch	git diff 95ed9599a b4ea9748c (exp/codex-full-arch)	2026-12-05 20:3x	119507	54b2b3b707f2d8eb4eb2a43bdd4ba039c1c5b255257953f92b58d51cef9dfacd	scanned: 0 user paths, 0 e-mails
+evidence/runs/FULL-ARCH-2026-12-05-evening.md	authored summary of WORKBOARD 19:2x-20:2x	2026-12-05 20:3x	3300	4f68db3f0cad6ee6bb8d8e1bf4a3096d028d63345bb55900412f15638700bb4e	workspace=0 userpath=0 email=0 secret=0

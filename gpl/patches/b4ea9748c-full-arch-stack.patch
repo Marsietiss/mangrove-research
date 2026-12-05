@@ -1,0 +1,2707 @@
+diff --git a/crates/victory-gpu/src/descriptor.rs b/crates/victory-gpu/src/descriptor.rs
+index ff68fc7ae..2055c5176 100644
+--- a/crates/victory-gpu/src/descriptor.rs
++++ b/crates/victory-gpu/src/descriptor.rs
+@@ -510,8 +510,9 @@ pub(crate) fn sync_heaps() {
+         // made beside one another.
+         let (left, take): (Vec<u32>, Vec<u32>) =
+             before.iter().partition(|&&index| host.copied_tabled_in(index, frame, window));
+-        crate::land::each_view(true, take.len().div_ceil(SYNC_AT_A_TIME), &|n| {
+-            for &index in take.chunks(SYNC_AT_A_TIME).nth(n).unwrap_or_default() {
++        let (sync_pages, at_a_time) = sync_jobs();
++        crate::land::each_view(true, take.len().div_ceil(at_a_time), &|n| {
++            for &index in take.chunks(at_a_time).nth(n).unwrap_or_default() {
+                 host.mirror(index, start + u64::from(index) * step, false);
+             }
+         });
+@@ -562,19 +563,31 @@ pub(crate) fn sync_heaps() {
+         let began = std::time::Instant::now();
+         let copied = host.copied_begin(step as usize);
+         let samplers = heap.samplers();
+-        let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(SYNC_PAGES).map(|_| Default::default()).collect();
++        let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(sync_pages).map(|_| Default::default()).collect();
+         crate::land::each_view(true, found.len(), &|n| {
+             let mut out = SyncPart::default();
+             let mut page_bytes: Vec<u8> = Vec::new();
+             let mut changed: Vec<u32> = Vec::new();
+-            for &(from, to) in parts.chunks(SYNC_PAGES).nth(n).unwrap_or_default() {
++            for &(from, to) in parts.chunks(sync_pages).nth(n).unwrap_or_default() {
+                 // The page's records are read through the kernel, into a
+                 // copy: a page the title unmaps meanwhile fails the read
+                 // where 2,048 reads in place would fault.
+-                page_bytes.resize(to - from, 0);
+-                if !crate::host::read_into(from as *const u8, &mut page_bytes) {
+-                    continue;
+-                }
++                // FA-TWIN-SYNC-2 (`VICTORY_SYNC_IN_PLACE`, Darner's): in the
++                // heap twin's private heap, whose pages the title's
++                // unmappings never unmap (xmem answers them), read where
++                // they are, without the copy.
++                let page: &[u8] = if sync_in_place() && crate::heap_twin::private_heap(from, to - from) {
++                    IN_PLACE_PAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    // SAFETY: committed private memory of the heap, `to -
++                    // from` bytes, kept while it is private.
++                    unsafe { std::slice::from_raw_parts(from as *const u8, to - from) }
++                } else {
++                    page_bytes.resize(to - from, 0);
++                    if !crate::host::read_into(from as *const u8, &mut page_bytes) {
++                        continue;
++                    }
++                    &page_bytes
++                };
+                 out.pages += 1;
+                 out.views += u64::from(crate::watch::guarded(from, to));
+                 out.bytes += (to - from) as u64;
+@@ -582,7 +595,7 @@ pub(crate) fn sync_heaps() {
+                 // to the range that holds its first byte ([`whole_records`]).
+                 let read = whole_records(from, to, start as usize, step, mirrored_count);
+                 let first = read.start;
+-                let Some(records) = page_bytes.get((start + first * step) as usize - from..) else {
++                let Some(records) = page.get((start + first * step) as usize - from..) else {
+                     continue;
+                 };
+                 let count = read.end - read.start;
+@@ -664,8 +677,8 @@ pub(crate) fn sync_heaps() {
+         }
+         spent[1] += since(began);
+         let began = std::time::Instant::now();
+-        crate::land::each_view(true, make.len().div_ceil(SYNC_AT_A_TIME), &|n| {
+-            for &index in make.chunks(SYNC_AT_A_TIME).nth(n).unwrap_or_default() {
++        crate::land::each_view(true, make.len().div_ceil(at_a_time), &|n| {
++            for &index in make.chunks(at_a_time).nth(n).unwrap_or_default() {
+                 host.mirror(index, start + u64::from(index) * step, false);
+             }
+         });
+@@ -719,6 +732,82 @@ const SYNC_PAGES: usize = 8;
+ #[cfg(windows)]
+ const SYNC_AT_A_TIME: usize = 256;
+ 
++/// With `VICTORY_SYNC_FINE=1`: pages and records [`sync_heaps`] gives a
++/// thread at a time.
++#[cfg(windows)]
++const SYNC_PAGES_FINE: usize = 2;
++#[cfg(windows)]
++const SYNC_AT_A_TIME_FINE: usize = 64;
++
++victory_core::launch_var!(
++    "VICTORY_SYNC_FINE",
++    "0",
++    "The heaps' records given to the sync's threads 2 pages and 64 records at a time (Darner's; 0: 8 and 256)"
++);
++victory_core::launch_var!(
++    "VICTORY_SYNC_IN_PLACE",
++    "0",
++    "The heaps' records in the heap twin's private heap read where they are, not copied through the kernel first (Darner's; 0: copied)"
++);
++victory_core::launch_var!(
++    "VICTORY_HEAP_SYNC_FIRST",
++    "0",
++    "A submission sent ahead begins its round of the heaps' records as it takes the submission lock, again after a wait for flights (Darner's; 0: after the waits and the heap twin's sync)"
++);
++
++/// Pages and records [`sync_heaps`] gives a thread at a time
++/// (`VICTORY_SYNC_FINE=1`: [`SYNC_PAGES_FINE`] and [`SYNC_AT_A_TIME_FINE`];
++/// else [`SYNC_PAGES`] and [`SYNC_AT_A_TIME`], as before). Ported from
++/// Darner (GPL-3.0-or-later, tyr0nsur tree e3dc83a, `descriptor.rs`
++/// `sync_jobs`; there from Belobug a284ca7): a round finds a dozen pages or
++/// so, which by eight a job were two jobs while the submission waited.
++#[cfg(windows)]
++fn sync_jobs() -> (usize, usize) {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *ON.get_or_init(|| std::env::var("VICTORY_SYNC_FINE").is_ok_and(|v| v.trim() == "1")) {
++        (SYNC_PAGES_FINE, SYNC_AT_A_TIME_FINE)
++    } else {
++        (SYNC_PAGES, SYNC_AT_A_TIME)
++    }
++}
++
++/// Whether [`sync_heaps`] reads a changed page of the heap twin's private
++/// heap in place (`VICTORY_SYNC_IN_PLACE=1`; Darner's `sync_in_place`, there
++/// for every page with a fault-safe read; here only where no unmapping can
++/// take the page away).
++#[cfg(windows)]
++fn sync_in_place() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("VICTORY_SYNC_IN_PLACE").is_ok_and(|v| v.trim() == "1"))
++}
++
++/// Pages [`sync_heaps`] read in place, since the last frame line.
++#[cfg(windows)]
++static IN_PLACE_PAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++/// Whether a submission sent ahead begins its round of the heaps' records
++/// as soon as it holds the submission lock (`VICTORY_HEAP_SYNC_FIRST=1`;
++/// Darner's `heap_sync_first`): the round reads the heaps' pages beside the
++/// planning of steps done on the card, the look at flights and the heap
++/// twin's sync, instead of after them. A submission that waited for flights
++/// begins another round after the wait (their landings wrote title memory).
++#[cfg(windows)]
++pub(crate) fn sync_first() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("VICTORY_HEAP_SYNC_FIRST").is_ok_and(|v| v.trim() == "1"))
++}
++
++/// With [`sync_first`], since the last frame line: rounds begun first and
++/// used, and those begun again after a wait for flights.
++#[cfg(windows)]
++static FIRST: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
++
++/// A submission used its round begun first (`true`), or began another.
++#[cfg(windows)]
++pub(crate) fn first_used(used: bool) {
++    FIRST[usize::from(!used)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++
+ /// Since the last frame line, of [`sync_heaps`]: changed pages of placed
+ /// shader-visible heaps looked at, slots on them, slots whose record was
+ /// not the one last seen and was mirrored, the microseconds it took; then
+@@ -749,6 +838,20 @@ pub(crate) fn sync_line(frames: f64) {
+             skipped as f64 / frames
+         );
+     }
++    let first = [0, 1].map(|i| FIRST[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
++    let in_place = IN_PLACE_PAGES.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames;
++    if sync_first() || sync_in_place() || sync_jobs().0 != SYNC_PAGES {
++        tracing::info!(
++            "the heaps' records' timing per frame (FA-TWIN-SYNC-2; VICTORY_HEAP_SYNC_FIRST={}, VICTORY_SYNC_FINE={}, VICTORY_SYNC_IN_PLACE={}): \
++             rounds begun first and used {:.1}, begun again after a wait for flights {:.1}; pages read in place {:.1}",
++            u8::from(sync_first()),
++            u8::from(sync_jobs().0 != SYNC_PAGES),
++            u8::from(sync_in_place()),
++            first[0],
++            first[1],
++            in_place
++        );
++    }
+     let tickets = [0, 1].map(|i| TICKETS[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
+     if tickets.iter().any(|&t| t > 0.0) {
+         tracing::info!(
+diff --git a/crates/victory-gpu/src/frame.rs b/crates/victory-gpu/src/frame.rs
+index 6961e9093..2de50d040 100644
+--- a/crates/victory-gpu/src/frame.rs
++++ b/crates/victory-gpu/src/frame.rs
+@@ -123,6 +123,9 @@ pub(crate) extern "system" fn set_interval(
+     // the console, which refuses others) is the title's own pipelining
+     // depth: logged, not yet used (CONFORMANCE-1 item 13).
+     tracing::info!(?interval, title = ?asked_by_title, period, flags, "frame interval");
++    // `VICTORY_PACE_COUNT`: the period is read by the count only.
++    #[cfg(windows)]
++    crate::throttle::count::asked(period);
+     // A new interval starts from now, after the last tick handed out.
+     let first = LAST
+         .iter()
+@@ -403,6 +406,12 @@ pub(crate) extern "system" fn wait(
+             unsafe { token.write(frame) };
+         }
+     }
++    // `VICTORY_PACE_COUNT`: how the origin returned (count only; off: one read).
++    #[cfg(windows)]
++    if origin {
++        let flag = flags & TOKEN_ON_TIMEOUT != 0;
++        crate::throttle::count::done(hr == S_OK, hr == S_OK || flag, flag, timeout_ms, FRAME.load(Ordering::Relaxed));
++    }
+     #[cfg(feature = "diagnostics")]
+     tracing::debug!(
+         kind,
+diff --git a/crates/victory-gpu/src/heap_twin.rs b/crates/victory-gpu/src/heap_twin.rs
+index 20dce38c3..d965cbe60 100644
+--- a/crates/victory-gpu/src/heap_twin.rs
++++ b/crates/victory-gpu/src/heap_twin.rs
+@@ -62,12 +62,36 @@
+ //!    the title's mappings into the private heap without mapping; writes of
+ //!    ours to its physical pages are also made in the heap.
+ //! 2. No page-mapping copy (MEM-A22) moves the heap's GPU mappings.
+-//! 3. Every earlier host submission has run when the next one is synced:
+-//!    true while each is waited for (admission checks effective late
+-//!    submission, including the relay default), so the CPU never writes twin bytes a list in
+-//!    flight reads.
++//! 3. (Until FA-TWIN-SYNC-2: every earlier host submission has run when the
++//!    next one is synced, which `VICTORY_LATE_WAIT` broke and the relay's
++//!    default broke unseen.) With submissions sent ahead (`crate::host::late`)
++//!    the ordering is kept as section "Ordering under late submission" below
++//!    says, rule by rule; `VICTORY_TWIN_LATE=0` refuses the twin then.
+ //! 4. The driver offers GPU upload heaps (a resizable BAR); without one no
+ //!    twin is made and copies are made as for other private memory.
++//!
++//! Ordering under late submission (FA-TWIN-SYNC-2; the twin is one copy the
++//! card reads when it runs, as the console's memory is, LD-A1):
++//! - O1, a title write before its submit call is in the twin before the card
++//!   runs that submission (CP-A25 duty, WT-A19): a sync begins after the
++//!   title's call (the submission's own, or with `VICTORY_TWIN_AHEAD` one of
++//!   [`ahead`]'s whose asking began after the call, [`covered_by`]); a list
++//!   held by a title wait is never covered (its stamp is 0).
++//! - O2, the twin's bytes change while earlier submissions are on the card:
++//!   only to bytes the title wrote, which it may rewrite only once it knows
++//!   every reader ran (GX-A10, CP-A25 freedom), and it knows that only from
++//!   fences and bottom-of-pipe writes the host tells after the card ran the
++//!   work (`crate::host::late`: "never earlier"; CP-A2, GX-A12). No wait.
++//! - O3, a shader write through another host copy reaches title memory when
++//!   its flight lands, then the twin at a sync: a submission is sent only
++//!   after every flight whose declared writes touch the twin's spans landed,
++//!   and then synced (`crate::host`, [`served`], [`overlaps`]).
++//! - O4, steps of ours that write title memory the twin serves on the CPU
++//!   (a title buffer copy, a copy at its place, a step that runs code of
++//!   ours) write it before the card has run what went before (CP-A20, known
++//!   early): a submission with such a step is prepared only after every
++//!   flight landed, and its copies go into the twin too ([`wrote_through`]);
++//!   the next sync is never left out ([`ours`]).
+ 
+ use std::collections::BTreeMap;
+ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
+@@ -190,6 +214,25 @@ pub fn asked(base_null: bool, size: usize, kind: u32, flags: u64, protect: u32)
+     }
+ }
+ 
++/// `VICTORY_LATE_WAIT` asked at launch: submissions not waited for.
++fn late_asked() -> bool {
++    std::env::var("VICTORY_LATE_WAIT").is_ok_and(|v| !matches!(v.trim(), "" | "0"))
++}
++
++victory_core::launch_var!(
++    "VICTORY_TWIN_LATE",
++    "1",
++    "The heap twin with submissions sent ahead (1: admitted, its ordering kept by the host's waits; 0: refused whenever submissions are sent ahead, the relay's default included)"
++);
++
++/// Whether the twin is refused because submissions are sent ahead:
++/// only with `VICTORY_TWIN_LATE=0`, then whenever they are (the explicit
++/// `VICTORY_LATE_WAIT` or the relay's default, `crate::host::late`; the
++/// check before FA-TWIN-SYNC-2 read the first alone).
++fn late_refused() -> bool {
++    std::env::var("VICTORY_TWIN_LATE").is_ok_and(|v| v.trim() == "0") && (late_asked() || crate::host::late())
++}
++
+ /// The heap: `[start, end)`, end 0 for none yet; whether it is private.
+ static RANGE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+ static PRIVATE: AtomicBool = AtomicBool::new(false);
+@@ -208,11 +251,9 @@ fn wants_private_in(mode: Mode, base_null: bool, kind: u32, flags: u64) -> bool
+     if !mode.on() || !is_heap_request(base_null, kind, flags) {
+         return false;
+     }
+-    // The relay can enable late submission even with VICTORY_LATE_WAIT
+-    // unset. With a single twin, CPU sync must follow all previous readers.
+-    if crate::host::late() {
++    if late_refused() {
+         static SAID: std::sync::Once = std::sync::Once::new();
+-        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN refused with effective late submission: its sync needs every submission waited for"));
++        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN is off: submissions are sent ahead and VICTORY_TWIN_LATE=0"));
+         return false;
+     }
+     !CLAIMED.swap(true, SeqCst)
+@@ -359,6 +400,29 @@ enum C {
+     SyncLeftOut,
+     KernelAsksDescriptor,
+     KernelAskDescriptorUs,
++    // FA-TWIN-SYNC-2 (the sync's timing and its ordering waits).
++    Covered,
++    CoveredAfterLock,
++    AheadSyncs,
++    AheadUs,
++    Askings,
++    WroteThrough,
++    WroteThroughBytes,
++    Ours,
++    WaitOurs,
++    WaitOursUs,
++    WaitWriters,
++    WaitWritersUs,
++    WritersSent,
++    SyncInAir,
++    CanaryLooked,
++    CanarySame,
++    CanaryAhead,
++    CanaryLost,
++    CanaryPreLooked,
++    CanaryPreDiffer,
++    CanaryInAir,
++    PlaceFilledBytes,
+     N,
+ }
+ 
+@@ -369,11 +433,17 @@ fn add(c: C, n: u64) {
+     STATS[c as usize].fetch_add(n, Relaxed);
+ }
+ 
+-/// The title submitted lists (`crate::queue`).
++/// The title submitted lists (`crate::queue`): with `VICTORY_TWIN_AHEAD`,
++/// [`ahead`] is woken to sync.
+ #[inline]
+ pub(crate) fn title_submitted() {
+     if heap().is_some() {
+         add(C::TitleSubmits, 1);
++        if ahead_on() && active() {
++            PUT.fetch_max(crate::descriptor::sync_clock(), SeqCst);
++            start_ahead();
++            AHEAD_WAKE.1.notify_one();
++        }
+     }
+ }
+ 
+@@ -813,7 +883,21 @@ pub(crate) fn place(start: u64, len: u64, window: bool) -> Option<crate::inplace
+     };
+     // From now on the card reads these bytes: each sync keeps them.
+     let (first, last) = chunk_span(t.start, t.used.len(), at, end - at);
++    let earlier = {
++        let mut earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
++        joined(&mut earlier);
++        earlier
++    };
+     t.cover(at, end, first, last);
++    // FA-TWIN-SYNC-2: what no earlier placement covered is filled from title
++    // memory now, before the lists that read it are sent (the sync that
++    // came before this submission's preparing did not have it; no older
++    // list reads these bytes of the twin). What an earlier one covers is
++    // kept: shaders may have written it there.
++    if fills_new() {
++        let n = fill_uncovered(t, at, end, &earlier);
++        add(C::PlaceFilledBytes, n as u64);
++    }
+     add(C::Placed, 1);
+     add(C::PlacedBytes, len);
+     PLACED_TOTAL[0].fetch_add(1, Relaxed);
+@@ -824,6 +908,65 @@ pub(crate) fn place(start: u64, len: u64, window: bool) -> Option<crate::inplace
+     Some(crate::inplace::Placed { buffer, heap: t.heap.clone()?, gpu, bias: start - at as u64 })
+ }
+ 
++/// FULL-ARCH-1 (user 12-05): a structured view `[start, start + len)` of
++/// `stride`-byte elements in the twin, for `crate::shadow::alias_extra`. The
++/// buffer starts at a 64 KiB boundary of the twin chosen so the view begins on
++/// a whole element (`bias` a multiple of `stride`;
++/// `crate::shadow::alias_extra::origin`, the section path's rule). The same
++/// admission as [`place`] (mode on, private heap, every piece of a class the
++/// mode takes), the same cover and fill, so the twin's syncs keep these bytes
++/// as they keep the twin's buffers. Section memory has its own path
++/// (`crate::shadow::arch1_section::extra_buffer`); the twin's heap is private
++/// memory that no section covers (run 191543: 218-280 views a second refused
++/// for "no section"). One buffer per 64 KiB start, to the twin's end, kept.
++pub(crate) fn place_view(start: u64, len: u64, stride: u32) -> Option<crate::inplace::Placed> {
++    let mode = mode();
++    if !mode.on() || !PRIVATE.load(Relaxed) || !in_heap(start as usize, len as usize) || !eligible(mode, start, len) {
++        return None;
++    }
++    let t = twin()?;
++    let host = crate::host::host()?;
++    if (start as usize) < t.start || (start + len.max(1)) as usize > t.end {
++        return None;
++    }
++    let (base, bias) = crate::shadow::alias_extra::origin(start - t.start as u64, stride)?;
++    let at = t.start + base as usize;
++    let buffer = {
++        let mut views = VIEW_BUFFERS.lock().unwrap_or_else(|e| e.into_inner());
++        match views.get(&at) {
++            Some(buffer) => buffer.clone(),
++            None => {
++                let buffer = place_plain(&host.device, t.heap.as_ref()?, base, (t.end - at) as u64).ok()?;
++                views.insert(at, buffer.clone());
++                buffer
++            }
++        }
++    };
++    // What the card reads from now on: as `place`, cut at 64 KiB.
++    let from = (start as usize) & !(K64 - 1);
++    let end = ((start + len.max(1)) as usize).next_multiple_of(K64).min(t.end);
++    // (Spans are kept joined: one of them holds a covered range whole.)
++    let covered = t.spans.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|&(s, e)| s <= from && end <= e);
++    if !covered {
++        let earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
++        let (first, last) = chunk_span(t.start, t.used.len(), from, end - from);
++        t.cover(from, end, first, last);
++        if fills_new() {
++            let n = fill_uncovered(t, from, end, &earlier);
++            add(C::PlaceFilledBytes, n as u64);
++        }
++    }
++    add(C::Placed, 1);
++    add(C::PlacedBytes, len);
++    crate::inplace::counted(false, len);
++    // SAFETY: a live buffer.
++    let gpu = unsafe { buffer.GetGPUVirtualAddress() } + bias;
++    Some(crate::inplace::Placed { buffer, heap: t.heap.clone()?, gpu, bias })
++}
++
++/// [`place_view`]'s buffers by their start in title memory.
++static VIEW_BUFFERS: Mutex<BTreeMap<usize, windows::Win32::Graphics::Direct3D12::ID3D12Resource>> = Mutex::new(BTreeMap::new());
++
+ /// Placements made since the start: count, bytes (the frame line's
+ /// per-frame `placed` is 0 once every part is made).
+ static PLACED_TOTAL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+@@ -835,7 +978,14 @@ impl Twin {
+     /// time) are copied at the next sync.
+     fn cover(&self, at: usize, end: usize, first: usize, last: usize) {
+         let mut after = self.after.lock().unwrap_or_else(|e| e.into_inner());
+-        self.spans.lock().unwrap_or_else(|e| e.into_inner()).push((at, end));
++        {
++            // Kept joined (run 193252: ~450 view placements a second, each
++            // pushed a span; every placement cloned and sorted them all and
++            // every sync's `clip` walked them all).
++            let mut spans = self.spans.lock().unwrap_or_else(|e| e.into_inner());
++            spans.push((at, end));
++            joined(&mut spans);
++        }
+         for c in first..=last {
+             after[c] = 0;
+             self.used[c].store(true, SeqCst);
+@@ -880,10 +1030,507 @@ pub(crate) fn sync() {
+     }
+     let Some(t) = twin() else { return };
+     let started = std::time::Instant::now();
+-    let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+-    sync_twin(t, &mut |_| {});
+-    add(C::Syncs, 1);
++    // (Taken whatever happens: a write of ours since the last sync makes
++    // this one, and it is then in the twin.)
++    let ours = OURS.swap(false, SeqCst);
++    let needed = NEEDS.with(std::cell::Cell::get);
++    if ahead_on() && covered_now(ours, needed) {
++        add(C::Covered, 1);
++    } else {
++        let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++        // ([`ahead`] may have made one meanwhile, under the lock.)
++        if ahead_on() && covered_now(ours, needed) {
++            add(C::CoveredAfterLock, 1);
++        } else {
++            sync_now(t);
++            add(C::Syncs, 1);
++        }
++    }
+     add(C::SyncUs, started.elapsed().as_micros() as u64);
++    if canary_on() {
++        canary_check(t, true);
++    }
++}
++
++// --- FA-TWIN-SYNC-2: the sync's timing (Darner's), the ordering waits'
++// hooks, the canary. Adapted from Darner (GPL-3.0-or-later, tyr0nsur tree
++// e3dc83a, `crates/darner-gpu/src/heap_twin.rs` `title_submits`, `needed`,
++// `covered`, `sync`, `sync_all`, `ahead`, `sync_one`, `can_join`,
++// `wrote_through`, `ours`): the title's submissions are stamped, a thread of
++// ours syncs as the title submits, and a host submission whose stamp a
++// complete sync begun after it covers leaves its own sync out. What differs:
++// the stamp is the line's put time (`crate::queue::behind`, 0 for a list a
++// title wait held), and a sync covers only if no flight writing the twin's
++// spans was in the air when it began and none was sent since (O3; Darner
++// has no such flights: its twin holds the whole heap's buffer).
++
++victory_core::launch_var!(
++    "VICTORY_TWIN_AHEAD",
++    "0",
++    "The heap twin synced by a thread of ours as the title submits; a host submission whose title submit a sync began after leaves its own out (Darner's timing; 0: each host submission syncs, as before)"
++);
++victory_core::launch_var!(
++    "VICTORY_TWIN_JOIN",
++    "0",
++    "The heap twin's write-watch askings joined into one per run of used chunks when they stand at one asking, else made beside one another (0: one per 32 MiB, one after another)"
++);
++victory_core::launch_var!(
++    "VICTORY_TWIN_CANARY",
++    "0",
++    "Samples the heap twin against title memory at each host submission (GPU read-only parts); a difference no write since the sync explains is a lost write (1: on)"
++);
++
++fn switch(name: &str) -> bool {
++    std::env::var(name).is_ok_and(|v| v.trim() == "1")
++}
++
++/// `VICTORY_TWIN_AHEAD=1`.
++pub(crate) fn ahead_on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| switch("VICTORY_TWIN_AHEAD"))
++}
++
++/// `VICTORY_TWIN_JOIN=1`.
++fn join_on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| switch("VICTORY_TWIN_JOIN"))
++}
++
++/// `VICTORY_TWIN_CANARY=1`.
++pub(crate) fn canary_on() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| switch("VICTORY_TWIN_CANARY"))
++}
++
++/// Whether there is a twin the card reads (made, the heap private): the
++/// host's ordering waits are made for it (O3, O4).
++pub(crate) fn live() -> bool {
++    active() && PRIVATE.load(Relaxed) && heap().is_some()
++}
++
++/// The title memory the card reads through the twin (placed spans, in
++/// order, joined); empty without a twin.
++pub(crate) fn served() -> Vec<(usize, usize)> {
++    let Some(t) = TWIN.get().and_then(Option::as_ref) else { return Vec::new() };
++    if !PRIVATE.load(Relaxed) {
++        return Vec::new();
++    }
++    let mut spans = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
++    joined(&mut spans);
++    spans
++}
++
++/// `ranges` sorted and joined where they overlap or touch.
++fn joined(ranges: &mut Vec<(usize, usize)>) {
++    ranges.retain(|r| r.0 < r.1);
++    ranges.sort_unstable();
++    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
++    for &(a, b) in ranges.iter() {
++        match out.last_mut() {
++            Some(last) if a <= last.1 => last.1 = last.1.max(b),
++            _ => out.push((a, b)),
++        }
++    }
++    *ranges = out;
++}
++
++/// Whether two lists of ranges, each in order and joined, share a byte.
++pub(crate) fn overlaps(a: &[(usize, usize)], b: &[(usize, usize)]) -> bool {
++    let (mut i, mut j) = (0, 0);
++    while i < a.len() && j < b.len() {
++        if a[i].1 <= b[j].0 {
++            i += 1;
++        } else if b[j].1 <= a[i].0 {
++            j += 1;
++        } else {
++            return true;
++        }
++    }
++    false
++}
++
++/// Flights sent whose declared writes touch the twin's spans (O3).
++static WRITERS: AtomicU64 = AtomicU64::new(0);
++
++/// A flight joined the host's line (after it did) with these declared
++/// writes (shader writes and texture read-backs into title memory): counted
++/// if they touch the twin's spans, so that no sync begun before it covers a
++/// later submission ([`covered_by`]).
++pub(crate) fn flight_sent(writes: impl Iterator<Item = (usize, usize)>) {
++    if !live() {
++        return;
++    }
++    let mut writes: Vec<(usize, usize)> = writes.collect();
++    joined(&mut writes);
++    if overlaps(&writes, &served()) {
++        WRITERS.fetch_add(1, SeqCst);
++        add(C::WritersSent, 1);
++    }
++}
++
++/// A step of ours wrote title memory the twin may serve, or where is not
++/// known (O4): the next sync is not left out.
++pub(crate) fn ours() {
++    if live() {
++        OURS.store(true, SeqCst);
++        add(C::Ours, 1);
++    }
++}
++
++/// Steps of ours wrote title memory since the last sync ([`ours`]).
++static OURS: AtomicBool = AtomicBool::new(false);
++
++/// [`ours`] if `[at, at + len)` touches the twin's spans.
++pub(crate) fn ours_at(at: usize, len: usize) {
++    if live() && len > 0 && overlaps(&[(at, at + len)], &served()) {
++        ours();
++    }
++}
++
++/// A step of ours copied `len` bytes into title memory at `at` (a title
++/// buffer copy done on the CPU): the bytes inside the twin's spans go into
++/// the twin now (Darner's `wrote_through`), and the next sync is not left
++/// out. The host waited for every flight first (O4).
++pub(crate) fn wrote_through(at: usize, len: usize) {
++    if !live() || len == 0 {
++        return;
++    }
++    let Some(t) = TWIN.get().and_then(Option::as_ref) else { return };
++    write_through(t, &served(), at, len);
++    ours();
++}
++
++/// [`wrote_through`]'s copy: `[at, at + len)` of title memory into `t`
++/// where it lies in `spans`.
++fn write_through(t: &Twin, spans: &[(usize, usize)], at: usize, len: usize) {
++    for &(a, b) in spans {
++        let (from, to) = (a.max(at).max(t.start), b.min(at + len).min(t.end));
++        if from < to {
++            // SAFETY: title memory just written and the twin at the same
++            // offset, inside `[t.start, t.end)`.
++            unsafe { std::ptr::copy_nonoverlapping(from as *const u8, (t.mapped + (from - t.start)) as *mut u8, to - from) };
++            add(C::WroteThrough, 1);
++            add(C::WroteThroughBytes, (to - from) as u64);
++        }
++    }
++}
++
++/// The host waited before a submission for the twin's ordering:
++/// `writers` (O3: flights whose writes touch the twin's spans landed) or
++/// not (O4: every flight landed, for steps of ours).
++pub(crate) fn waited(writers: bool, us: u64) {
++    if writers {
++        add(C::WaitWriters, 1);
++        add(C::WaitWritersUs, us);
++    } else {
++        add(C::WaitOurs, 1);
++        add(C::WaitOursUs, us);
++    }
++}
++
++thread_local! {
++    /// On the thread preparing a host submission: when the title put its
++    /// lists in the line ([`crate::descriptor::sync_clock`]); 0: not known,
++    /// or held by a title wait, and the submission syncs.
++    static NEEDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
++}
++
++/// The line (`crate::queue::behind`) is about to prepare a submission the
++/// title put in it at `stamp` (0: not known or held by a wait; 0 again
++/// when done).
++pub(crate) fn preparing_needs(stamp: u64) {
++    NEEDS.with(|n| n.set(stamp));
++}
++
++/// The title's latest submit ([`crate::descriptor::sync_clock`]).
++static PUT: AtomicU64 = AtomicU64::new(0);
++
++/// The latest complete sync that covers: when its asking began, and
++/// [`WRITERS`] then (0, 0: none).
++static COVER: Mutex<(u64, u64)> = Mutex::new((0, 0));
++
++/// Whether a submission needing `needed` may leave its sync out: no step of
++/// ours wrote since the last sync, its stamp is known, a complete sync
++/// (`cover`: its asking's start, the writer flights sent then) began after
++/// it, with no flight writing the twin's spans in the air then, and none
++/// sent since (`writers_now`).
++fn covered_by(ours: bool, needed: u64, cover: (u64, u64), writers_now: u64) -> bool {
++    !ours && needed != 0 && cover.0 > needed && cover.1 == writers_now
++}
++
++fn covered_now(ours: bool, needed: u64) -> bool {
++    let cover = *COVER.lock().unwrap_or_else(|e| e.into_inner());
++    covered_by(ours, needed, cover, WRITERS.load(SeqCst))
++}
++
++/// A sync of `t` (joined and beside one another with `VICTORY_TWIN_JOIN`),
++/// noted as the cover if it is complete and no flight writing the twin's
++/// spans was in the air when it began. Under [`SYNC_LOCK`].
++fn sync_now(t: &Twin) -> bool {
++    // In this order: the writer count, then the line (a flight joins the
++    // line before it is counted, `crate::host`), then the clock.
++    let writers = WRITERS.load(SeqCst);
++    let spans = served();
++    let in_air = crate::host::writes_in_air(&spans);
++    if crate::host::anything_in_air() {
++        add(C::SyncInAir, 1);
++    }
++    let at = crate::descriptor::sync_clock();
++    let all = if join_on() { sync_joined(t) } else { sync_twin(t, &mut |_| {}) };
++    if all && !in_air {
++        let mut cover = COVER.lock().unwrap_or_else(|e| e.into_inner());
++        if at > cover.0 {
++            *cover = (at, writers);
++        }
++    }
++    all
++}
++
++/// Whether a new placement is filled at once ([`fill_uncovered`]): with
++/// any FA-TWIN-SYNC-2 switch, or submissions sent ahead (`crate::host::late`).
++fn fills_new() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| ahead_on() || join_on() || canary_on() || crate::host::late())
++}
++
++/// Copies `[at, end)` of title memory into `t` where none of `earlier`
++/// (placed spans, in order, joined) covers it; the bytes copied.
++fn fill_uncovered(t: &Twin, at: usize, end: usize, earlier: &[(usize, usize)]) -> usize {
++    let (mut from, end) = (at.max(t.start), end.min(t.end));
++    let mut copied = 0;
++    let mut fill = |a: usize, b: usize| {
++        if a < b {
++            // SAFETY: committed private memory of the heap and the twin at
++            // the same offset, inside `[t.start, t.end)`.
++            unsafe { std::ptr::copy_nonoverlapping(a as *const u8, (t.mapped + (a - t.start)) as *mut u8, b - a) };
++            copied += b - a;
++        }
++    };
++    for &(a, b) in earlier {
++        if b <= from {
++            continue;
++        }
++        if a >= end {
++            break;
++        }
++        fill(from, a.min(end));
++        from = from.max(b);
++        if from >= end {
++            break;
++        }
++    }
++    fill(from, end);
++    copied
++}
++
++/// Wakes [`ahead`].
++static AHEAD_WAKE: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
++
++fn start_ahead() {
++    static STARTED: std::sync::Once = std::sync::Once::new();
++    STARTED.call_once(|| {
++        let made = std::thread::Builder::new().name("victory-heap-twin".into()).spawn(ahead);
++        if let Err(e) = made {
++            tracing::warn!(error = %e, "VICTORY_TWIN_AHEAD: no thread to sync the twin ahead: each submission syncs");
++        } else {
++            tracing::info!("VICTORY_TWIN_AHEAD: the heap twin is synced by a thread of ours as the title submits");
++        }
++    });
++}
++
++/// A thread of ours syncing the twin as the title submits (Darner's
++/// `ahead`): host submissions, a dozen of the title's behind, find their
++/// stamp covered ([`covered_by`]) and leave their own sync out.
++fn ahead() {
++    crate::cores::keep_on_fast_cores("victory-heap-twin");
++    // The title's latest submit the last sync here began after.
++    let mut seen = 0;
++    loop {
++        {
++            let mut g = AHEAD_WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
++            while PUT.load(SeqCst) <= seen {
++                g = AHEAD_WAKE.1.wait_timeout(g, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
++            }
++        }
++        seen = PUT.load(SeqCst);
++        let Some(t) = TWIN.get().and_then(Option::as_ref).filter(|_| live()) else {
++            std::thread::sleep(std::time::Duration::from_millis(50));
++            continue;
++        };
++        let started = std::time::Instant::now();
++        let all = {
++            let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++            sync_now(t)
++        };
++        add(C::AheadSyncs, 1);
++        add(C::AheadUs, started.elapsed().as_micros() as u64);
++        // (Not complete: the submissions' own syncs ask meanwhile; not
++        // again at once.)
++        if !all {
++            std::thread::sleep(std::time::Duration::from_millis(2));
++        }
++    }
++}
++
++/// Whether the used chunks' askings stand at one asking, so one asking per
++/// run of them is exact (Darner's `can_join`: mixed askings would copy a
++/// write the twin holds over what shaders wrote since).
++fn can_join(t: &Twin, after: &[u64]) -> bool {
++    let mut seen = None;
++    (0..after.len()).filter(|&c| t.used[c].load(SeqCst)).all(|c| *seen.get_or_insert(after[c]) == after[c])
++}
++
++/// [`sync_twin`] with `VICTORY_TWIN_JOIN`: one asking per run of used chunks
++/// where they stand at one asking, else the 32 MiB pieces beside one another
++/// (`crate::land::each_view`). False if some part had no answer.
++fn sync_joined(t: &Twin) -> bool {
++    let mut after = t.after.lock().unwrap_or_else(|e| e.into_inner());
++    let spans = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
++    let most = if can_join(t, &after) { usize::MAX } else { PIECE };
++    let pieces = pieces(t.used.len(), |c| t.used[c].load(SeqCst), most);
++    let done: Vec<AtomicU64> = pieces.iter().map(|_| AtomicU64::new(0)).collect();
++    let seen: &[u64] = &after;
++    let one = |k: usize| {
++        let (first, end) = pieces[k];
++        let since = seen[first..end].iter().copied().min().unwrap_or(0);
++        let (from, to) = (t.start + first * CHUNK, (t.start + end * CHUNK).min(t.end));
++        if let Some(now) = sync_run(t, from, to, since, &spans, &mut || {}) {
++            // (0 is "no answer"; an asking is never 0.)
++            done[k].store(now.max(1), SeqCst);
++        }
++    };
++    if pieces.len() > 1 && most != usize::MAX {
++        crate::land::each_view(false, pieces.len(), &one);
++    } else {
++        (0..pieces.len()).for_each(one);
++    }
++    let mut all = true;
++    for (&(first, end), d) in pieces.iter().zip(&done) {
++        match d.load(SeqCst) {
++            0 => {
++                add(C::Unanswered, 1);
++                all = false;
++            }
++            now => after[first..end].iter_mut().for_each(|a| *a = now),
++        }
++    }
++    all
++}
++
++/// A random number for the canary's samples (xorshift).
++fn sample(n: usize) -> usize {
++    static SEED: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
++    let mut s = SEED.load(Relaxed);
++    s ^= s << 13;
++    s ^= s >> 7;
++    s ^= s << 17;
++    SEED.store(s, Relaxed);
++    (s % n.max(1) as u64) as usize
++}
++
++/// What [`look`] found of a 4 KiB part.
++#[derive(Debug, PartialEq, Eq)]
++enum Look {
++    /// The twin holds the title's bytes.
++    Same,
++    /// They differ, and the title (or we) wrote the part after the asking
++    /// the twin's chunk stands at: the next sync copies it (the title runs
++    /// ahead of the card, CP-A25 freedom).
++    Ahead,
++    /// They differ and nothing wrote the part since that asking: a write the
++    /// twin lost (O1 broken; the canary's alarm).
++    Lost,
++    /// Not looked at (no answer from the journal).
++    Unknown,
++}
++
++/// The twin's bytes of the 4 KiB part at `at` against title memory, for a
++/// chunk whose twin stands at asking `after`. A difference is asked of the
++/// journal (an asking of that page alone, which the journal keeps for every
++/// other asker): written after `after` or not.
++fn look(t: &Twin, at: usize, after: u64) -> Look {
++    let part = 4096;
++    let at = at & !(part - 1);
++    if at < t.start || at + part > t.end {
++        return Look::Unknown;
++    }
++    let mut title = [0u8; 4096];
++    let mut twin = [0u8; 4096];
++    // SAFETY: committed title memory of the heap, the twin's mapping at the
++    // same offset (read once, a 4 KiB copy each; the twin's is uncached).
++    unsafe {
++        std::ptr::copy_nonoverlapping(at as *const u8, title.as_mut_ptr(), part);
++        std::ptr::copy_nonoverlapping((t.mapped + (at - t.start)) as *const u8, twin.as_mut_ptr(), part);
++    }
++    if title == twin {
++        return Look::Same;
++    }
++    let page = crate::watch::PAGE;
++    let first = at & !(page - 1);
++    let Some((_, pages)) = crate::watch::writes_now(first, first + page) else { return Look::Unknown };
++    let written = pages.iter().any(|&(p, when)| p == first / page && when > after) && {
++        let parts = crate::watch::parts_written(&[(first / page, after)]);
++        parts.first().is_some_and(|m| m >> ((at - first) / part) & 1 != 0)
++    };
++    if written { Look::Ahead } else { Look::Lost }
++}
++
++/// Samples lost writes (`VICTORY_TWIN_CANARY`), at a host submission after
++/// its sync (or its cover): one 4 KiB part of a used chunk, inside a placed
++/// span, of a GPU read-only part when `ro_only` (shaders write the other
++/// classes in the twin and never back, so a difference there says nothing).
++fn canary_check(t: &Twin, ro_only: bool) {
++    let spans = served();
++    if spans.is_empty() {
++        return;
++    }
++    let total: usize = spans.iter().map(|(a, b)| b - a).sum();
++    let mut k = sample(total);
++    let Some(&(a, b)) = spans.iter().find(|&&(a, b)| {
++        if k < b - a {
++            true
++        } else {
++            k -= b - a;
++            false
++        }
++    }) else {
++        return;
++    };
++    let at = (a + k.min(b - a - 1)) & !4095;
++    if at < a || at + 4096 > b {
++        return;
++    }
++    if ro_only && !crate::memclass::pieces(at as u64, 4096).iter().all(|&(_, _, c)| c == crate::memclass::GPU_RO) {
++        return;
++    }
++    let after = {
++        let after = t.after.lock().unwrap_or_else(|e| e.into_inner());
++        after[(at - t.start) / CHUNK]
++    };
++    if after == 0 {
++        return;
++    }
++    if crate::host::anything_in_air() {
++        add(C::CanaryInAir, 1);
++    }
++    add(C::CanaryLooked, 1);
++    match look(t, at, after) {
++        Look::Same => add(C::CanarySame, 1),
++        Look::Ahead => add(C::CanaryAhead, 1),
++        Look::Lost => {
++            add(C::CanaryLost, 1);
++            static SAID: AtomicU64 = AtomicU64::new(0);
++            if SAID.fetch_add(1, Relaxed) < 16 {
++                tracing::warn!(
++                    at = format_args!("{at:#x}"),
++                    offset = format_args!("{:#x}", at - t.start),
++                    after,
++                    "VICTORY_TWIN_CANARY: the twin differs from title memory at a part no write since its sync explains (a lost write)"
++                );
++            }
++        }
++        Look::Unknown => {}
++    }
+ }
+ 
+ /// The runs of used chunks among `n` (`used(c)`), cut at `most` chunks each,
+@@ -959,11 +1606,27 @@ fn sync_run(t: &Twin, from: usize, to: usize, since: u64, spans: &[(usize, usize
+     let written: Vec<(usize, u64)> = pages.iter().filter(|&&(_, at)| at > since).map(|&(p, _)| (p, since)).collect();
+     let parts = crate::watch::parts_written(&written);
+     add(C::AskUs, asking.elapsed().as_micros() as u64);
++    add(C::Askings, 1);
+     between();
+     let pages: Vec<usize> = written.iter().map(|&(p, _)| p).collect();
+     let mut copied = 0u64;
+     let (runs, left_out) = clip(&copy_runs(&pages, &parts, from, to), spans);
+     add(C::SyncLeftOut, left_out.div_ceil(4096) as u64);
++    // The canary's positive control (`VICTORY_TWIN_CANARY`): the first 4 KiB
++    // of one run in eight, the twin against title memory before the copy;
++    // that some differ shows the canary's compare sees a change the title
++    // made (a part the title rewrote with the same bytes reads the same).
++    if canary_on() && t.heap.is_some() && sample(8) == 0 {
++        if let Some(&(a, b)) = runs.first() {
++            let n = (b - a).min(4096);
++            // SAFETY: as the copy below.
++            let differ = unsafe {
++                std::slice::from_raw_parts(a as *const u8, n) != std::slice::from_raw_parts((t.mapped + (a - t.start)) as *const u8, n)
++            };
++            add(C::CanaryPreLooked, 1);
++            add(C::CanaryPreDiffer, u64::from(differ));
++        }
++    }
+     for (a, b) in runs {
+         // SAFETY: the title's committed private memory and the twin, mapped,
+         // at the same offset; `[a, b)` lies in `[t.start, t.end)`.
+@@ -1058,6 +1721,44 @@ pub(crate) fn line(frames: f64) {
+         DESCRIPTOR_HEAPS[0].load(Relaxed),
+         DESCRIPTOR_HEAPS[1].load(Relaxed) as f64 / (1 << 20) as f64,
+     );
++    if mode.on() {
++        let n = |c: C| s[c as usize];
++        tracing::info!(
++            "heap twin sync per frame (FA-TWIN-SYNC-2; VICTORY_TWIN_AHEAD={}, VICTORY_TWIN_JOIN={}): host syncs made {:.1}, left out as covered {:.1} \
++             (+{:.1} after the lock), ahead {:.1} in {:.2} ms; write-watch askings {:.1}; syncs with flights in the air {:.1}; \
++             ordering waits: for flights writing the twin's spans (O3) {:.1} in {:.2} ms, for every flight before steps of ours (O4) {:.1} in {:.2} ms; \
++             writer flights sent {:.1}; steps of ours that wrote (next sync made) {:.1}, copies written through {:.1} ({:.3} MB); \
++             new placements filled {:.2} MB; \
++             canary (VICTORY_TWIN_CANARY={}): looked {:.1}, same {:.1}, title ahead {:.1}, LOST {:.2} (must be 0), with flights in the air {:.1}; \
++             positive control: before-copy compares {:.1}, differing {:.1} (must be > 0 while the title writes)",
++            u8::from(ahead_on()),
++            u8::from(join_on()),
++            n(C::Syncs),
++            n(C::Covered),
++            n(C::CoveredAfterLock),
++            n(C::AheadSyncs),
++            n(C::AheadUs) / 1000.0,
++            n(C::Askings),
++            n(C::SyncInAir),
++            n(C::WaitWriters),
++            n(C::WaitWritersUs) / 1000.0,
++            n(C::WaitOurs),
++            n(C::WaitOursUs) / 1000.0,
++            n(C::WritersSent),
++            n(C::Ours),
++            n(C::WroteThrough),
++            mb(C::WroteThroughBytes),
++            mb(C::PlaceFilledBytes),
++            u8::from(canary_on()),
++            n(C::CanaryLooked),
++            n(C::CanarySame),
++            n(C::CanaryAhead),
++            n(C::CanaryLost),
++            n(C::CanaryInAir),
++            n(C::CanaryPreLooked),
++            n(C::CanaryPreDiffer),
++        );
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -1483,4 +2184,124 @@ mod tests {
+         assert!(sync_twin(&rig.twin, &mut |_| {}));
+         assert!(rig.same(), "a write made during a sync was lost to the card");
+     }
++
++    // --- FA-TWIN-SYNC-2 ---
++
++    /// A new placement is filled where no earlier one covers it, and only
++    /// there (an earlier span's twin bytes may be shaders'). Must fail if the
++    /// fill skips the gap or overwrites a covered span.
++    #[test]
++    fn a_new_placement_is_filled_around_the_earlier_ones() {
++        let rig = Rig::new(1);
++        let m = rig.memory;
++        for k in 0..8 {
++            rig.write(k * 4096, 10 + k as u8);
++        }
++        let earlier = [(m + 4096, m + 2 * 4096), (m + 5 * 4096, m + 6 * 4096)];
++        let n = fill_uncovered(&rig.twin, m, m + 7 * 4096, &earlier);
++        assert_eq!(n, 5 * 4096);
++        for k in [0usize, 2, 3, 4, 6] {
++            assert_eq!(rig.card[k * 4096], 10 + k as u8, "uncovered part {k} filled");
++        }
++        for k in [1usize, 5, 7] {
++            assert_eq!(rig.card[k * 4096], 0, "part {k}: covered earlier, or outside the placement: kept");
++        }
++        assert_eq!(fill_uncovered(&rig.twin, m, m + 4096, &[(m, m + 8 * 4096)]), 0, "all covered: nothing");
++    }
++
++    /// O1 by the cover: a sync covers a submission only if it began after
++    /// the title put it in the line, no step of ours wrote since, the stamp
++    /// is known (not a list a title wait held), and no flight writing the
++    /// twin's spans was sent after it began. Each condition has its case
++    /// that must not be covered.
++    #[test]
++    fn a_sync_covers_only_what_the_title_put_in_before_it_began() {
++        let cover = (100, 7);
++        assert!(covered_by(false, 99, cover, 7), "the positive control");
++        assert!(!covered_by(false, 100, cover, 7), "put at the same time: not after");
++        assert!(!covered_by(false, 150, cover, 7), "put after the sync began");
++        assert!(!covered_by(true, 99, cover, 7), "a step of ours wrote since");
++        assert!(!covered_by(false, 0, cover, 7), "no stamp: held by a wait, or not known");
++        assert!(!covered_by(false, 99, cover, 8), "a writer flight was sent after it began");
++        assert!(!covered_by(false, 99, (0, 0), 0), "no sync yet");
++    }
++
++    #[test]
++    fn overlapping_ranges_are_found_and_beside_ones_are_not() {
++        assert!(overlaps(&[(0, 10), (20, 30)], &[(25, 26)]));
++        assert!(overlaps(&[(25, 26)], &[(0, 10), (20, 30)]));
++        assert!(!overlaps(&[(0, 10), (20, 30)], &[(10, 20), (30, 40)]), "touching is not sharing a byte");
++        assert!(!overlaps(&[], &[(0, 1)]));
++        let mut r = vec![(20, 30), (0, 10), (10, 15), (5, 6), (40, 40)];
++        joined(&mut r);
++        assert_eq!(r, vec![(0, 15), (20, 30)]);
++    }
++
++    /// The askings stand at one value for every used chunk: joined; one
++    /// chunk behind (it was placed since): not.
++    #[test]
++    fn askings_are_joined_only_where_they_stand_at_one() {
++        let rig = Rig::new(3);
++        assert!(can_join(&rig.twin, &[5, 5, 5]));
++        assert!(!can_join(&rig.twin, &[5, 0, 5]), "a chunk placed since stands at 0");
++        rig.twin.used[1].store(false, SeqCst);
++        assert!(can_join(&rig.twin, &[5, 0, 5]), "an unused chunk is not asked");
++    }
++
++    /// The joined sync copies what the per-piece one copies: a write in each
++    /// of two chunks reaches the card, and the next joined sync copies
++    /// nothing new. Must fail if the joined askings skip a chunk.
++    #[test]
++    fn the_joined_sync_loses_no_write() {
++        let rig = Rig::new(3);
++        rig.write(7, 1);
++        rig.write(2 * CHUNK + 4096 * 3 + 1, 2);
++        assert!(!rig.same(), "the control: the card does not have it yet");
++        assert!(sync_joined(&rig.twin));
++        assert!(rig.same(), "a write before the joined sync is on the card");
++        rig.write(CHUNK + 9, 3);
++        assert!(sync_joined(&rig.twin));
++        assert!(rig.same());
++    }
++
++    /// The canary: a part the sync copied reads the same; one the title wrote
++    /// after the sync reads "ahead" (not an alarm); one the twin lost (title
++    /// memory written, the chunk marked synced past that write without the
++    /// copy: the violator) reads "lost". Must fail if `look` takes every
++    /// difference as the title's (no alarm) or none.
++    #[test]
++    fn the_canary_tells_a_lost_write_from_a_later_one() {
++        let rig = Rig::new(1);
++        let after = || rig.twin.after.lock().unwrap()[0];
++        rig.write(4096 * 2 + 5, 9);
++        assert!(sync_twin(&rig.twin, &mut |_| {}));
++        assert_eq!(look(&rig.twin, rig.memory + 4096 * 2, after()), Look::Same, "copied: the same");
++        rig.write(4096 * 5 + 1, 4);
++        assert_eq!(look(&rig.twin, rig.memory + 4096 * 5, after()), Look::Ahead, "written after the sync: the next one copies it");
++        assert!(sync_twin(&rig.twin, &mut |_| {}));
++        assert_eq!(look(&rig.twin, rig.memory + 4096 * 5, after()), Look::Same);
++        // The violator: written, then an asking the twin's chunk is marked at
++        // (as a sync that took the bits and copied nothing would leave it).
++        rig.write(4096 * 7 + 3, 6);
++        let (now, _) = crate::watch::writes_now(rig.memory, rig.memory + rig.len).unwrap();
++        rig.twin.after.lock().unwrap()[0] = now;
++        assert_eq!(look(&rig.twin, rig.memory + 4096 * 7, after()), Look::Lost, "a write the twin lost is the alarm");
++    }
++
++    /// A copy of ours into title memory the twin serves goes into the twin at
++    /// once, outside the spans not (with the switch off, this process, the
++    /// hook returns at once). Must fail if the copy ignores the spans or
++    /// writes nothing.
++    #[test]
++    fn a_copy_of_ours_is_written_through_inside_the_spans_only() {
++        assert!(!live(), "off (this process): nothing is written through");
++        wrote_through(0x1000, 16);
++        let rig = Rig::new(1);
++        let spans = [(rig.memory + 4096, rig.memory + 2 * 4096)];
++        rig.write(4096 + 1, 5);
++        rig.write(3 * 4096, 6);
++        write_through(&rig.twin, &spans, rig.memory, 4 * 4096);
++        assert_eq!(rig.card[4096 + 1], 5, "inside a span: on the card now");
++        assert_eq!(rig.card[3 * 4096], 0, "outside every span: left");
++    }
+ }
+diff --git a/crates/victory-gpu/src/host.rs b/crates/victory-gpu/src/host.rs
+index 37e6f1e8c..cf98f74e7 100644
+--- a/crates/victory-gpu/src/host.rs
++++ b/crates/victory-gpu/src/host.rs
+@@ -4973,6 +4973,22 @@ fn flying() -> bool {
+     line.settling || line.line.iter().any(|l| matches!(l, Late::Run(_)))
+ }
+ 
++/// FA-TWIN-SYNC-2: whether flights in the air, or being landed, declare
++/// writes into `spans` (in order, joined): their landing writes title memory
++/// the heap twin serves (`crate::heap_twin`, O3).
++pub(crate) fn writes_in_air(spans: &[(usize, usize)]) -> bool {
++    if !late() || spans.is_empty() {
++        return false;
++    }
++    let line = line();
++    crate::heap_twin::overlaps(&line.written, spans)
++}
++
++/// Whether anything is in the air or being landed (the heap twin's counts).
++pub(crate) fn anything_in_air() -> bool {
++    flying()
++}
++
+ /// With flights in the air ([`late`]): why `runs` cannot be prepared
+ /// before they are settled, if so. Preparing reads title memory on the
+ /// CPU (the title's buffer copies, fills of upload memory, textures) and
+@@ -7170,6 +7186,20 @@ pub(crate) fn landed_items() -> u64 {
+     line().landed_items
+ }
+ 
++/// [`landed_items`] that never waits for [`LINE`]: `None` while another
++/// thread holds it (`VICTORY_PACE_COUNT` skips and counts that look, so
++/// counting never stalls the title's thread behind a submission).
++pub(crate) fn landed_items_try() -> Option<u64> {
++    if !relay() {
++        return Some(u64::MAX);
++    }
++    match LINE.try_lock() {
++        Ok(line) => Some(line.landed_items),
++        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().landed_items),
++        Err(std::sync::TryLockError::WouldBlock) => None,
++    }
++}
++
+ /// The line's count of things once everything in it now has landed (0
+ /// without [`relay`]: nothing to wait for), for [`wait_landed`].
+ pub(crate) fn line_mark() -> u64 {
+@@ -11099,6 +11129,13 @@ impl Host {
+             (writes_title(&sent, &runs), crate::throttle::probe::on().then(|| prepared_ranges(&runs)))
+         };
+         crate::throttle::writer_kinds(writer);
++        // FA-TWIN-SYNC-2: what it writes, for the heap twin's count of
++        // flights writing its spans (counted once it is in the line).
++        let twin_writes: Vec<(usize, usize)> = if crate::heap_twin::live() {
++            sent.back.iter().flat_map(|(_, r)| r.iter().copied()).chain(sent.texture_back_ranges.iter().copied()).collect()
++        } else {
++            Vec::new()
++        };
+         let most = {
+             let mut line = line();
+             let first = line.line.len();
+@@ -11126,12 +11163,16 @@ impl Host {
+             // title memory.
+             let mark = line.landed_items + line.taking + line.line.len() as u64;
+             crate::throttle::flight(crate::passframe::entry_frame(), mark, writer != 0);
++            crate::throttle::count::l0_flight(crate::passframe::entry_frame(), mark);
+             if let Some(prepared) = prepared {
+                 let writes: Vec<(usize, usize)> = card_steps::writers(&line.line[first..]).iter().map(card_steps::Writer::span).collect();
+                 crate::throttle::probe::flight(crate::passframe::entry_frame(), mark, prepared, writes);
+             }
+             most
+         };
++        if !twin_writes.is_empty() {
++            crate::heap_twin::flight_sent(twin_writes.into_iter());
++        }
+         // Published: in the air from here on; the sender sends it.
+         if let Some(handoff) = sent.handoff {
+             publish(handoff);
+@@ -11284,6 +11325,11 @@ impl Host {
+         let writer = writes_title(&sent, &[list]);
+         crate::throttle::writer_kinds(writer);
+         let prepared = crate::throttle::probe::on().then(|| prepared_ranges(&[list]));
++        let twin_writes: Vec<(usize, usize)> = if crate::heap_twin::live() {
++            sent.back.iter().flat_map(|(_, r)| r.iter().copied()).chain(sent.texture_back_ranges.iter().copied()).collect()
++        } else {
++            Vec::new()
++        };
+         let mark = {
+             let mut line = line();
+             let first = line.line.len();
+@@ -11311,12 +11357,16 @@ impl Host {
+             if writer != 0 {
+                 crate::throttle::flight(crate::passframe::entry_frame(), mark, true);
+             }
++            crate::throttle::count::l0_flight(crate::passframe::entry_frame(), mark);
+             if let Some(prepared) = prepared {
+                 let writes: Vec<(usize, usize)> = card_steps::writers(&line.line[first..]).iter().map(card_steps::Writer::span).collect();
+                 crate::throttle::probe::flight(crate::passframe::entry_frame(), mark, prepared, writes);
+             }
+             mark
+         };
++        if !twin_writes.is_empty() {
++            crate::heap_twin::flight_sent(twin_writes.into_iter());
++        }
+         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
+         LINE_MOVED.notify_one();
+         RELAY_MOVED.notify_one();
+@@ -11324,6 +11374,53 @@ impl Host {
+         (number, mark)
+     }
+ 
++    /// FA-TWIN-SYNC-2 (`crate::heap_twin`, "Ordering under late
++    /// submission"), before the heap twin's sync of a submission sent ahead
++    /// of the card:
++    /// - O4: a step of these lists writes title memory the twin serves on
++    ///   the CPU (a title buffer copy, a copy at its place, a step of ours
++    ///   that may write anywhere): every flight lands first, as what the
++    ///   step writes reaches the twin before the card has run them (a copy
++    ///   is written through at once, the rest at the next sync).
++    /// - O3: a flight in the air or being landed declares writes into the
++    ///   twin's spans through another host copy: it lands first, and the
++    ///   sync that follows is made (not covered), so the card reads what its
++    ///   shaders wrote, as on the console (LD-A1).
++    ///
++    /// Each wait is counted on the twin's frame line, by kind, with its time.
++    fn twin_order(&self, submitted: &mut u64, runs: &[&HostList], redo: &mut bool) {
++        let spans = crate::heap_twin::served();
++        if spans.is_empty() {
++            return;
++        }
++        let hits = |at: usize, len: usize| len > 0 && crate::heap_twin::overlaps(&[(at, at + len)], &spans);
++        let ours = runs.iter().any(|l| {
++            l.deferred().copies.iter().any(|s| match s {
++                &Step::Copy(dst, _, len) => hits(dst, len),
++                Step::Placed(p) => hits(p.dst, p.len),
++                Step::Run(_) => true,
++                _ => false,
++            })
++        });
++        if ours && flying() {
++            let began = std::time::Instant::now();
++            self.settle(submitted, WHY_READ);
++            crate::heap_twin::waited(false, began.elapsed().as_micros() as u64);
++            *redo = true;
++        }
++        if writes_in_air(&spans) {
++            let began = std::time::Instant::now();
++            if relay() {
++                relay_wait(WHY_READ, |line| !crate::heap_twin::overlaps(&line.written, &spans));
++            } else {
++                self.settle(submitted, WHY_READ);
++            }
++            crate::heap_twin::waited(true, began.elapsed().as_micros() as u64);
++            crate::heap_twin::ours();
++            *redo = true;
++        }
++    }
++
+     /// Waits for the card to run every flight in the air ([`late`]) and
+     /// does what they left to do, as [`Host::execute`] does for one
+     /// submission after its wait: the pieces their shaders wrote in copies
+@@ -11877,6 +11974,9 @@ impl Host {
+         publish: bool,
+     ) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
+         let _submitting = crate::watch::submitwait::submitting();
++        // `VICTORY_PACE_COUNT`: direct runs laid out by an earlier submission
++        // of this thread that never flew are not this one's (off: one read).
++        crate::throttle::count::l0_reset();
+         // `prep_split`: this submission's time cut at each stage
+         // (`prep_split`; at 0 no clock is read).
+         let mut lap = crate::prepsplit::Lap::begin();
+@@ -11914,6 +12014,11 @@ impl Host {
+         }
+         let was_working = working(true);
+         submitting(1, runs.len());
++        // FA-TWIN-SYNC-2 (`VICTORY_HEAP_SYNC_FIRST`, Darner's): the heaps'
++        // records begun now, beside the planning of steps done on the card,
++        // the look at flights and the heap twin's sync; again after a wait
++        // for flights, whose landings wrote title memory.
++        let first_heaps = (late && crate::descriptor::sync_first()).then(crate::descriptor::begin_sync_heaps);
+         lap.beside(crate::prepsplit::beside::LOCK);
+         #[cfg(feature = "diagnostics")]
+         let ahead = Split::begin();
+@@ -11974,14 +12079,31 @@ impl Host {
+         }
+         lap.beside(crate::prepsplit::beside::WAITS);
+         // The 32-bit graphics heap's twin brought up to what the title wrote
+-        // (`VICTORY_HEAP_TWIN`; nothing without a twin, which is made only
+-        // when every submission is waited for: none earlier is in flight).
++        // (`VICTORY_HEAP_TWIN`; nothing without a twin). Sent ahead, first
++        // what its ordering needs ([`Host::twin_order`], FA-TWIN-SYNC-2).
++        if late && crate::heap_twin::live() {
++            self.twin_order(&mut submitted, runs, &mut redo);
++        }
+         crate::heap_twin::sync();
+         #[cfg(feature = "diagnostics")]
+         ahead.part(13);
+         // Descriptors the title copied into placed heaps directly, before
+         // command lists that index those slots are submitted.
+-        let heaps_synced = crate::descriptor::begin_sync_heaps();
++        let heaps_synced = match first_heaps {
++            Some(first) if !redo => {
++                crate::descriptor::first_used(true);
++                first
++            }
++            first => {
++                // (Begun before a wait for flights: not waited for, as in
++                // Darner; a round begun now sees what they landed.)
++                if let Some(first) = first {
++                    crate::descriptor::first_used(false);
++                    std::mem::forget(first);
++                }
++                crate::descriptor::begin_sync_heaps()
++            }
++        };
+         // That list runs first, and is one of the submission's from here on.
+         let with: Vec<&HostList>;
+         let runs = match &own {
+@@ -14317,6 +14439,9 @@ impl HostList {
+                     copy_mapped(dst as *mut u8, src as *const u8, len, true);
+                     // With the submission's one asking: the journal learns it.
+                     crate::watch::wrote(dst, len);
++                    // Into the heap's twin too, where it serves these bytes
++                    // (FA-TWIN-SYNC-2, O4; Darner's `wrote_through`).
++                    crate::heap_twin::wrote_through(dst, len);
+                     // What the card holds there may be another value although
+                     // ours did not change.
+                     if send::own() {
+@@ -14370,6 +14495,11 @@ impl HostList {
+                     if let Some(bytes) = p.prepare(free) {
+                         batch.placed.push((p.shadow.clone(), p.dst, bytes));
+                     }
++                    // (Title memory the heap's twin may serve was written:
++                    // its next sync is made, FA-TWIN-SYNC-2 O4.)
++                    if free {
++                        crate::heap_twin::ours_at(p.dst, p.len);
++                    }
+                     (started, p.len)
+                 }
+                 Step::Refresh(shadow, address, len) => {
+@@ -14403,9 +14533,11 @@ impl HostList {
+                     let _step = crate::timeline::span("a step of ours");
+                     work();
+                     // It wrote title memory, where is not known here: the
+-                    // submission's one asking ends, later refreshes ask anew.
++                    // submission's one asking ends, later refreshes ask anew,
++                    // and the heap twin's next sync is made (FA-TWIN-SYNC-2).
+                     if matches!(step, Step::Run(_)) {
+                         crate::watch::ask_once_end();
++                        crate::heap_twin::ours();
+                     }
+                     #[cfg(feature = "diagnostics")]
+                     {
+diff --git a/crates/victory-gpu/src/host/send.rs b/crates/victory-gpu/src/host/send.rs
+index 5d76e5a35..477a9ddba 100644
+--- a/crates/victory-gpu/src/host/send.rs
++++ b/crates/victory-gpu/src/host/send.rs
+@@ -1116,6 +1116,8 @@ pub(super) fn prepare<'a>(
+             copies.iter().map(|c| c.l0_runs.len() as u64).sum::<u64>(),
+             Ordering::Relaxed,
+         );
++        // `VICTORY_PACE_COUNT`: the runs laid out here (the flight enters next).
++        crate::throttle::count::l0_laid_out(copies.iter().map(|c| c.l0_runs.len() as u64).sum::<u64>());
+     }
+     let roomed = std::time::Instant::now();
+     // (16 bytes when every run went straight: nothing to copy into it.)
+diff --git a/crates/victory-gpu/src/queue/behind.rs b/crates/victory-gpu/src/queue/behind.rs
+index 27c1037aa..33c1c4305 100644
+--- a/crates/victory-gpu/src/queue/behind.rs
++++ b/crates/victory-gpu/src/queue/behind.rs
+@@ -438,6 +438,9 @@ impl<W: Work> Lane<W> {
+         };
+         let (shows, mut runs) = (entry.what.shows(), usize::from(entry.what.runs()));
+         let mut stamp = entry.stamp;
++        // FA-TWIN-SYNC-2: a list held by a title wait may read bytes written
++        // after its put (GX-A17): the heap twin's sync is not left out for it.
++        let mut held = forced || entry.what.ask().is_some();
+         if entry.what.folded() {
+             // Its parts take its place: behind everything before it, before
+             // everything after it (they share its number; the first of them
+@@ -454,6 +457,8 @@ impl<W: Work> Lane<W> {
+         // queue ([`Lane::gather`]).
+         if runs > 0 && !forced && W::merges() {
+             runs += self.gather(&mut entry, limit, &mut stamp);
++            // (What it gathered is not looked at one by one here.)
++            held = true;
+         }
+         // What follows it in its queue, if that can go with it. (Nobody else
+         // takes anything out, and what comes in goes to the end.)
+@@ -478,10 +483,12 @@ impl<W: Work> Lane<W> {
+                 break;
+             }
+             let Entry { number, queue, what, stamp: next_stamp, frame } = next;
++            let next_held = what.ask().is_some();
+             match entry.what.take_along(what) {
+                 Ok(run) => {
+                     runs += usize::from(run);
+                     stamp = stamp.max(next_stamp);
++                    held |= next_held;
+                 }
+                 Err(what) => {
+                     self.lock().items.insert(at, Entry { number, queue, what, stamp: next_stamp, frame });
+@@ -493,10 +500,12 @@ impl<W: Work> Lane<W> {
+             STATS[SENT].fetch_add(1, Relaxed);
+         }
+         crate::descriptor::preparing_put_at(stamp);
++        crate::heap_twin::preparing_needs(if held { 0 } else { stamp });
+         // Flights it makes are of the frame the title gave it in (the
+         // oldest entry's: `crate::throttle` waits for them with that frame).
+         crate::passframe::with_entry_frame(entry.frame, || entry.what.go(forced));
+         crate::descriptor::preparing_put_at(0);
++        crate::heap_twin::preparing_needs(0);
+         {
+             let mut state = self.lock();
+             state.running = None;
+diff --git a/crates/victory-gpu/src/shadow/alias_extra.rs b/crates/victory-gpu/src/shadow/alias_extra.rs
+index 040c5fa66..41372e3b9 100644
+--- a/crates/victory-gpu/src/shadow/alias_extra.rs
++++ b/crates/victory-gpu/src/shadow/alias_extra.rs
+@@ -14,21 +14,38 @@ pub(crate) fn enabled() -> bool {
+     *ENABLED.get_or_init(|| std::env::var_os("VICTORY_ALIAS_EXTRA_BUFFERS").is_some_and(|value| value == "1"))
+ }
+ 
+-static STATS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
++static STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+ 
+ /// Why a structured view fell back (FULL-ARCH-1, MAX 12-05: run 183354 had 42362 looked = 42362 fallback,
+ /// 0 created, reasons lumped): 0 remapping, 1 no section cover, 2 past the section / section not 64 KiB,
+ /// 3 not GPU-read-only, 4 no placement origin for the stride, 5 raw view bias, 6 heap open failed,
+ /// 7 heap retiring, 8 placement failed, 9 placement epoch moved, 10 late submission on, 11 len/stride shape.
+-static REFUSED: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
++/// Reason 1 split (run 191543: 218-280 views, all reason 1 or 0): 1 no view holds the first byte, outside the
++/// heap twin; 12 inside the heap twin's private heap and the twin did not place it (its mode/class rule); 13 holes
++/// (views hold a part only); 14 scattered (views of more than one place).
++static REFUSED: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
+ 
+ pub(crate) struct Refuse;
+ 
++thread_local! {
++    /// The last reason [`Refuse::no`] counted on this thread.
++    static LAST: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
++}
++
+ impl Refuse {
+     pub(crate) fn no<T>(why: usize) -> Option<T> {
+         REFUSED[why].fetch_add(1, Relaxed);
++        LAST.with(|last| last.set(why));
+         None
+     }
++
++    /// A refusal that a later look may not meet (0: a remap held the lock;
++    /// 9: the epoch moved while placing). Not kept for the epoch: run 191543
++    /// refused 37-86 views a second on 0, each then on the copy path until the
++    /// next remap.
++    fn passing() -> bool {
++        LAST.with(|last| matches!(last.get(), 0 | 9))
++    }
+ }
+ 
+ type ViewKey = (u64, u64, u32, bool);
+@@ -60,9 +77,25 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
+         return (None, None);
+     }
+     STATS[0].fetch_add(1, Relaxed);
+-    if crate::host::late() || len == 0 || stride == 0 || !len.is_multiple_of(u64::from(stride)) {
++    if len == 0 || stride == 0 || !len.is_multiple_of(u64::from(stride)) {
+         STATS[1].fetch_add(1, Relaxed);
+-        REFUSED[if crate::host::late() { 10 } else { 11 }].fetch_add(1, Relaxed);
++        REFUSED[11].fetch_add(1, Relaxed);
++        return (None, None);
++    }
++    // Two admission paths (user 12-05). The heap twin's private heap: no
++    // section covers it, and the card reads the twin there already.
++    if crate::heap_twin::private_heap(address as usize, len as usize) {
++        return twin_view((address, len, stride, require_raw));
++    }
++    // Late submission: a section view needs the remap hold of a synchronous
++    // submission ([`submitting`]). A view in the heap twin does not: it reads
++    // the twin's bytes, which the twin's own syncs and waits keep ordered
++    // under late submission (FA-TWIN-SYNC-2, O1-O4), as for the twin's
++    // buffers. (The twin is private only when admitted: VICTORY_TWIN_LATE=0
++    // refuses it under late submission, and then this refuses too.)
++    if crate::host::late() && !crate::heap_twin::private_heap(address as usize, len as usize) {
++        STATS[1].fetch_add(1, Relaxed);
++        REFUSED[10].fetch_add(1, Relaxed);
+         return (None, None);
+     }
+     let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+@@ -72,39 +105,89 @@ pub(crate) fn view(address: u64, len: u64, stride: u32, require_raw: bool) -> (O
+         views.1.clear();
+     }
+     let key = (address, len, stride, require_raw);
++    let shadow = match views.1.get(&key) {
++        Some(known) => known.clone(),
++        None => {
++            LAST.with(|last| last.set(usize::MAX));
++            let made_now = (|| {
++                let (placed, made, placement_epoch) = super::arch1_section::extra_buffer(
++                    &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
++                )?;
++                if placement_epoch != current {
++                    return Refuse::no(9);
++                }
++                STATS[2].fetch_add(u64::from(made), Relaxed);
++                crate::inplace::counted(true, len);
++                Some(Arc::new(Shadow::placed(placed, address, len, true)))
++            })();
++            // A passing refusal is asked again at the next look.
++            if made_now.is_some() || !Refuse::passing() {
++                views.1.insert(key, made_now.clone());
++            }
++            made_now
++        }
++    };
++    if shadow.is_some() {
++        STATS[3].fetch_add(1, Relaxed);
++        STATS[4].fetch_add(len, Relaxed);
++    } else {
++        STATS[1].fetch_add(1, Relaxed);
++    }
++    (shadow.clone(), Some(current))
++}
++
++/// Twin views by key. Not cleared at a remap: a twin buffer lives as long as
++/// the twin, and the twin's syncs keep its bytes whatever the title maps
++/// (`crate::heap_twin`). Refusals are kept until the memory classes change.
++static TWIN_VIEWS: Mutex<(u64, BTreeMap<ViewKey, Option<Arc<Shadow>>>)> = Mutex::new((0, BTreeMap::new()));
++
++/// A structured view in the heap twin ([`crate::heap_twin::place_view`]).
++/// A served view carries no mapping epoch, so its slot is never rebound
++/// (`rebind_alias_slots` walks every epoch-carrying slot at every
++/// submission: run 193252, 12.1 ms a frame with every view epoch-bound);
++/// a refused one carries the epoch, so its slot is tried again.
++fn twin_view(key: ViewKey) -> (Option<Arc<Shadow>>, Option<Epoch>) {
++    let (address, len, stride, require_raw) = key;
++    let mut views = TWIN_VIEWS.lock().unwrap_or_else(|e| e.into_inner());
++    let generation = crate::memclass::generation();
++    if views.0 != generation {
++        views.0 = generation;
++        views.1.retain(|_, served| served.is_some());
++    }
+     let shadow = views.1.entry(key).or_insert_with(|| {
+-        let (placed, made, placement_epoch) = super::arch1_section::extra_buffer(
+-            &crate::host::host()?.device, address as usize, len as usize, stride, require_raw,
+-        )?;
+-        if placement_epoch != current {
+-            return Refuse::no(9);
++        let placed = crate::heap_twin::place_view(address, len, stride).or_else(|| Refuse::no(12))?;
++        if require_raw && !placed.bias.is_multiple_of(16) {
++            return Refuse::no(5);
+         }
+-        STATS[2].fetch_add(u64::from(made), Relaxed);
+-        crate::inplace::counted(true, len);
++        STATS[2].fetch_add(1, Relaxed);
++        STATS[6].fetch_add(1, Relaxed);
+         Some(Arc::new(Shadow::placed(placed, address, len, true)))
+-    });
++    }).clone();
+     if shadow.is_some() {
+         STATS[3].fetch_add(1, Relaxed);
+         STATS[4].fetch_add(len, Relaxed);
++        (shadow, None)
+     } else {
+         STATS[1].fetch_add(1, Relaxed);
++        (None, Some(epoch()))
+     }
+-    (shadow.clone(), Some(current))
+ }
+ 
+ pub(crate) fn line(frames: f64) {
+     if !enabled() {
+         return;
+     }
+-    let [looked, fallback, created, served, bytes, bound] = STATS.each_ref().map(|n| n.swap(0, Relaxed));
+-    let refused: [u64; 12] = REFUSED.each_ref().map(|n| n.swap(0, Relaxed));
+-    tracing::info!(looked, fallback, created, served, bound, ?refused, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
++    let [looked, fallback, created, served, bytes, bound, twin_made] = STATS.each_ref().map(|n| n.swap(0, Relaxed));
++    let refused: [u64; 15] = REFUSED.each_ref().map(|n| n.swap(0, Relaxed));
++    // served share of looks: the direct-read coverage of structured views.
++    let served_pct = if looked == 0 { 0.0 } else { 100.0 * served as f64 / looked as f64 };
++    tracing::info!(looked, fallback, created, served, served_pct, twin_made, bound, ?refused, view_mib = bytes as f64 / (1048576.0 * frames.max(1.0)),
+         "alias extra buffers: structured view coverage since the last frame line");
+ }
+ 
+ /// (Heap placement offset, descriptor byte offset). Inspect at most one
+ /// period of the congruence, so an address with no solution also ends quickly.
+-pub(super) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
++pub(crate) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
+     if stride == 0 || !stride.is_multiple_of(4) || stride > 2048 {
+         return None;
+     }
+@@ -128,6 +211,22 @@ pub(super) fn origin(offset: u64, stride: u32) -> Option<(u64, u64)> {
+ mod tests {
+     use super::*;
+ 
++    /// Run 191543: refusal 0 (a remap held the lock) was kept for the
++    /// epoch. Passing reasons (0, 9) must be asked again; every other reason
++    /// is kept (the must-fail side: a lasting refusal reported as passing
++    /// would re-ask the section registry on every look).
++    #[test]
++    fn passing_refusals_are_not_kept() {
++        for why in [0, 9] {
++            assert!(Refuse::no::<()>(why).is_none());
++            assert!(Refuse::passing(), "reason {why} is passing");
++        }
++        for why in [1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14] {
++            assert!(Refuse::no::<()>(why).is_none());
++            assert!(!Refuse::passing(), "reason {why} is kept");
++        }
++    }
++
+     #[test]
+     fn alias_base_preserves_the_physical_byte_for_real_structured_strides() {
+         for stride in [1580, 76, 100, 28] {
+diff --git a/crates/victory-gpu/src/shadow/arch1_section.rs b/crates/victory-gpu/src/shadow/arch1_section.rs
+index bf49f109f..a668ce343 100644
+--- a/crates/victory-gpu/src/shadow/arch1_section.rs
++++ b/crates/victory-gpu/src/shadow/arch1_section.rs
+@@ -293,8 +293,14 @@ pub(super) fn extra_buffer(
+ ) -> Option<(inplace::Placed, bool, super::alias_extra::Epoch)> {
+     use super::alias_extra::Refuse as R;
+     let Ok(_mapping) = REMAPPING.try_read() else { return R::no(0) };
+-    let (Cover::Run(handle, offset), Some((section_bytes, _))) = inplace::section_source(address, len) else {
+-        return R::no(1);
++    let (cover, section) = inplace::section_source(address, len);
++    let (Cover::Run(handle, offset), Some((section_bytes, _))) = (cover, section) else {
++        return R::no(match cover {
++            _ if crate::heap_twin::private_heap(address, len) => 12,
++            Cover::Holes => 13,
++            Cover::Scattered => 14,
++            _ => 1,
++        });
+     };
+     let end = offset.checked_add(len as u64).or_else(|| R::no(2))?;
+     if end > section_bytes || !section_bytes.is_multiple_of(64 << 10) {
+diff --git a/crates/victory-gpu/src/throttle.rs b/crates/victory-gpu/src/throttle.rs
+index 283ccd497..9ef7509d6 100644
+--- a/crates/victory-gpu/src/throttle.rs
++++ b/crates/victory-gpu/src/throttle.rs
+@@ -48,6 +48,7 @@
+ //! waits under a lock of ours other than the book's own, which no landing
+ //! needs; the card's landings take neither.
+ 
++pub(crate) mod count;
+ pub(crate) mod probe;
+ 
+ use std::collections::VecDeque;
+@@ -65,6 +66,11 @@ const KEPT: usize = 16;
+ pub(crate) trait Card {
+     /// Things of the line landed so far (`u64::MAX`: everything).
+     fn landed(&self) -> u64;
++    /// [`Card::landed`] without ever blocking the caller: `None` if the card
++    /// would have made it wait (`VICTORY_PACE_COUNT` reads only this).
++    fn try_landed(&self) -> Option<u64> {
++        Some(self.landed())
++    }
+     /// Waits until `mark` things have landed, or `until`: whether they have.
+     fn wait_landed(&self, mark: u64, until: Instant) -> bool;
+ }
+@@ -577,6 +583,10 @@ impl Card for HostCard {
+         crate::host::landed_items()
+     }
+ 
++    fn try_landed(&self) -> Option<u64> {
++        crate::host::landed_items_try()
++    }
++
+     fn wait_landed(&self, mark: u64, until: Instant) -> bool {
+         crate::host::wait_landed(mark, until.saturating_duration_since(Instant::now()))
+     }
+@@ -587,12 +597,14 @@ pub(crate) fn called(frame: u64, token: u64) {
+     let thread = thread_id();
+     let _ = THREADS[2].compare_exchange(0, thread, Relaxed, Relaxed);
+     BOOK.called(frame, token, thread, crate::frame::current());
++    count::present(token);
+ }
+ 
+ /// Frame `frame`'s present was handed to the card, landed at `mark` (the
+ /// first record stands).
+ pub(crate) fn sent(frame: u64, mark: u64) {
+     BOOK.sent(frame, mark);
++    count::looked();
+ }
+ 
+ /// A flight of the title's frame `frame` entered the line, landed at `mark`;
+@@ -604,6 +616,10 @@ pub(crate) fn flight(frame: u64, mark: u64, writes: bool) {
+ /// The title's frame wait, on its thread, before the clock: an origin wait
+ /// about to hand out token `next` (`gate`), or a flip wait (`flip`).
+ pub(crate) fn frame_wait(origin: bool, next: u64) {
++    // `VICTORY_PACE_COUNT`: look at the card as this origin begins (off: one read).
++    if origin {
++        count::begin(next);
++    }
+     let thread = thread_id();
+     let _ = THREADS[usize::from(!origin)].compare_exchange(0, thread, Relaxed, Relaxed);
+     let until = Instant::now() + MOST;
+@@ -624,12 +640,17 @@ pub(crate) fn frame_wait(origin: bool, next: u64) {
+     };
+     tracing::debug!(target: "victory_gpu::frame", origin, frame = h.frame, mark = h.mark, us = h.us, gave_up = h.gave_up, "frame wait held on the card");
+     STATS.record(origin, &h, crate::pipeline::held_or_loading);
++    if origin && h.gave_up {
++        count::gave_up();
++    }
+ }
+ 
+ /// For the frame line.
+ pub(crate) fn line(frames: f64) {
+     let per = |a: &AtomicU64| a.swap(0, Relaxed) as f64 / frames.max(1.0);
+     let take = |a: &AtomicU64| a.swap(0, Relaxed);
++    // (Taken here, before the format below, for `count::line`.)
++    let unmatched = BOOK.unmatched.swap(0, Relaxed);
+     let [o, f] = &STATS.waits;
+     let (ow, fw) = (take(&o[WAITS]), take(&f[WAITS]));
+     let ms = |us: u64, n: u64| us as f64 / 1000.0 / n.max(1) as f64;
+@@ -665,7 +686,7 @@ pub(crate) fn line(frames: f64) {
+         take(&f[GAVE_UP_HELD]),
+         per(&f[NOTHING]),
+         BOOK.late.swap(0, Relaxed),
+-        BOOK.unmatched.swap(0, Relaxed),
++        unmatched,
+         THREADS[0].load(Relaxed),
+         THREADS[1].load(Relaxed),
+         THREADS[2].load(Relaxed),
+@@ -684,6 +705,7 @@ pub(crate) fn line(frames: f64) {
+         per(&KINDS[6]),
+     );
+     probe::line(frames);
++    count::line(frames, unmatched);
+ }
+ 
+ #[cfg(test)]
+@@ -1274,4 +1296,278 @@ mod tests {
+             && s.var == "VICTORY_FRAME_THROTTLE"
+             && s.choices == crate::perf::FRAME_THROTTLE_CHOICES));
+     }
++
++    // ---- `VICTORY_PACE_COUNT` (throttle/count.rs): count only. ----
++
++    /// The tests that use the process-global count (the hooks) one at a time.
++    static GLOBAL_COUNT: Mutex<()> = Mutex::new(());
++
++    fn ret(ok: bool, token: u64) -> count::Return {
++        count::Return { ok, handed: true, flag_token: true, timeout_ms: 0, token }
++    }
++
++    /// One turn of a title that polls the origin (time-out 0, token on
++    /// time-out) and presents with that token (frame == token); the lane
++    /// records the present.
++    fn poll_turn(c: &count::Count, book: &Book, card: &Fake, next: u64, ok: bool, at: Instant) {
++        let s = c.origin_begin(book, card, next, at);
++        c.origin_done(book, s, ret(ok, next), card.try_landed());
++        book.called(next, next, 7, next);
++        book.sent(next, next * 10);
++        c.present(book, card, next, at);
++    }
++
++    /// A card whose line lock is always held: any blocking read is a bug.
++    struct Busy;
++
++    impl Card for Busy {
++        fn landed(&self) -> u64 {
++            panic!("the count blocked on the card's line lock");
++        }
++
++        fn try_landed(&self) -> Option<u64> {
++            None
++        }
++
++        fn wait_landed(&self, _: u64, _: Instant) -> bool {
++            panic!("the count waited");
++        }
++    }
++
++    /// GX-A21/A23: a card that is behind (nothing landed, P = 3) makes the
++    /// polling title's origin return S_FALSE with a token and its present
++    /// carry an early token; both are counted, and the would-hold time of
++    /// each early present is closed once its frame T-P has landed. A counter
++    /// that does nothing fails every assertion here.
++    #[test]
++    fn pace_count_sees_an_early_token() {
++        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
++        c.period_asked(3);
++        let t0 = Instant::now();
++        for f in 1..=5u64 {
++            poll_turn(&c, &book, &card, f, false, t0 + Duration::from_millis(f));
++        }
++        let (s, open, p, asked) = c.take();
++        assert!(s.false_token > 0, "S_FALSE with a token not counted");
++        assert_eq!((s.origins, s.false_token, s.ok, s.to_poll, s.flag_token), (5, 5, 0, 5, 5));
++        // Tokens 1..=3 have no frame T-P yet; 4 and 5 are early.
++        assert_eq!((s.handed, s.early, s.early_false, s.early_ok), (5, 2, 2, 0));
++        assert!(s.early_presents > 0, "early presents not counted");
++        assert_eq!((s.presents, s.early_presents, open, p, asked), (5, 2, 2, 3, true));
++        // Token 4 waits for frame 1 (mark 10), token 5 for frame 2 (mark 20).
++        card.land_to(10);
++        c.resolve(&book, &card, t0 + Duration::from_millis(40));
++        let (s, open, ..) = c.take();
++        assert_eq!((s.resolved, s.hold_us_sum, open), (1, 36_000, 1), "token 4 presented at +4 ms, frame 1 seen landed at +40");
++        card.land_to(20);
++        c.resolve(&book, &card, t0 + Duration::from_millis(50));
++        let (s, open, ..) = c.take();
++        assert_eq!((s.resolved, s.hold_us_sum, s.hold_us_max, open), (1, 45_000, 45_000, 0));
++    }
++
++    /// Exact run-ahead depth on a hand-built timeline (P = 3): newest token
++    /// out (next - 1) minus the newest present landed, at each origin.
++    #[test]
++    fn pace_count_depth_matches_a_known_timeline() {
++        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
++        c.period_asked(3);
++        let t0 = Instant::now();
++        for next in 1..=3u64 {
++            poll_turn(&c, &book, &card, next, true, t0);
++        }
++        card.land_to(10);
++        for next in 4..=5u64 {
++            poll_turn(&c, &book, &card, next, true, t0);
++        }
++        card.land_to(40);
++        poll_turn(&c, &book, &card, 6, true, t0);
++        let (s, ..) = c.take();
++        // Depths 0, 1, 2 | frame 1 landed: 2, 3 | frames 1-4 landed: 1.
++        assert_eq!((s.depth_sum, s.depth_max, s.depth_hist), (9, 3, [1, 2, 2, 1, 0]));
++        // Presents not landed at each origin: 0, 1, 2, 2, 3, 1.
++        assert_eq!((s.behind_sum, s.behind_max), (9, 3));
++        // Only token 5 went out with frame 2 (T-P) not landed.
++        assert_eq!((s.early, s.early_ok, s.ok), (1, 1, 6));
++        // The CP-A2 window: frame 1's direct runs, in the air when token 4 went out.
++        let c = count::Count::new();
++        c.period_asked(3);
++        c.l0_flight(1, 10, 4);
++        c.l0_flight(2, 20, 2);
++        let done = |c: &count::Count, t: u64, landed: u64| {
++            c.origin_done(&book, count::Sample::default(), ret(true, t), Some(landed));
++        };
++        done(&c, 3, 0);
++        assert_eq!(c.take().0.l0_hazard_runs, 0, "token 3 is not for a frame >= 1 + 3");
++        done(&c, 4, 0);
++        let s = c.take().0;
++        assert_eq!((s.l0_hazard_runs, s.l0_hazard_flights), (4, 1));
++        done(&c, 5, 20);
++        assert_eq!(c.take().0.l0_hazard_runs, 0, "frame 2 had landed when token 5 went out");
++    }
++
++    /// P0-1: the book's frames are the title's PRESENT count, the origin's
++    /// tokens its token count; a present carrying no origin token (overlay,
++    /// loading) must not shift depth or early by one. With frame == token
++    /// arithmetic the numbers below come out one lower (depth) and not early.
++    #[test]
++    fn pace_count_unmatched_present_does_not_shift() {
++        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
++        c.period_asked(2);
++        // (frame, token): frames 1 and 4 carry no origin token.
++        for (frame, token) in [(1u64, 0u64), (2, 1), (3, 2), (4, 0), (5, 3)] {
++            book.called(frame, token, 7, 3);
++            book.sent(frame, frame * 10);
++        }
++        assert_eq!(book.unmatched.load(Relaxed), 2);
++        let t0 = Instant::now();
++        // Frames 1 and 2 landed: the newest token landed is 1; token 2 (frame 3) is not.
++        card.land_to(20);
++        let sm = c.origin_begin(&book, &card, 4, t0);
++        assert_eq!((sm.target, sm.early), (2, true), "token 4 needs token 2's frame (3), which has not landed");
++        // Frames 1-3 landed: newest token landed 2.
++        card.land_to(30);
++        let sm = c.origin_begin(&book, &card, 4, t0);
++        assert_eq!((sm.target, sm.early), (2, false));
++        // Everything landed: newest token landed 3.
++        card.land_to(50);
++        let _ = c.origin_begin(&book, &card, 4, t0);
++        let (s, ..) = c.take();
++        assert_eq!((s.depth_sum, s.depth_max, s.depth_hist), (2 + 1, 2, [1, 1, 1, 0, 0]));
++        // The line says so, and says what it skips.
++        let line = count::text(&s, 0, 2, true, 1.0, 2, true);
++        assert!(line.contains("presents with no origin token 2") && line.contains("numbers invalid if > 0"), "{line}");
++    }
++
++    /// P1-1: the count never takes the card's blocking lock: a card that is
++    /// busy is skipped and the skip counted (the title's thread never waits).
++    #[test]
++    fn pace_count_never_blocks_on_a_busy_card() {
++        let (book, c) = (Book::new(), count::Count::new());
++        let t0 = Instant::now();
++        let sm = c.origin_begin(&book, &Busy, 4, t0);
++        c.origin_done(&book, sm, ret(true, 4), None);
++        c.present(&book, &Busy, 4, t0);
++        c.resolve(&book, &Busy, t0);
++        let s = c.take().0;
++        assert_eq!((s.origins, s.handed, s.presents, s.looks_skipped), (1, 1, 1, 4));
++        assert_eq!(s.depth_hist, [0; 5], "a skipped look makes no depth");
++    }
++
++    /// P1-2: without the relay the card reads as all-landed; the line says
++    /// it is blind instead of printing zeros as a measurement.
++    #[test]
++    fn pace_count_line_says_blind_without_relay() {
++        let s = count::Snapshot::default();
++        assert!(count::text(&s, 0, 3, false, 1.0, 0, false).contains("blind: no relay"));
++        let seen = count::text(&s, 0, 3, false, 1.0, 0, true);
++        assert!(!seen.contains("blind: no relay") && seen.contains("relay true"), "{seen}");
++        assert!(seen.contains("sampled at the BEGIN") && seen.contains("OUR clock's time-out") && seen.contains("upper bound of direct"));
++    }
++
++    /// P1-4: the L0 list is capped in frames, not flights: many flights of
++    /// one frame stay one entry with their runs summed, and a drop is counted.
++    #[test]
++    fn pace_count_l0_cap_is_in_frames_and_counted() {
++        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
++        c.period_asked(3);
++        book.called(5, 5, 7, 5);
++        book.sent(5, 50);
++        for m in 0..100u64 {
++            c.l0_flight(5, 100 + m, 1);
++        }
++        c.origin_done(&book, count::Sample::default(), ret(true, 8), Some(card.landed()));
++        let s = c.take().0;
++        assert_eq!((s.l0_runs, s.l0_hazard_runs, s.l0_hazard_flights, s.l0_dropped), (100, 100, 1, 0));
++        // 70 frames with no present yet: the cap (64) drops 6, counted.
++        for f in 1..=70u64 {
++            c.l0_flight(1000 + f, 1, 1);
++        }
++        assert_eq!(c.take().0.l0_dropped, 6);
++        // An open early present dropped by its cap is counted as well (review Q2).
++        let t0 = Instant::now();
++        for t in 1..=100u64 {
++            c.origin_done(&book, count::Sample { target: 1000, early: true }, ret(false, t), Some(0));
++            c.present(&book, &card, t, t0);
++        }
++        let (s, open, ..) = c.take();
++        assert_eq!((s.dropped_open, open), (36, 64));
++    }
++
++    /// P1-3: direct runs laid out by a submission that never flew are not
++    /// the next flight's: the next submit entry drops them and counts them;
++    /// both flight sites call `l0_flight`.
++    #[test]
++    fn pace_count_unflown_runs_are_not_the_next_flights() {
++        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
++        count::IN_TEST.set(Some(true));
++        let _ = count::global().take();
++        count::l0_laid_out(3); // a submission that returned before its flight
++        count::l0_reset(); // the next submit's entry
++        count::l0_laid_out(2);
++        count::l0_flight(9, 90); // its flight: only its own 2 runs
++        count::IN_TEST.set(None);
++        let s = count::global().take().0;
++        assert_eq!((s.l0_unflown, s.l0_runs), (3, 2));
++        count::global().take();
++    }
++
++    /// The hooks are wired: a title's origin wait (`frame_wait` then
++    /// `frame::wait`) and present (`called`, `sent`) move the count when it
++    /// is on. An unwired hook leaves these at zero.
++    #[test]
++    fn pace_count_hooks_are_wired() {
++        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
++        count::IN_TEST.set(Some(true));
++        let _ = count::global().take();
++        let null = std::ptr::null();
++        let mut token = 0u64;
++        // Origin, time-out 0, token on time-out (flags 2): handed either way.
++        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut token);
++        assert!(token > 0, "the origin handed no token");
++        called(1, token);
++        sent(1, 5);
++        count::IN_TEST.set(None);
++        let (s, ..) = count::global().take();
++        assert_eq!((s.origins, s.handed, s.presents, s.to_poll, s.flag_token), (1, 1, 1, 1, 1), "a hook is unwired: {s:?}");
++        count::global().take();
++    }
++
++    /// Off (the default): the hooks touch no state of the count, the book is
++    /// only read by the count, and the frame wait hands tokens as before.
++    #[test]
++    fn pace_count_off_changes_nothing() {
++        let _g = GLOBAL_COUNT.lock().unwrap_or_else(|e| e.into_inner());
++        count::IN_TEST.set(Some(false));
++        frame_wait(true, 5);
++        frame_wait(false, 5);
++        count::begin(7);
++        count::done(false, true, true, 0, 7);
++        count::asked(3);
++        count::present(7);
++        count::looked();
++        count::l0_laid_out(4);
++        count::l0_reset();
++        count::l0_flight(1, 2);
++        called(1, 1);
++        sent(1, 5);
++        flight(1, 6, true);
++        line(1.0);
++        let null = std::ptr::null();
++        let (mut a, mut b) = (0u64, 0u64);
++        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut a);
++        let _ = crate::frame::wait(null, 0, 0, std::ptr::null(), 2, &mut b);
++        // (The token counter is process-global: other tests may advance it too.)
++        assert!(b > a, "tokens count frames as before");
++        assert!(count::global().untouched(), "off: the count's state was touched");
++        count::IN_TEST.set(None);
++        // Counting only reads the book and the card.
++        let (book, card, c) = (Book::new(), Fake::default(), count::Count::new());
++        let t0 = Instant::now();
++        poll_turn(&c, &book, &card, 1, false, t0);
++        poll_turn(&c, &book, &card, 2, false, t0);
++        let st = book.lock();
++        assert_eq!((st.presents.len(), st.passed, st.flights.len()), (2, 0, 0));
++        drop(st);
++        assert_eq!((book.late.load(Relaxed), book.unmatched.load(Relaxed), card.landed()), (0, 0, 0));
++    }
+ }
+diff --git a/crates/victory-gpu/src/throttle/count.rs b/crates/victory-gpu/src/throttle/count.rs
+new file mode 100644
+index 000000000..b45a3c5cb
+--- /dev/null
++++ b/crates/victory-gpu/src/throttle/count.rs
+@@ -0,0 +1,638 @@
++//! `VICTORY_PACE_COUNT=1`: COUNT ONLY what the console's frame pacing would
++//! do, at every `frame_throttle` level including 0. Nothing here waits,
++//! changes a return value, a token or a landing, or reads title memory.
++//! (GX21-FAITHFUL-ORIGIN-1.md, "AFTER REFUTES"; PACE-COUNT-1.md.)
++//!
++//! Contract map (GX = docs/contracts/GX.md, CP = CP.md):
++//! - GX-A21 (origin about to hand token T returns S_OK only once frame T-P
++//!   has landed): READ. An origin that hands token T while frame T-P had not
++//!   landed is "early" (counted; the title's poll with time-out 0 and
++//!   token-on-timeout gets S_FALSE plus a token there, as on the console).
++//! - GX-A22 (period P, 1-4, from SetFrameInterval): READ. P is the last one
++//!   the title asked, applied at once (looser than "at the next flip" for one
++//!   frame; counted as asked / changes); never asked: 3 (assumed, said so).
++//! - GX-A23 (S_FALSE with a token on time-out; PresentX of an early token
++//!   waits until the real origin): READ. Early presents are counted and the
++//!   time the console WOULD have held each is recorded, never waited.
++//! - GX-A25 (flip): not read here.
++//! - CP-A2 (a direct copy may read late): READ as a window: direct runs of a
++//!   frame F still in the air (flight mark not landed) when a token for a
++//!   frame >= F + P was handed out. Upper bound, from flight marks only.
++//! - Changes nothing the title can see (all rules above are SILENT-free here:
++//!   nothing is applied). README sec 5 rows 1, 3, 4, 31 are what it measures.
++//! Where the count is looser than the contract: P applies at once; "landed"
++//! is our line's mark (all queues), stricter than the display; would-hold
++//! times are read at the next look, so they are upper bounds by up to one
++//! look, never waits. Off (default): one `OnceLock` read per hook, no lock,
++//! no allocation, no walk.
++//!
++//! Units (PACE-COUNT-REVIEW-1 P0-1): the origin's TOKEN count and the book's
++//! FRAME (the title's present count) differ whenever a present carries no
++//! origin token or a token is never presented. Every figure here is keyed by
++//! token and mapped to a frame through the presents' plane token (as
++//! `origin_wait_for` does); a token not yet presented has not landed.
++//! Never blocks the title (P1-1): the card's count is read with
++//! `Card::try_landed`; a look that would wait is skipped and counted.
++//! Lock order: COUNT, then BOOK (BOOK never calls here under its lock).
++
++use std::cell::Cell;
++use std::collections::VecDeque;
++use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
++use std::time::Instant;
++
++use super::{BOOK, Book, Card, HostCard};
++
++victory_core::launch_var!("VICTORY_PACE_COUNT", "0", "Count only, at every frame_throttle level: origin S_OK / S_FALSE with a token, early-token presents and the time the console would have held them, run-ahead depth at each origin, and L0 direct runs in flight when a later frame's token went out (default off; changes nothing)");
++
++#[cfg(test)]
++thread_local! {
++    /// Tests: [`on`] for this thread (the `L0_CLASS_IN_TEST` pattern).
++    pub(crate) static IN_TEST: Cell<Option<bool>> = const { Cell::new(None) };
++}
++
++/// Whether `VICTORY_PACE_COUNT=1` was given (read once).
++pub(crate) fn on() -> bool {
++    #[cfg(test)]
++    if let Some(on) = IN_TEST.get() {
++        return on;
++    }
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("VICTORY_PACE_COUNT").is_some_and(|v| v == "1"))
++}
++
++/// The period when the title never asked (the measured title's: 3).
++const ASSUMED_P: u64 = 3;
++/// Entries kept in each list.
++const KEPT: usize = 64;
++
++/// What was counted since the last frame line.
++#[derive(Default, Debug, PartialEq, Eq, Clone)]
++pub(crate) struct Snapshot {
++    /// Origin calls, and how they returned.
++    pub(crate) origins: u64,
++    pub(crate) ok: u64,
++    pub(crate) false_token: u64,
++    pub(crate) false_bare: u64,
++    /// The title's time-out as asked: 0 (poll), finite, infinite; and calls
++    /// with the token-on-timeout flag.
++    pub(crate) to_poll: u64,
++    pub(crate) to_finite: u64,
++    pub(crate) to_infinite: u64,
++    pub(crate) flag_token: u64,
++    /// Tokens handed out; of them early (frame T-P not landed), by what the
++    /// origin returned.
++    pub(crate) handed: u64,
++    pub(crate) early: u64,
++    pub(crate) early_false: u64,
++    pub(crate) early_ok: u64,
++    /// Waits the throttle gave up (levels above 0 only).
++    pub(crate) gave_up: u64,
++    /// Run-ahead depth at each origin: (newest token handed out) - (newest
++    /// present landed); sum, most, and a histogram of 0, 1, 2, 3, 4 or more.
++    pub(crate) depth_sum: u64,
++    pub(crate) depth_max: u64,
++    pub(crate) depth_hist: [u64; 5],
++    /// Presents not landed at the origin (the throttle line's figure).
++    pub(crate) behind_sum: u64,
++    pub(crate) behind_max: u64,
++    /// Presents; presents of an early token; of those, resolved (the real
++    /// origin met), met at once, would-hold microseconds summed and most;
++    /// early tokens older than a present, never presented.
++    pub(crate) presents: u64,
++    pub(crate) early_presents: u64,
++    pub(crate) resolved: u64,
++    pub(crate) hold_zero: u64,
++    pub(crate) hold_us_sum: u64,
++    pub(crate) hold_us_max: u64,
++    pub(crate) dropped_early: u64,
++    /// L0 direct runs laid out; in flight when a token for a frame >= its
++    /// frame + P was handed out (runs, flights).
++    pub(crate) l0_runs: u64,
++    pub(crate) l0_hazard_runs: u64,
++    pub(crate) l0_hazard_flights: u64,
++    /// Period asks, changes, refused (0 or > 4).
++    pub(crate) period_asked: u64,
++    pub(crate) period_changes: u64,
++    pub(crate) period_refused: u64,
++    /// Looks at the card skipped because its line lock was held (never waited
++    /// for); L0 runs laid out that never flew (dropped at the next submit);
++    /// frames of flights whose present carried no origin token; per-frame
++    /// entries dropped by the cap; open early presents dropped by the cap.
++    pub(crate) looks_skipped: u64,
++    pub(crate) l0_unflown: u64,
++    pub(crate) l0_unmapped: u64,
++    pub(crate) l0_dropped: u64,
++    pub(crate) dropped_open: u64,
++}
++
++#[derive(Debug)]
++struct Early {
++    token: u64,
++    /// The token whose frame's landing is this token's real origin (T - P).
++    target: u64,
++}
++
++#[derive(Debug)]
++struct Pending {
++    /// As [`Early::target`]: a token, mapped to its frame at each look.
++    target: u64,
++    at: Instant,
++}
++
++/// The L0 direct runs of one frame (all its flights): the newest mark.
++#[derive(Debug)]
++struct L0Flight {
++    frame: u64,
++    mark: u64,
++    runs: u64,
++}
++
++struct Inner {
++    s: Snapshot,
++    asked: bool,
++    period: u64,
++    early: VecDeque<Early>,
++    pending: Vec<Pending>,
++    l0: VecDeque<L0Flight>,
++}
++
++/// What an origin saw when it began.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) struct Sample {
++    /// The token whose frame's landing is the token's real origin (T - P).
++    pub(crate) target: u64,
++    /// Frame of token T-P had not landed (sampled at the BEGIN, before any
++    /// hold of ours).
++    pub(crate) early: bool,
++}
++
++/// How an origin returned.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Return {
++    pub(crate) ok: bool,
++    pub(crate) handed: bool,
++    pub(crate) flag_token: bool,
++    pub(crate) timeout_ms: u32,
++    pub(crate) token: u64,
++}
++
++pub(crate) struct Count {
++    st: Mutex<Inner>,
++}
++
++fn period_of(i: &Inner) -> u64 {
++    if i.asked { i.period } else { ASSUMED_P }
++}
++
++/// Pending early presents whose target token's frame has landed now (the
++/// card's count `landed`): their would-hold time is closed.
++fn resolve_in(i: &mut Inner, book: &Book, landed: u64, now: Instant) {
++    let Inner { s, pending, .. } = i;
++    pending.retain(|p| {
++        if !book.token_landed(p.target, landed) {
++            return true;
++        }
++        let us = now.saturating_duration_since(p.at).as_micros() as u64;
++        s.resolved += 1;
++        s.hold_us_sum += us;
++        s.hold_us_max = s.hold_us_max.max(us);
++        false
++    });
++}
++
++impl Count {
++    pub(crate) fn new() -> Self {
++        Self {
++            st: Mutex::new(Inner {
++                s: Snapshot::default(),
++                asked: false,
++                period: 0,
++                early: VecDeque::new(),
++                pending: Vec::new(),
++                l0: VecDeque::new(),
++            }),
++        }
++    }
++
++    fn lock(&self) -> MutexGuard<'_, Inner> {
++        self.st.lock().unwrap_or_else(|e| e.into_inner())
++    }
++
++    /// The title asked for period `p` (`SetFrameIntervalX`).
++    pub(crate) fn period_asked(&self, p: u32) {
++        let mut i = self.lock();
++        i.s.period_asked += 1;
++        if p == 0 || p > 4 {
++            i.s.period_refused += 1;
++            return;
++        }
++        if i.asked && i.period != u64::from(p) {
++            i.s.period_changes += 1;
++        }
++        i.asked = true;
++        i.period = u64::from(p);
++    }
++
++    /// An origin call begins: token `next` is about to be handed out.
++    pub(crate) fn origin_begin(&self, book: &Book, card: &dyn Card, next: u64, now: Instant) -> Sample {
++        let p = period_of(&self.lock());
++        let target = next.saturating_sub(p);
++        let Some(landed) = card.try_landed() else {
++            let mut i = self.lock();
++            i.s.origins += 1;
++            i.s.looks_skipped += 1;
++            return Sample { target, early: false };
++        };
++        let landed_token = book.landed_token(landed);
++        let behind = book.unlanded(landed);
++        let early = target >= 1 && !book.token_landed(target, landed);
++        let mut i = self.lock();
++        resolve_in(&mut i, book, landed, now);
++        let depth = next.saturating_sub(1).saturating_sub(landed_token);
++        let s = &mut i.s;
++        s.origins += 1;
++        s.depth_sum += depth;
++        s.depth_max = s.depth_max.max(depth);
++        s.depth_hist[(depth as usize).min(4)] += 1;
++        s.behind_sum += behind;
++        s.behind_max = s.behind_max.max(behind);
++        Sample { target, early }
++    }
++
++    /// The origin call returned; `landed`: the card's count now (`None`: the
++    /// look would have waited and was skipped).
++    pub(crate) fn origin_done(&self, book: &Book, sm: Sample, r: Return, landed: Option<u64>) {
++        let mut i = self.lock();
++        let p = period_of(&i);
++        let s = &mut i.s;
++        if r.ok {
++            s.ok += 1;
++        } else if r.handed {
++            s.false_token += 1;
++        } else {
++            s.false_bare += 1;
++        }
++        match r.timeout_ms {
++            0 => s.to_poll += 1,
++            u32::MAX => s.to_infinite += 1,
++            _ => s.to_finite += 1,
++        }
++        if r.flag_token {
++            s.flag_token += 1;
++        }
++        if !r.handed {
++            return;
++        }
++        s.handed += 1;
++        if sm.early {
++            s.early += 1;
++            if r.ok {
++                s.early_ok += 1;
++            } else {
++                s.early_false += 1;
++            }
++            i.early.push_back(Early { token: r.token, target: sm.target });
++            while i.early.len() > KEPT {
++                i.early.pop_front();
++                i.s.dropped_early += 1;
++            }
++        }
++        let Some(landed) = landed else {
++            i.s.looks_skipped += 1;
++            return;
++        };
++        // The CP-A2 window: direct runs of a frame whose later token is out
++        // (the frame's own token from its present; not presented yet: kept).
++        let Inner { s, l0, .. } = &mut *i;
++        let (mut runs, mut flights) = (0u64, 0u64);
++        l0.retain(|f| match book.token_of_frame(f.frame) {
++            None => true,
++            Some(0) => {
++                s.l0_unmapped += 1;
++                false
++            }
++            Some(t) => {
++                if t + p > r.token {
++                    return true;
++                }
++                if f.mark > landed {
++                    runs += f.runs;
++                    flights += 1;
++                }
++                false
++            }
++        });
++        s.l0_hazard_runs += runs;
++        s.l0_hazard_flights += flights;
++    }
++
++    /// The title's present with plane token `token` (the first plane's).
++    pub(crate) fn present(&self, book: &Book, card: &dyn Card, token: u64, now: Instant) {
++        let landed = card.try_landed();
++        let mut i = self.lock();
++        match landed {
++            Some(landed) => resolve_in(&mut i, book, landed, now),
++            None => i.s.looks_skipped += 1,
++        }
++        i.s.presents += 1;
++        let (mut found, mut stale) = (None, 0u64);
++        i.early.retain(|e| {
++            if e.token == token {
++                found = Some(e.target);
++                false
++            } else if e.token < token {
++                stale += 1;
++                false
++            } else {
++                true
++            }
++        });
++        i.s.dropped_early += stale;
++        let Some(target) = found else { return };
++        i.s.early_presents += 1;
++        if landed.is_some_and(|l| book.token_landed(target, l)) {
++            i.s.hold_zero += 1;
++            i.s.resolved += 1;
++        } else {
++            i.pending.push(Pending { target, at: now });
++            if i.pending.len() > KEPT {
++                i.pending.remove(0);
++                i.s.dropped_open += 1;
++            }
++        }
++    }
++
++    /// Closes the would-hold time of early presents whose frame landed.
++    pub(crate) fn resolve(&self, book: &Book, card: &dyn Card, now: Instant) {
++        let Some(landed) = card.try_landed() else {
++            self.lock().s.looks_skipped += 1;
++            return;
++        };
++        resolve_in(&mut self.lock(), book, landed, now);
++    }
++
++    /// A flight of frame `frame`, landed at `mark`, with `runs` direct runs:
++    /// one entry per frame (runs summed, newest mark), so the cap is in
++    /// frames, and a drop is counted.
++    pub(crate) fn l0_flight(&self, frame: u64, mark: u64, runs: u64) {
++        let mut i = self.lock();
++        i.s.l0_runs += runs;
++        match i.l0.back_mut() {
++            Some(f) if f.frame == frame => {
++                f.runs += runs;
++                f.mark = f.mark.max(mark);
++            }
++            _ => i.l0.push_back(L0Flight { frame, mark, runs }),
++        }
++        while i.l0.len() > KEPT {
++            i.l0.pop_front();
++            i.s.l0_dropped += 1;
++        }
++    }
++
++    /// Direct runs laid out by a submission that never flew.
++    pub(crate) fn l0_unflown(&self, runs: u64) {
++        self.lock().s.l0_unflown += runs;
++    }
++
++    pub(crate) fn gave_up(&self) {
++        self.lock().s.gave_up += 1;
++    }
++
++    /// What was counted since the last take, open early presents, P and
++    /// whether the title asked for it.
++    pub(crate) fn take(&self) -> (Snapshot, u64, u64, bool) {
++        let mut i = self.lock();
++        let s = std::mem::take(&mut i.s);
++        (s, i.pending.len() as u64, period_of(&i), i.asked)
++    }
++
++    /// Whether nothing was ever counted (the off test).
++    #[cfg(test)]
++    pub(crate) fn untouched(&self) -> bool {
++        let i = self.lock();
++        i.s == Snapshot::default() && !i.asked && i.early.is_empty() && i.pending.is_empty() && i.l0.is_empty()
++    }
++}
++
++static COUNT: LazyLock<Count> = LazyLock::new(Count::new);
++
++thread_local! {
++    /// The origin call in progress on this thread.
++    static BEGUN: Cell<Option<Sample>> = const { Cell::new(None) };
++    /// Direct runs laid out on this thread since the last flight entered.
++    static L0_LAID: Cell<u64> = const { Cell::new(0) };
++}
++
++/// The global count (for tests of the off path).
++#[cfg(test)]
++pub(crate) fn global() -> &'static Count {
++    &COUNT
++}
++
++/// `set_interval`: the title asked for period `p`.
++pub(crate) fn asked(p: u32) {
++    if on() {
++        COUNT.period_asked(p);
++    }
++}
++
++/// `frame_wait`: an origin call begins, token `next` about to be handed out.
++pub(crate) fn begin(next: u64) {
++    if on() {
++        BEGUN.set(Some(COUNT.origin_begin(&BOOK, &HostCard, next, Instant::now())));
++    }
++}
++
++/// `frame::wait`: the origin call returned (`token`: the newest handed out).
++pub(crate) fn done(ok: bool, handed: bool, flag_token: bool, timeout_ms: u32, token: u64) {
++    if !on() {
++        return;
++    }
++    if let Some(sm) = BEGUN.take() {
++        COUNT.origin_done(&BOOK, sm, Return { ok, handed, flag_token, timeout_ms, token }, HostCard.try_landed());
++    }
++}
++
++/// An origin wait of the throttle gave up.
++pub(crate) fn gave_up() {
++    if on() {
++        COUNT.gave_up();
++    }
++}
++
++/// The title's present (`throttle::called`, after the book has it).
++pub(crate) fn present(token: u64) {
++    if on() {
++        COUNT.present(&BOOK, &HostCard, token, Instant::now());
++    }
++}
++
++/// The lane recorded a present's landing mark: a look for open holds.
++pub(crate) fn looked() {
++    if on() {
++        COUNT.resolve(&BOOK, &HostCard, Instant::now());
++    }
++}
++
++/// `host/send.rs`: a submission laid out `n` direct runs (this thread).
++pub(crate) fn l0_laid_out(n: u64) {
++    if on() {
++        L0_LAID.set(L0_LAID.get() + n);
++    }
++}
++
++/// `host.rs` (`Host::submit` entry): runs laid out by an earlier submission
++/// of this thread that never flew (an early return, a path with no flight
++/// record) are not the next flight's: dropped and counted.
++pub(crate) fn l0_reset() {
++    if !on() {
++        return;
++    }
++    let n = L0_LAID.replace(0);
++    if n > 0 {
++        COUNT.l0_unflown(n);
++    }
++}
++
++/// `host.rs`: the flight of frame `frame` entered the line, landed at `mark`
++/// (both flight sites: `send_late` and `execute_own_marked`).
++pub(crate) fn l0_flight(frame: u64, mark: u64) {
++    if !on() {
++        return;
++    }
++    let n = L0_LAID.replace(0);
++    if n > 0 {
++        COUNT.l0_flight(frame, mark, n);
++    }
++}
++
++/// The frame line.
++pub(crate) fn line(frames: f64, unmatched: u64) {
++    if !on() {
++        return;
++    }
++    COUNT.resolve(&BOOK, &HostCard, Instant::now());
++    let (s, open, p, asked) = COUNT.take();
++    tracing::info!("{}", text(&s, open, p, asked, frames, unmatched, crate::host::relay()));
++}
++
++/// The frame line's text. `unmatched`: presents whose plane token was not an
++/// origin token (the book's count); `relay`: [`crate::host::relay`].
++pub(crate) fn text(s: &Snapshot, open: u64, p: u64, asked: bool, frames: f64, unmatched: u64, relay: bool) -> String {
++    let f = frames.max(1.0);
++    // Depth and presents-not-landed are sampled only at a look that was not skipped.
++    let o = s.depth_hist.iter().sum::<u64>().max(1) as f64;
++    let per = |n: u64| n as f64 / f;
++    let resolved_ms = s.hold_us_sum as f64 / 1000.0 / s.resolved.max(1) as f64;
++    let blind = if relay {
++        ""
++    } else {
++        "blind: no relay (VICTORY_RELAY off), so the card's landed count is read as everything-landed: depth, early and hazard \
++         below are zero by construction, NOT measured; "
++    };
++    format!(
++        "pace count per frame (VICTORY_PACE_COUNT=1): COUNT ONLY, nothing was held or changed; {}relay {}; every ms below is a \
++         WOULD-HOLD estimate of the console, not a wait of ours; every figure keyed by token is mapped to a frame through the \
++         presents' plane token; presents with no origin token {} (those figures skip them; 'presents not landed' counts frames \
++         and does not: numbers invalid if > 0 for that one); looks at the card skipped (its line lock was held, never waited \
++         for) {}; origin calls {:.2} (title time-out: poll {:.2}, finite {:.2}, infinite {:.2}; \
++         token-on-timeout flag {:.2}): S_OK {:.2}, S_FALSE with a token {:.2} (OUR clock's time-out, not proof that frame T-P \
++         had not landed: read early S_FALSE / S_OK instead), S_FALSE without {:.2}, throttle gave up {}; tokens \
++         handed {:.2}, early (frame of token T-P not landed, sampled at the BEGIN, before any hold of ours) {:.2} (returned \
++         S_FALSE {:.2}, S_OK {:.2}); period P {} ({}; asked {}, changed {}, \
++         refused {}); run-ahead depth at the origin (newest token out minus newest token whose present landed): mean {:.2}, most {}, calls at \
++         0/1/2/3/4+ {}/{}/{}/{}/{}; presents not landed at the origin: mean {:.2}, most {}; presents {:.2}, with an early token \
++         {:.2} (met at once {}, the console WOULD have held them {:.1} ms each over {} closed, most {:.1} ms, read at the next look \
++         so an upper bound; {} still open; early tokens never presented {}; open ones dropped by the cap {}); L0 direct runs \
++         laid out (upper bound of direct: the prompt list and the fallback take some) {:.1}, in flight when a token for a \
++         frame >= its frame+P was out {:.1} runs in {} frames (CP-A2 window, upper bound from flight marks; runs laid out \
++         that never flew {}, frames whose present had no origin token {}, frames dropped by the cap {})",
++        blind,
++        relay,
++        unmatched,
++        s.looks_skipped,
++        per(s.origins),
++        per(s.to_poll),
++        per(s.to_finite),
++        per(s.to_infinite),
++        per(s.flag_token),
++        per(s.ok),
++        per(s.false_token),
++        per(s.false_bare),
++        s.gave_up,
++        per(s.handed),
++        per(s.early),
++        per(s.early_false),
++        per(s.early_ok),
++        p,
++        if asked { "asked by the title" } else { "assumed: never asked" },
++        s.period_asked,
++        s.period_changes,
++        s.period_refused,
++        s.depth_sum as f64 / o,
++        s.depth_max,
++        s.depth_hist[0],
++        s.depth_hist[1],
++        s.depth_hist[2],
++        s.depth_hist[3],
++        s.depth_hist[4],
++        s.behind_sum as f64 / o,
++        s.behind_max,
++        per(s.presents),
++        per(s.early_presents),
++        s.hold_zero,
++        resolved_ms,
++        s.resolved,
++        s.hold_us_max as f64 / 1000.0,
++        open,
++        s.dropped_early,
++        s.dropped_open,
++        per(s.l0_runs),
++        per(s.l0_hazard_runs),
++        s.l0_hazard_flights,
++        s.l0_unflown,
++        s.l0_unmapped,
++        s.l0_dropped,
++    )
++}
++
++impl Book {
++    /// Whether the frame of the present with plane token `token` has landed
++    /// once `landed` things of the line have. Token 0 (none): yes. Older
++    /// than every token the book keeps: yes. A token never presented, with a
++    /// later token presented: yes (no frame to wait for). Not presented
++    /// yet: no.
++    pub(super) fn token_landed(&self, token: u64, landed: u64) -> bool {
++        if token == 0 {
++            return true;
++        }
++        let st = self.lock();
++        if let Some(p) = st.presents.iter().find(|p| p.token == token) {
++            return matches!(Self::look(&st, p.frame), super::Look::Mark(m) if m <= landed);
++        }
++        let tokens = st.presents.iter().map(|p| p.token).filter(|&t| t != 0);
++        let (oldest, newest) = tokens.fold((u64::MAX, 0), |(a, b), t| (a.min(t), b.max(t)));
++        newest > token || (newest != 0 && token < oldest)
++    }
++
++    /// The newest origin token whose present has landed once `landed` things
++    /// have (0: none). Tokens older than the book keeps count as landed.
++    pub(super) fn landed_token(&self, landed: u64) -> u64 {
++        let st = self.lock();
++        let kept = st.presents.iter().map(|p| p.token).filter(|&t| t != 0).min().map_or(0, |t| t - 1);
++        st.presents
++            .iter()
++            .filter(|p| p.token != 0 && matches!(Self::look(&st, p.frame), super::Look::Mark(m) if m <= landed))
++            .map(|p| p.token)
++            .max()
++            .unwrap_or(0)
++            .max(kept)
++    }
++
++    /// The plane token of the present of frame `frame`: `None` if the title
++    /// has not called it (or it is gone), `Some(0)` if it carried none.
++    pub(super) fn token_of_frame(&self, frame: u64) -> Option<u64> {
++        self.lock().presents.iter().find(|p| p.frame == frame).map(|p| p.token)
++    }
++}

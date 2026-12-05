@@ -71,3 +71,4 @@ time (some approximate, "22:3x", and not strictly in order), so trust commit has
 | 12-05 18:1x-19:1x | FULL-ARCH-1 integration branch exp/codex-full-arch built and run (exes 227760a2, f3026c0c); OWN_CPUS=auto found to cause the focus slowdown, launchers set to off (user sign-off) | D / H | CODEX-FULL-ARCH-2, evidence/runs/FULL-ARCH-2026-12-05 |
 | 12-05 19:05 | DIRECT-NO-MIRROR run 190507: 24 MB/frame CPU copy removed, poison control PASS, frame time at parity with COPY | D | DIRECT-NO-MIRROR-1 |
 | 12-05 19:10-19:3x | Alias refusal counters `95ed9599a`; heap twin sync timing `548b5bba0` handed back and merged (not yet run) | H | TWIN-SYNC-1 |
+| 12-05 19:2x-20:2x | Twin + alias + 256 lists vs matched COPY: prep -5 ms, frame -0.7 ms (card ~75% busy); correctness arm (UNIFIED_BACK=0, LAZY_LAND=0) +3 ms at ~3500 draws; pace count: no early tokens, face stretch seen anyway (lead: landing put-back) | D | evidence/runs/FULL-ARCH-2026-12-05-evening.md |

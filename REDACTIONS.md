@@ -64,3 +64,4 @@ benign: a board line describing a leak scan (history/board/WORKBOARD.md), a scru
 - `CODEX-VERFAST-2.md` was never written (the agent hit its usage limit before committing); the second VERFAST
   round is recorded in the board line 03:5x, commit `601b701b2` and CODEX-VERFAST-1.md. Nothing to fetch.
 - 12-05 archive (FULL-ARCH-1 notes, run summary, 95ed9599a patch): scanned for workspace paths, user paths, e-mails and gate tokens; 0 found, nothing redacted (counts in MANIFEST.tsv).
+- 12-05 evening archive (b4ea9748c patch, run summary): scanned for workspace paths, user paths, e-mails and gate tokens; 0 found, nothing redacted.

@@ -129,6 +129,9 @@ stability by read lease; aliases as access paths.
     7988/7988) at PARITY with COPY; B1 loses to COPY (37.8 ms); alias extra buffers not exercised (all fall back);
     focus slowdown traced to OWN_CPUS=auto and fixed. [Run summary](evidence/runs/FULL-ARCH-2026-12-05.md),
     [six-state ledger](research/07-arch-experiments/CODEX-FULL-ARCH-2.md)
+  - **12-05 evening**: twin + alias + 256 lists beat matched COPY on prep (-5 ms) but frame only -0.7 ms (card ~75% busy);
+    correctness arm (UNIFIED_BACK=0, LAZY_LAND=0) +3 ms; pace count shows no early tokens, face stretch seen anyway.
+    [Run summary](evidence/runs/FULL-ARCH-2026-12-05-evening.md), patch gpl/patches/b4ea9748c-full-arch-stack.patch
   - PB-23 (ring slot reuse before an L0 read): likely cause is that frame events are clock ticks so the title runs ahead
     (CODE; not measured for this title). Pacing, PresentX hold, epoch classes and a ring book were designed; the reuse
     count was not built because its hook would have been blind (false zero).
