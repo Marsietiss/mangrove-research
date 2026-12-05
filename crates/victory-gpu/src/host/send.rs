@@ -210,11 +210,21 @@ struct SectionRun {
     at: usize,
     source: arch1_section::Source,
     sample: Option<Vec<u8>>,
+    bytes: usize,
+    fallback: Option<u64>,
+    mirror_skipped: u64,
 }
 
 impl Copy {
     fn section(&self, at: usize) -> Option<&SectionRun> {
         self.sections.binary_search_by_key(&at, |run| run.at).ok().map(|i| &self.sections[i])
+    }
+
+    fn reserve_fallbacks(&mut self, next: &mut u64) {
+        for run in &mut self.sections {
+            run.fallback = Some(*next);
+            *next += (run.bytes as u64).next_multiple_of(16);
+        }
     }
 }
 
@@ -270,6 +280,7 @@ pub(super) struct PromptRun {
     pub(super) len: u64,
     pub(super) sample: Option<Vec<u8>>,
     section: bool,
+    mirror_skipped: u64,
     /// The section handle a section run reads (0 for a private run): the read
     /// lease's physical identity.
     handle: usize,
@@ -419,7 +430,23 @@ fn prompt_send(
                 .filter(|r| r.section && r.handle == handle)
                 .map(|r| (r.from, r.len, &mut r.sample))
                 .collect();
-            let id = crate::shadow::arch1_lease::acquire_runs(handle, &reads, Some(value), samples, &mut stage);
+            let id = if crate::shadow::dnm::on() {
+                let count = stage.iter().filter(|s| s.2.is_some()).count() as u64;
+                let id = crate::shadow::arch1_lease::acquire_runs(handle, &reads, Some(value), count, &mut []);
+                if !crate::shadow::arch1_lease::active(id) {
+                    crate::shadow::arch1_lease::abandon(id);
+                    let _ = crate::shadow::arch1_lease::take_outcome(id);
+                    for id in lease_ids {
+                        crate::shadow::arch1_lease::abandon(id);
+                        let _ = crate::shadow::arch1_lease::take_outcome(id);
+                    }
+                    return false;
+                }
+                crate::shadow::arch1_lease::stage_under(handle, &mut stage);
+                id
+            } else {
+                crate::shadow::arch1_lease::acquire_runs(handle, &reads, Some(value), samples, &mut stage)
+            };
             if id != 0 {
                 lease_ids.push(id);
             }
@@ -459,6 +486,9 @@ fn prompt_send(
     let mut section_sent = false;
     for run in runs.iter().filter(|run| run.section) {
         arch1_section::issued(run.len);
+        if run.mirror_skipped != 0 {
+            crate::shadow::dnm::add(crate::shadow::dnm::stat::DIRECT, run.mirror_skipped);
+        }
         section_sent = true;
     }
     // ExecuteCommandLists has already accepted the section reads. A failed
@@ -610,7 +640,13 @@ fn canary(device: &ID3D12Device, queue: &ID3D12CommandQueue, gear: &mut PromptGe
                     continue; // FAILED, counted whole above
                 }
                 compared += 1;
-                if !crate::shadow::arch1_lease::compare_judged(sample, dest) {
+                let agrees = crate::shadow::arch1_lease::compare_judged(sample, dest);
+                if runs[i].mirror_skipped != 0 {
+                    use crate::shadow::dnm::{add, stat};
+                    add(stat::DIRECT_JUDGED, 1);
+                    add(stat::DIRECT_MISMATCH, u64::from(!agrees));
+                }
+                if !agrees {
                     mismatched += 1;
                     if mismatched <= 4 {
                         tracing::warn!(at = runs[i].at, len = n, "ARCH1 SECTION judged canary divergence with no broken lease: a real bug");
@@ -800,10 +836,28 @@ fn split_moves(
         for (x, y, stale) in shadow.dnm_split(a, a + n) {
             let dst = data + to as usize + (x - a);
             if stale {
+                // Poison's positive control: the mirror there holds the
+                // pattern (poison mode only).
+                crate::shadow::dnm::note_stale_sent(shadow.card_data(), x, y);
                 title_moves.push((title + x, dst, y - x));
             } else {
                 moves.push((from + x, dst, y - x));
             }
+        }
+    }
+}
+
+/// A declined direct run has its own upload reservation. Fill only once,
+/// using title bytes for stale pieces and the normal mirror for the rest.
+pub(crate) fn fill_direct_fallback(shadow: &Shadow, at: usize, len: usize, upload: usize) {
+    for (from, to, stale) in shadow.dnm_split(at, at + len) {
+        let dest = (upload + from - at) as *mut u8;
+        if stale {
+            crate::host::copy_mapped(dest, (shadow.title_start() + from) as *const u8, to - from, false);
+        } else {
+            // SAFETY: the source is inside the live mirror and its distinct
+            // destination is inside this run's reserved upload span.
+            unsafe { std::ptr::copy_nonoverlapping(shadow.card_data().add(from), dest, to - from) };
         }
     }
 }
@@ -822,14 +876,17 @@ pub(crate) fn split_moves_for_test(
 
 /// DIRECT-NO-MIRROR-1 poison check (`VICTORY_DIRECT_NO_MIRROR=poison`): a
 /// send out of the mirror that carries the poison pattern sent a stale
-/// mirror byte. Off / on: nothing.
-fn poison_check(src: usize, dst: usize, len: usize) {
+/// mirror byte. The source (the mirror, cached PC memory) is looked at, not
+/// the upload memory it was copied to (write-combined: slow to read); the
+/// bytes are the same. Off / on: nothing.
+pub(crate) fn poison_check(src: usize, _dst: usize, len: usize) {
     use crate::shadow::dnm;
     if dnm::mode() != dnm::Mode::Poison {
         return;
     }
-    // SAFETY: the upload memory just written, `len` bytes.
-    let sent = unsafe { std::slice::from_raw_parts(dst as *const u8, len) };
+    // SAFETY: the mirror's run just copied from, `len` bytes (mapped while
+    // its copy lives: the submission holds it).
+    let sent = unsafe { std::slice::from_raw_parts(src as *const u8, len) };
     dnm::add(dnm::stat::POISON_LOOKED, len as u64);
     if dnm::carries_poison(src, sent) {
         dnm::add(dnm::stat::POISON_SENT, 1);
@@ -972,6 +1029,7 @@ pub(super) fn prepare<'a>(
     // places as offsets into the memory (made once its size is known).
     let mut laid: Vec<(usize, &[(usize, usize)], usize)> = Vec::new();
     let mut l0_total = 0u64;
+    let strict_b1 = crate::shadow::dnm::on();
     // The hold is taken BEFORE this loop's first gate look: a let-go that
     // marks a heap gone after the look but before the count below waits here.
     let mut l0_in_layout: Option<L0InLayout> = None;
@@ -985,47 +1043,41 @@ pub(super) fn prepare<'a>(
             }
         }
         let private = shadow.has_l0_dma();
-        let section = arch1_section::candidate(shadow);
+        let section = arch1_section::candidate(shadow) && (!strict_b1 || crate::shadow::arch1_lease::enabled());
         if private || section {
             l0_in_layout.get_or_insert_with(L0InLayout::new);
         }
         // `VICTORY_LOW_L0_DMA`: this copy's large runs may go straight from
         // the title's memory to the card's side (`Shadow::card_l0_dma_allows`).
         let mut sections = Vec::new();
-        // DIRECT-NO-MIRROR-1: an admitted run whose mirror is stale is read by
-        // the card alone (no CPU copy at all): counted.
-        let direct = |a: usize, b: usize| {
-            if shadow.dnm_any() {
-                crate::shadow::dnm::add(crate::shadow::dnm::stat::DIRECT, shadow.dnm_stale_bytes(a, b) as u64);
-            }
-            true
-        };
         let mut l0 = |a: usize, b: usize| {
-            if private && shadow.card_l0_dma_allows(a, b) {
-                return direct(a, b);
+            let mirror_skipped = shadow.dnm_stale_bytes(a, b) as u64;
+            if private && mirror_skipped == 0 && shadow.card_l0_dma_allows(a, b) {
+                return true;
             }
             if section && let Some(source) = arch1_section::admit(&host.device, shadow, a, b) {
                 let sample = arch1_section::should_sample().then(|| {
-                    // DIRECT-NO-MIRROR-1: a stale mirror is not what the CPU
-                    // path would send: title memory is (read now).
-                    if shadow.dnm_stale_bytes(a, b) > 0 {
-                        let mut title = vec![0u8; b - a];
-                        crate::host::copy_mapped(title.as_mut_ptr(), (shadow.title_start() + a) as *const u8, b - a, false);
-                        return title;
+                    if strict_b1 {
+                        // The lease will stage this sample after protecting
+                        // every view. The mirror can be stale by design.
+                        return Vec::new();
                     }
                     // This is the same staging span the memcpy job would use.
                     // SAFETY: the live card copy contains the admitted range.
                     unsafe { std::slice::from_raw_parts(shadow.card_data().add(a), b - a) }.to_vec()
                 });
-                sections.push(SectionRun { at: a, source, sample });
-                return direct(a, b);
+                sections.push(SectionRun { at: a, source, sample, bytes: b - a, fallback: None, mirror_skipped });
+                return true;
             }
-            !private && shadow.card_l0_dma_allows(a, b) && direct(a, b)
+            !private && mirror_skipped == 0 && shadow.card_l0_dma_allows(a, b)
         };
         if one_pass {
             let (mut copy, pieces) = laid_out_with(ranges, &mut at, l0);
             sections.sort_unstable_by_key(|run| run.at);
             copy.sections = sections;
+            if strict_b1 {
+                copy.reserve_fallbacks(&mut at);
+            }
             l0_total += copy.l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
             let from = shadow.card_data() as usize;
             laid.extend(pieces.into_iter().map(|(ranges, to)| (from, ranges, to)));
@@ -1048,8 +1100,12 @@ pub(super) fn prepare<'a>(
         }
         l0_total += l0_runs.iter().map(|r| r.1 as u64).sum::<u64>();
         sections.sort_unstable_by_key(|run| run.at);
-        copies.push(Copy { runs, l0_runs, sections, pairs: (at, words as u32) });
+        let mut copy = Copy { runs, l0_runs, sections, pairs: (at, words as u32) };
         at += (words as u64 * 8).next_multiple_of(16);
+        if strict_b1 {
+            copy.reserve_fallbacks(&mut at);
+        }
+        copies.push(copy);
     }
     if at == 0 && l0_total == 0 {
         return None;
@@ -1115,11 +1171,10 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, crate::shadow:
     let Prepared { own, moves, title_moves, began, .. } = prepared;
     if crate::shadow::dnm::mode() == crate::shadow::dnm::Mode::Poison {
         for &(src, dst, len) in &moves {
-            // SAFETY: as `copy_all`'s.
-            unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len) };
             poison_check(src, dst, len);
         }
-    } else if send_wide() {
+    }
+    if send_wide() {
         crate::shadow::copy_all_from(moves, WIDE_FROM);
     } else {
         crate::shadow::copy_all(moves);
@@ -1169,6 +1224,29 @@ impl Own {
             }
             vec![false; self.copies.len()]
         };
+        // The layout reserves upload space, but does not fill it unless
+        // an established read lease is missing at record time. Take each
+        // section's lease before the deferred list names the section pages.
+        let mut allowed_sections = std::collections::BTreeSet::new();
+        if crate::shadow::dnm::on() {
+            let mut spans = std::collections::BTreeMap::<usize, Vec<(u64, u64)>>::new();
+            for (copy, took) in self.copies.iter().zip(&took) {
+                if *took {
+                    continue;
+                }
+                for run in &copy.sections {
+                    spans.entry(run.source.handle()).or_default().push((run.source.offset, run.bytes as u64));
+                }
+            }
+            for (handle, reads) in spans {
+                let id = crate::shadow::arch1_lease::acquire_runs(handle, &reads, None, 0, &mut []);
+                if crate::shadow::arch1_lease::active(id) {
+                    allowed_sections.insert(handle);
+                } else {
+                    crate::shadow::arch1_lease::abandon(id);
+                }
+            }
+        }
         let (mut first, mut last) = (Vec::new(), Vec::new());
         // B1-LEASE: the section reads that stay in this deferred list, leased
         // until this submission's fence value (acquired after the loop).
@@ -1192,9 +1270,29 @@ impl Own {
                     // submission's flights finish (`l0_dma_let_go`).
                     if let Some(run) = copy.section(a) {
                         let source = run.source;
+                        if let Some(fallback) = run.fallback
+                            && !allowed_sections.contains(&source.handle())
+                        {
+                            fill_direct_fallback(shadow, a, n, self.memory.data + fallback as usize);
+                            unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &self.memory.buffer, fallback, n as u64) };
+                            use crate::shadow::dnm::{add, stat};
+                            add(stat::LEASE_FALLBACK, n as u64);
+                            if run.mirror_skipped != 0 {
+                                add(stat::SENT_TITLE, run.mirror_skipped);
+                                add(stat::SENT_TITLE_RUNS, 1);
+                            }
+                            STATS[0].fetch_add(n as u64, Ordering::Relaxed);
+                            STATS[1].fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        }
                         unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, &source.buffer(), source.offset, n as u64) };
                         arch1_section::issued(n as u64);
-                        deferred_sections.push((source.handle(), source.offset, n as u64));
+                        if run.mirror_skipped != 0 {
+                            crate::shadow::dnm::add(crate::shadow::dnm::stat::DIRECT, run.mirror_skipped);
+                        }
+                        if run.fallback.is_none() {
+                            deferred_sections.push((source.handle(), source.offset, n as u64));
+                        }
                     } else if let Some((l0, bias, off)) = &private {
                         let src = crate::shadow::l0_source_offset(*bias, *off, a);
                         unsafe { list.CopyBufferRegion(&shadow.buffer, a as u64, l0, src, n as u64) };
@@ -1295,11 +1393,11 @@ impl Own {
             }
             let before = runs.len();
             for &(a, n) in &copy.l0_runs {
-                let (src, from, sample, section, handle) = if let Some(run) = copy.section(a) {
-                    (run.source.buffer(), run.source.offset, run.sample.clone(), true, run.source.handle())
+                let (src, from, sample, section, handle, mirror_skipped) = if let Some(run) = copy.section(a) {
+                    (run.source.buffer(), run.source.offset, run.sample.clone(), true, run.source.handle(), run.mirror_skipped)
                 } else if let Some((l0, bias, off)) = &private {
                     (l0.clone(), crate::shadow::l0_source_offset(*bias, *off, a),
-                     canary.then(|| shadow.l0_prompt_sample(a, n)), false, 0)
+                     canary.then(|| shadow.l0_prompt_sample(a, n)), false, 0, 0)
                 } else {
                     // A partially recordable copy must use the deferred list.
                     runs.truncate(before);
@@ -1313,6 +1411,7 @@ impl Own {
                     len: n as u64,
                     sample,
                     section,
+                    mirror_skipped,
                     handle,
                 });
             }
@@ -1553,7 +1652,7 @@ mod tests {
             )
         };
         let mut gear = super::PromptGear { fence: fence.clone(), slots: Vec::new(), value: 0, event, readback: None };
-        let mut runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false, handle: 0 }];
+        let mut runs = [super::PromptRun { dest: dest.clone(), at: 0, src: src.clone(), from: 0, len: 4096, sample: None, section: false, mirror_skipped: 0, handle: 0 }];
         let counted = crate::shadow::L0_PROMPT_STATS[crate::shadow::prompt_stat::LISTS]
             .load(std::sync::atomic::Ordering::Relaxed);
         let before = gear.value;

@@ -4559,6 +4559,9 @@ pub(crate) fn split_send() -> bool {
         && !upcheck::on()
         && !flight::on()
         && !crate::tiles::wanted()
+        // If a no-mirror section lease is refused, its upload must still
+        // read the title bytes through this submission's normal ordering.
+        && !(crate::shadow::dnm::on() && crate::shadow::arch1_section::enabled())
 }
 
 /// How the thread that lands flights fetches card copies' pieces
@@ -7725,7 +7728,10 @@ mod panel;
 pub(crate) mod place;
 mod send;
 #[cfg(test)]
-pub(crate) use send::split_moves_for_test as send_split_moves_for_test;
+pub(crate) use send::{
+    fill_direct_fallback as send_direct_fallback_for_test, poison_check as send_poison_check_for_test,
+    split_moves_for_test as send_split_moves_for_test,
+};
 pub(crate) use send::{goes_as_words, words_under};
 
 /// `VICTORY_L0_PROMPT`: the newest prompt list's fence value

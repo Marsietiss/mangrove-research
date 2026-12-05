@@ -7282,12 +7282,7 @@ impl Shadow {
                 let (from, to) = self.inside(address, len);
                 let lo = ((start + from) / PIECE * PIECE).max(start) - start;
                 let hi = ((start + to).next_multiple_of(PIECE) - start).min(self.len as usize);
-                drop(pending);
                 self.dnm_fill(lo, hi, dnm::Why::Declare, true);
-                pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-                if pending.contains(&range) {
-                    return;
-                }
             }
             pending.push(range);
             self.has_pending.store(true, Ordering::Release);
@@ -8873,7 +8868,7 @@ impl Shadow {
         let started = std::time::Instant::now();
         // DIRECT-NO-MIRROR-1: the whole copy of unwatched memory is skipped as
         // the watched one's is (off: `None`, the copy as before).
-        if self.dnm_skip(from, to).is_none() {
+        if self.dnm_skip(from, to, false).is_none() {
             self.copy(from, to);
         }
         #[cfg(feature = "diagnostics")]
@@ -9174,7 +9169,9 @@ impl Shadow {
         // Runs of pages noted, and not noted (any more).
         let (runs, walked) = if free {
             let Some(runs) = self.landings.take_free(from, to, first) else {
-                self.copy(from, to);
+                if self.dnm_skip(from, to, false).is_none() {
+                    self.copy(from, to);
+                }
                 looked(0);
                 return to - from;
             };
@@ -9185,8 +9182,13 @@ impl Shadow {
         TITLE.with_borrow_mut(|title| {
             for (from, to, noted) in runs {
                 if !noted {
-                    self.copy(from, to);
+                    if self.dnm_skip(from, to, false).is_none() {
+                        self.copy(from, to);
+                    }
                     continue;
+                }
+                if self.dnm_any() {
+                    self.dnm_fill(from - start, to - start, dnm::Why::Take, true);
                 }
                 title.resize(to - from, 0);
                 // (Pages that are not there read as zeros.)
@@ -9248,7 +9250,7 @@ impl Shadow {
         }
         // DIRECT-NO-MIRROR-1: no title -> mirror copy (the send reads title
         // memory). Off: `None` at once.
-        if let Some(bytes) = self.dnm_skip(from, to) {
+        if let Some(bytes) = self.dnm_skip(from, to, known) {
             return bytes;
         }
         // DNM: a refresh that compares title memory with the mirror (the word
@@ -9259,8 +9261,7 @@ impl Shadow {
             let diff = self.changes_only.load(Ordering::Relaxed)
                 || send_changed()
                 || self.ub_left.load(Ordering::Relaxed) && crate::perf::UNIFIED_KEEP_STORES.on();
-            let echo = known && self.landing.load(Ordering::Acquire) && land_echo() && !crate::host::upcheck::on();
-            if diff || echo {
+            if diff {
                 let start = self.start as usize;
                 self.dnm_fill(from.saturating_sub(start), to.saturating_sub(start), dnm::Why::Take, true);
             }
@@ -9779,7 +9780,7 @@ impl Shadow {
     /// a reader of the mirror refreshes it first ([`Shadow::dnm_fill`]).
     /// `None`: the copy is to be made (switch off, or a copy whose refresh
     /// diffs against the mirror or whose mirror may hold the truth).
-    fn dnm_skip(&self, from: usize, to: usize) -> Option<usize> {
+    fn dnm_skip(&self, from: usize, to: usize, known: bool) -> Option<usize> {
         if !dnm::on() {
             return None;
         }
@@ -9791,7 +9792,7 @@ impl Shadow {
         }
         let n = (to - from) as u64;
         if self.card.is_none() || self.place.is_some() {
-            dnm::add(dnm::stat::KEPT_NOT_CARD, n);
+            dnm::kept(dnm::stat::KEPT_NOT_CARD, n);
             return None;
         }
         // The refresh compares title memory with the mirror (word runs, the
@@ -9799,18 +9800,40 @@ impl Shadow {
         if self.changes_only.load(Ordering::Relaxed)
             || send_changed()
             || self.ub_left.load(Ordering::Relaxed) && crate::perf::UNIFIED_KEEP_STORES.on()
+            || known && self.landing.load(Ordering::Acquire) && land_echo() && !crate::host::upcheck::on()
         {
-            dnm::add(dnm::stat::KEPT_DIFF, n);
+            dnm::kept(dnm::stat::KEPT_DIFF, n);
             return None;
         }
         // `crate::lazy`: pages ahead hold the truth in the mirror.
         if self.lazy.load(Ordering::Acquire) >= 2 {
-            dnm::add(dnm::stat::KEPT_LAZY, n);
+            dnm::kept(dnm::stat::KEPT_LAZY, n);
             return None;
         }
-        // ARCH-2 / its epoch snapshots serve the copy from their own bytes.
-        if crate::arch2::on() || crate::watch::epoch::current().is_some() {
-            dnm::add(dnm::stat::KEPT_EPOCH, n);
+        // ARCH-2's backing path consumes a physical generation only after
+        // taking its bytes, and its canary checks the materialized mirror.
+        // Keep those reads and epoch snapshots intact. Ordinary ranges in
+        // the same submission can still omit their mirror copy.
+        if crate::watch::epoch::current().is_some()
+            || crate::arch2::on()
+                && (crate::arch2::canary_rate() != 0 || crate::inplace::has_shared_block(from / PAGE, to.div_ceil(PAGE)))
+        {
+            dnm::kept(dnm::stat::KEPT_EPOCH, n);
+            return None;
+        }
+        // An overlapping card copy of the twinned graphics heap still
+        // needs its own mirror path. The rest of the address space does not.
+        if crate::heap_twin::touches_heap(from, to - from) {
+            dnm::kept(dnm::stat::KEPT_TWIN, n);
+            return None;
+        }
+        // Landings compare at piece granularity. Even a refresh beside a
+        // declared write must leave the baseline defined for that piece.
+        let piece_start = from / PIECE * PIECE;
+        let piece_end = to.next_multiple_of(PIECE);
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.iter().any(|&(a, b)| a < piece_end && piece_start < b) {
+            dnm::kept(dnm::stat::KEPT_WRITER, n);
             return None;
         }
         // `copy_now`'s bookkeeping, without the bytes.
@@ -9820,12 +9843,15 @@ impl Shadow {
         if dnm::mode() == dnm::Mode::Poison {
             // SAFETY: inside the mapping (cut to the buffer above); the
             // refresh's parts lie apart, as for the copy it replaces.
-            unsafe { std::ptr::write_bytes(self.data.add(from - start), dnm::POISON, to - from) };
-            dnm::add(dnm::stat::POISONED, n);
+            // Only the page heads (what the check looks at): cheap enough to
+            // stay armed in a timed run.
+            let written = unsafe { dnm::poison_heads(self.data, from - start, to - start) };
+            dnm::add(dnm::stat::POISONED, written);
         }
         self.mirror_stale.add(from - start, to - start);
         self.changed(from - start, to - start);
         self.card_changed(from - start, to - start);
+        drop(pending);
         dnm::add(dnm::stat::SKIPPED, n);
         dnm::add(dnm::stat::SKIPPED_RUNS, 1);
         Some(to - from)
@@ -9837,13 +9863,10 @@ impl Shadow {
     /// (the reader needs mirror == card and the card may hold other bytes);
     /// else the caller sends them from the mirror now. Returns the bytes.
     pub(crate) fn dnm_fill(&self, from: usize, to: usize, why: dnm::Why, resend: bool) -> usize {
-        let taken = self.mirror_stale.take(from, to.min(self.len as usize));
-        if taken.is_empty() {
-            return 0;
-        }
         let start = self.start as usize;
         let mut bytes = 0usize;
-        for (a, b) in taken {
+        let mut sent = Vec::new();
+        self.mirror_stale.materialize(from, to.min(self.len as usize), |a, b| {
             let runs: Vec<(usize, usize)> = match self.lazy_runs(start + a, start + b) {
                 Some(runs) => runs.into_iter().map(|(x, y)| (x - start, y - start)).collect(),
                 None => vec![(a, b)],
@@ -9852,10 +9875,10 @@ impl Shadow {
                 if x >= y {
                     continue;
                 }
-                if dnm::mode() == dnm::Mode::Poison && y - x >= 16 {
+                if dnm::mode() == dnm::Mode::Poison && dnm::holds_head(x, y) {
                     // SAFETY: inside the mapping (offsets in the copy).
-                    let head = unsafe { std::slice::from_raw_parts(self.data.add(x).cast_const(), 16) };
-                    if head.iter().all(|&v| v == dnm::POISON) {
+                    let piece = unsafe { std::slice::from_raw_parts(self.data.add(x).cast_const(), y - x) };
+                    if dnm::carries_poison(x, piece) {
                         dnm::add(dnm::stat::POISON_SEEN, 1);
                     }
                 }
@@ -9863,11 +9886,16 @@ impl Shadow {
                 crate::host::copy_mapped(unsafe { self.data.add(x) }, (start + x) as *const u8, y - x, false);
                 bytes += y - x;
                 if resend {
-                    self.card_changed(x, y);
+                    sent.push((x, y));
                 }
             }
+        });
+        if !sent.is_empty() {
+            self.card_changed_runs(sent.into_iter());
         }
-        dnm::add(why.slot(), bytes as u64);
+        if bytes != 0 {
+            dnm::add(why.slot(), bytes as u64);
+        }
         bytes
     }
 
@@ -9876,11 +9904,11 @@ impl Shadow {
     /// the title's bytes are kept). Counted: a declared range was filled at
     /// its declaration, so this must stay 0.
     pub(crate) fn dnm_adopt(&self, at: usize, card: &[u8]) {
-        for (a, b) in self.mirror_stale.take(at, at + card.len()) {
+        self.mirror_stale.materialize(at, at + card.len(), |a, b| {
             // SAFETY: inside the mapping (the landing checked its piece).
             unsafe { std::ptr::copy_nonoverlapping(card.as_ptr().add(a - at), self.data.add(a), b - a) };
             dnm::add(dnm::stat::LANDING_STALE, (b - a) as u64);
-        }
+        });
     }
 
     /// DNM: offsets `[from, to)` cut at the mirror's stale edges.

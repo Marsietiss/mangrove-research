@@ -18,7 +18,7 @@
 //! the write-watch ask that cleared `b`'s record. The dirty record is never
 //! lost: the stale mark and the card's dirty push are made in the call that
 //! consumed the record, before either is visible to a send. Every reader of
-//! mirror bytes takes [`Stale::take`] first and refreshes the mirror from
+//! mirror bytes calls [`Stale::materialize`] first and refreshes the mirror from
 //! title memory (`fill`), re-sending it where the reader needs mirror ==
 //! card (a diff, an echo compare, a declared shader write's baseline).
 //!
@@ -35,7 +35,7 @@ use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-victory_core::launch_var!("VICTORY_DIRECT_NO_MIRROR", "", "DIRECT-NO-MIRROR-1 (research): 1 = a refresh of a plain-copy card copy does not copy title memory into its CPU-side mirror; the range is marked stale and the send reads it from title memory (GPU-direct runs: no CPU copy; other runs: title -> upload, one CPU copy instead of two). Readers of mirror bytes refresh it first. poison = the same plus a check: skipped mirror bytes are overwritten with a pattern, and a send of mirror bytes that carries it is counted (must stay 0). Off by VICTORY_SEND_OWN=0, VICTORY_UPCOPY_CHECK=1 or VICTORY_HEAP_TWIN. Unset/0 = off");
+victory_core::launch_var!("VICTORY_DIRECT_NO_MIRROR", "", "DIRECT-NO-MIRROR-1 (research): 1 = a refresh of a plain-copy card copy does not copy title memory into its CPU-side mirror; the range is marked stale and the send reads it from title memory (GPU-direct runs: no CPU copy; other runs: title -> upload, one CPU copy instead of two). Readers of mirror bytes refresh it first. poison = the same plus a check: skipped mirror bytes are overwritten with a pattern, and a send of mirror bytes that carries it is counted (must stay 0). Off by VICTORY_SEND_OWN=0 or VICTORY_UPCOPY_CHECK=1. Unset/0 = off");
 
 /// The pattern poison mode writes over a skipped range of the mirror.
 pub(crate) const POISON: u8 = 0xdb;
@@ -47,13 +47,13 @@ pub(crate) enum Mode {
     Poison,
 }
 
-pub(crate) fn parse(value: Option<&str>, own_off: bool, upcheck: bool, twin: bool) -> Mode {
+pub(crate) fn parse(value: Option<&str>, own_off: bool, upcheck: bool) -> Mode {
     let mode = match value.map(str::trim) {
         Some("1") => Mode::On,
         Some("poison") => Mode::Poison,
         _ => Mode::Off,
     };
-    if own_off || upcheck || twin { Mode::Off } else { mode }
+    if own_off || upcheck { Mode::Off } else { mode }
 }
 
 #[cfg(test)]
@@ -74,12 +74,10 @@ pub(crate) fn mode() -> Mode {
     static MODE: OnceLock<Mode> = OnceLock::new();
     *MODE.get_or_init(|| {
         let env = |name: &str| std::env::var(name).ok();
-        let twin = env("VICTORY_HEAP_TWIN").is_some_and(|v| !v.trim().is_empty() && v.trim() != "0");
         parse(
             env("VICTORY_DIRECT_NO_MIRROR").as_deref(),
             env("VICTORY_SEND_OWN").is_some_and(|v| v.trim() == "0"),
             env("VICTORY_UPCOPY_CHECK").is_some_and(|v| v.trim() == "1"),
-            twin,
         )
     })
 }
@@ -121,16 +119,19 @@ impl Stale {
         self.any.store(!ranges.is_empty(), std::sync::atomic::Ordering::Release);
     }
 
-    /// Takes (removes and returns) the stale parts of `[from, to)`. The
-    /// caller makes the mirror defined there.
-    pub(crate) fn take(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
+    /// Defines the stale bytes and then publishes them as fresh. A sender
+    /// splitting the same range waits until the mirror bytes are ready.
+    pub(crate) fn materialize(&self, from: usize, to: usize, mut fill: impl FnMut(usize, usize)) {
         if !self.any() || from >= to {
-            return Vec::new();
+            return;
         }
         let mut ranges = self.ranges.lock().unwrap_or_else(|e| e.into_inner());
-        let taken = take_range(&mut ranges, from, to);
+        let first = ranges.partition_point(|r| r.1 <= from);
+        for &(a, b) in ranges[first..].iter().take_while(|r| r.0 < to) {
+            fill(a.max(from), b.min(to));
+        }
+        take_range(&mut ranges, from, to);
         self.any.store(!ranges.is_empty(), std::sync::atomic::Ordering::Release);
-        taken
     }
 
     /// `[from, to)` cut at the stale edges: (from, to, stale), in order.
@@ -244,7 +245,74 @@ pub(crate) mod stat {
     pub(crate) const POISON_LOOKED: usize = 19;
     /// Readers that could not tell (title-wrote test, replan count) on stale bytes.
     pub(crate) const UNTOLD: usize = 20;
-    pub(crate) const COUNT: usize = 21;
+    /// Refresh bytes whose landing piece still has a declared GPU writer.
+    pub(crate) const KEPT_WRITER: usize = 21;
+    pub(crate) const KEPT_TWIN: usize = 22;
+    /// Direct section runs bounced to a CPU upload when their lease failed.
+    pub(crate) const LEASE_FALLBACK: usize = 23;
+    /// Judged section canaries for actual direct sends with stale mirrors.
+    pub(crate) const DIRECT_JUDGED: usize = 24;
+    pub(crate) const DIRECT_MISMATCH: usize = 25;
+    /// Runs (calls) behind the `KEPT_*` bytes, in [`KEPT`]'s order.
+    pub(crate) const KEPT_DIFF_RUNS: usize = 26;
+    pub(crate) const KEPT_LAZY_RUNS: usize = 27;
+    pub(crate) const KEPT_EPOCH_RUNS: usize = 28;
+    pub(crate) const KEPT_NOT_CARD_RUNS: usize = 29;
+    pub(crate) const KEPT_WRITER_RUNS: usize = 30;
+    pub(crate) const KEPT_TWIN_RUNS: usize = 31;
+    /// Poison's positive control at the send: stale pieces holding a whole
+    /// page head looked at in the mirror, and those whose head carried the
+    /// pattern (poison mode writes it at every page head of a skipped range,
+    /// so both are equal while the observer works).
+    pub(crate) const POISON_STALE_LOOKED: usize = 32;
+    pub(crate) const POISON_STALE_SEEN: usize = 33;
+    pub(crate) const COUNT: usize = 34;
+
+    /// (bytes, runs) slots of each reason a skip was refused, in the order
+    /// the count line names them.
+    pub(crate) const KEPT: [(usize, usize); 6] = [
+        (KEPT_DIFF, KEPT_DIFF_RUNS),
+        (KEPT_LAZY, KEPT_LAZY_RUNS),
+        (KEPT_EPOCH, KEPT_EPOCH_RUNS),
+        (KEPT_NOT_CARD, KEPT_NOT_CARD_RUNS),
+        (KEPT_WRITER, KEPT_WRITER_RUNS),
+        (KEPT_TWIN, KEPT_TWIN_RUNS),
+    ];
+}
+
+/// A skip refused for reason `bytes` (a `stat::KEPT_*` bytes slot): `n`
+/// bytes in one run.
+pub(crate) fn kept(bytes: usize, n: u64) {
+    add(bytes, n);
+    if let Some(&(_, runs)) = stat::KEPT.iter().find(|k| k.0 == bytes) {
+        add(runs, 1);
+    }
+}
+
+/// Poison mode: the pattern written at each 4 KiB page head (16 bytes, at
+/// offsets in the copy that are multiples of 4096) inside `[from, to)` of
+/// the mirror at `data`. Only the heads: [`carries_poison`] looks only
+/// there, and 16 bytes a page cost a 256th of the copy they stand for, so
+/// the check can stay armed in a timed run. Returns the bytes written.
+///
+/// # Safety
+/// `data + [from, to)` is inside the mirror's mapping.
+pub(crate) unsafe fn poison_heads(data: *mut u8, from: usize, to: usize) -> u64 {
+    const HEAD: usize = 16;
+    let mut at = from.next_multiple_of(4096);
+    let mut n = 0u64;
+    while at + HEAD <= to {
+        // SAFETY: inside the caller's range.
+        unsafe { std::ptr::write_bytes(data.add(at), POISON, HEAD) };
+        n += HEAD as u64;
+        at += 4096;
+    }
+    n
+}
+
+/// Whether `[from, to)` (offsets in the copy) holds a whole page head.
+pub(crate) fn holds_head(from: usize, to: usize) -> bool {
+    from.next_multiple_of(4096) + 16 <= to
 }
 
 pub(crate) static STATS: [AtomicU64; stat::COUNT] = [const { AtomicU64::new(0) }; stat::COUNT];
@@ -296,6 +364,36 @@ pub(crate) fn carries_poison(at: usize, bytes: &[u8]) -> bool {
     false
 }
 
+/// The poison check's verdict from its positive control: of the stale pieces
+/// sent (with a whole page head), `looked`, those whose mirror head held the
+/// pattern, `seen`. Zero looked is no observation, never a pass. Pure.
+pub(crate) fn control(looked: u64, seen: u64) -> &'static str {
+    if looked == 0 {
+        "NOT EXERCISED (no stale piece with a page head was sent: no observation)"
+    } else if seen == looked {
+        "PASS (every stale piece sent held the pattern in the mirror: the observer is armed)"
+    } else {
+        "BROKEN (a stale piece's mirror lost the pattern without being defined, or poison is not written)"
+    }
+}
+
+/// Poison mode, at the send of a stale piece `[from, to)` (offsets in the
+/// copy) out of title memory: whether the mirror at `data` holds the pattern
+/// at the piece's first page head (the positive control). Off / on: nothing.
+pub(crate) fn note_stale_sent(data: *const u8, from: usize, to: usize) {
+    if mode() != Mode::Poison || !holds_head(from, to) {
+        return;
+    }
+    let head = from.next_multiple_of(4096);
+    // SAFETY: the caller's piece lies in the mirror's mapping and holds 16
+    // bytes from `head` (`holds_head`).
+    let bytes = unsafe { std::slice::from_raw_parts(data.add(head), 16) };
+    add(stat::POISON_STALE_LOOKED, 1);
+    if bytes.iter().all(|&b| b == POISON) {
+        add(stat::POISON_STALE_SEEN, 1);
+    }
+}
+
 /// The once-a-second line (always printed with the switch on).
 pub(crate) fn say(frames: f64) {
     if !on() {
@@ -319,7 +417,10 @@ pub(crate) fn say(frames: f64) {
     ];
     let filled: f64 = fills.iter().sum();
     let landing = STATS[stat::LANDING_STALE].swap(0, Relaxed);
-    let kept = [mb(stat::KEPT_DIFF), mb(stat::KEPT_LAZY), mb(stat::KEPT_EPOCH), mb(stat::KEPT_NOT_CARD)];
+    let kept: Vec<(f64, f64)> = stat::KEPT.iter().map(|&(b, r)| (mb(b), n(r))).collect();
+    let lease_fallback = mb(stat::LEASE_FALLBACK);
+    let judged = STATS[stat::DIRECT_JUDGED].swap(0, Relaxed);
+    let mismatched = STATS[stat::DIRECT_MISMATCH].swap(0, Relaxed);
     let untold = STATS[stat::UNTOLD].swap(0, Relaxed);
     let observer = if looked == 0 { "NOT EXERCISED (the skip site was never reached: no observation)" } else { "reached" };
     tracing::info!(
@@ -327,23 +428,32 @@ pub(crate) fn say(frames: f64) {
          not made {skipped:.2} MB in {skipped_runs:.0} runs, minus mirror refreshed later on demand {filled:.2} MB); \
          the stale bytes went title->upload {sent_title:.2} MB in {sent_title_runs:.0} runs (one CPU copy instead of two) \
          and GPU-direct {direct:.2} MB (no CPU copy); on demand by consumer MB [declare {:.2}, pairs {:.2}, diff/echo take \
-         {:.2}, no own upload {:.2}, other {:.2}]; copies that had to copy anyway MB [diff mode {:.2}, lazy {:.2}, epoch/arch2 \
-         {:.2}, not a card copy {:.2}]; landings that met a stale mirror {landing} (must be 0); readers that could not tell \
-         {untold}; skip site {observer}, {looked} looks since the last line",
+         {:.2}, no own upload {:.2}, other {:.2}]; refreshes forced to copy title->mirror by reason, MB in runs [mirror diffed \
+         (diff mode / landing echo) {:.2} in {:.0}, lazy {:.2} in {:.0}, epoch/arch2 {:.2} in {:.0}, not a two-copy card copy \
+         (the mirror is what the card reads) {:.2} in {:.0}, pending GPU writer in the piece {:.2} in {:.0}, heap twin {:.2} in \
+         {:.0}]; B1 lease fallback {lease_fallback:.2} MB/frame; \
+         B1 direct canary {judged} judged, {mismatched} mismatched (zero judged is no observation); stale mirror bytes met by landings {landing} (must be 0); \
+         readers that could not tell {untold}; skip site {observer}, {looked} looks since the last line",
         mode(),
         skipped - filled,
         fills[0], fills[1], fills[2], fills[3], fills[4],
-        kept[0], kept[1], kept[2], kept[3],
+        kept[0].0, kept[0].1, kept[1].0, kept[1].1, kept[2].0, kept[2].1,
+        kept[3].0, kept[3].1, kept[4].0, kept[4].1, kept[5].0, kept[5].1,
     );
     if mode() == Mode::Poison {
         let poisoned = mb(stat::POISONED);
         let seen = STATS[stat::POISON_SEEN].swap(0, Relaxed);
         let sent = STATS[stat::POISON_SENT].swap(0, Relaxed);
         let looked = mb(stat::POISON_LOOKED);
+        let stale_looked = STATS[stat::POISON_STALE_LOOKED].swap(0, Relaxed);
+        let stale_seen = STATS[stat::POISON_STALE_SEEN].swap(0, Relaxed);
+        let control = control(stale_looked, stale_seen);
         tracing::info!(
-            "DIRECT-NO-MIRROR poison check: {poisoned:.2} MB/frame of skipped mirror poisoned; mirror-sourced sends looked at \
-             {looked:.2} MB/frame, {sent} carried poison (a stale mirror byte sent: must be 0); positive control: {seen} fills \
-             found the poison before refreshing (0 with poisoned > 0 and fills > 0 = the observer is broken)",
+            "DIRECT-NO-MIRROR poison check (page heads, 16 B per 4 KiB): {poisoned:.3} MB/frame of pattern written over skipped \
+             mirror; mirror-sourced sends looked at {looked:.2} MB/frame, {sent} carried the pattern (a stale mirror byte sent: \
+             must be 0, and that 0 counts only with the control PASS); positive control at the send: {stale_seen} of \
+             {stale_looked} stale pieces held the pattern in the mirror = {control}; {seen} fills found the pattern before \
+             refreshing",
         );
     }
 }
@@ -354,14 +464,13 @@ mod tests {
 
     #[test]
     fn the_switch_parses_and_is_refused_where_the_mirror_is_read_by_the_card() {
-        assert_eq!(parse(None, false, false, false), Mode::Off);
-        assert_eq!(parse(Some("0"), false, false, false), Mode::Off);
-        assert_eq!(parse(Some("1"), false, false, false), Mode::On);
-        assert_eq!(parse(Some("poison"), false, false, false), Mode::Poison);
+        assert_eq!(parse(None, false, false), Mode::Off);
+        assert_eq!(parse(Some("0"), false, false), Mode::Off);
+        assert_eq!(parse(Some("1"), false, false), Mode::On);
+        assert_eq!(parse(Some("poison"), false, false), Mode::Poison);
         // The GPU copies from the staging (mirror) without our own upload.
-        assert_eq!(parse(Some("1"), true, false, false), Mode::Off);
-        assert_eq!(parse(Some("1"), false, true, false), Mode::Off);
-        assert_eq!(parse(Some("1"), false, false, true), Mode::Off);
+        assert_eq!(parse(Some("1"), true, false), Mode::Off);
+        assert_eq!(parse(Some("1"), false, true), Mode::Off);
     }
 
     #[test]
@@ -378,7 +487,9 @@ mod tests {
             [(50, 100, false), (100, 250, true), (250, 300, false), (300, 350, true)]
         );
         // MUST FAIL if a take forgets the part it did not cover.
-        assert_eq!(s.take(150, 320), [(150, 250), (300, 320)]);
+        let mut filled = Vec::new();
+        s.materialize(150, 320, |a, b| filled.push((a, b)));
+        assert_eq!(filled, [(150, 250), (300, 320)]);
         assert_eq!(s.snapshot(), [(100, 150), (320, 400)]);
         s.clear(0, 1000);
         assert!(!s.any() && s.snapshot().is_empty());
@@ -511,6 +622,22 @@ mod shadow_tests {
         assert_eq!(upload[5000 - 4096], 9, "MUST FAIL if a stale run is sent out of the mirror");
     }
 
+    #[test]
+    fn a_declined_b1_read_fills_upload_without_materializing_the_mirror() {
+        let rig = Rig::new();
+        let _on = with(Mode::On);
+        rig.title_bytes()[4000] = 3;
+        rig.title_bytes()[5000] = 9;
+        rig.refresh(4096, 8192, false);
+
+        let mut upload = vec![0u8; 8192];
+        crate::host::send_direct_fallback_for_test(&rig.copy, 0, upload.len(), upload.as_mut_ptr() as usize);
+        assert_eq!(upload[4000], 1, "fresh parts follow the original mirror path");
+        assert_eq!(upload[5000], 9, "the stale part goes straight from title memory");
+        assert_eq!(rig.mirror()[5000], 1);
+        assert!(rig.copy.mirror_stale.overlaps(4096, 8192));
+    }
+
     /// Readers that need mirror == card fill it first and send it again:
     /// a declared shader write (the landing's baseline, LD-A1) and a diff
     /// refresh (an A->B->A store). MUST FAIL if `writing` or `take_now`
@@ -544,6 +671,32 @@ mod shadow_tests {
         assert_eq!(rig.mirror()[6000], 1);
     }
 
+    #[test]
+    fn a_refresh_preserves_the_mirror_beside_a_pending_writer() {
+        let rig = Rig::new();
+        let _on = with(Mode::On);
+        rig.copy.writing(rig.title + 5000, 16);
+        rig.title_bytes()[9000] = 9;
+        rig.refresh(8192, 12288, false);
+
+        assert_eq!(rig.mirror()[9000], 9, "the landing piece needs a defined mirror");
+        assert!(!rig.copy.dnm_any());
+        assert_eq!(rig.dirty(), [(8192, 12288)]);
+    }
+
+    #[test]
+    fn an_echo_refresh_keeps_the_landing_comparison_on_the_noted_page() {
+        let rig = Rig::new();
+        let _on = with(Mode::On);
+        assert!(crate::shadow::land_echo(), "positive control: echo checks are enabled");
+        rig.copy.note_landing(4096, 8192);
+        rig.title_bytes()[9000] = 9;
+        rig.refresh(4096, 12288, true);
+
+        assert_eq!(rig.copy.mirror_stale.snapshot(), [(8192, 12288)]);
+        assert_eq!(rig.dirty(), [(8192, 12288)], "the unchanged landed page must not be sent again");
+    }
+
     /// A landing compares the card's bytes with the mirror to find what
     /// shaders wrote; against a stale mirror it would take the title's own
     /// newer store for a shader write and put the card's older byte over it.
@@ -565,18 +718,69 @@ mod shadow_tests {
         assert!(!rig.copy.dnm_any());
     }
 
-    /// Poison mode's observer: the skip poisons, a fill sees the poison
-    /// (the positive control), and a send out of a poisoned mirror is seen.
+    /// Poison mode's observer: the skip poisons the page heads only, a fill
+    /// sees the poison (the positive control), and a fill defines the bytes.
     #[test]
     fn poison_mode_poisons_the_skip_and_its_fill_sees_it() {
         let rig = Rig::new();
         let _on = with(Mode::Poison);
         let seen = STATS[stat::POISON_SEEN].load(Relaxed);
-        rig.refresh(4096, 8192, false);
-        assert!(rig.mirror()[4096..8192].iter().all(|&b| b == POISON));
-        assert!(carries_poison(rig.data + 4096, &rig.mirror()[4096..8192]), "a send out of it would be seen");
+        rig.refresh(4096, 12288, false);
+        assert!(rig.mirror()[4096..4112].iter().all(|&b| b == POISON));
+        assert!(rig.mirror()[8192..8208].iter().all(|&b| b == POISON));
+        assert_eq!(rig.mirror()[4112], 1, "only the heads are written (the cost stays a 256th of the copy)");
+        assert!(carries_poison(rig.data + 4096, &rig.mirror()[4096..12288]), "a send out of it would be seen");
         rig.copy.dnm_fill(0, LEN, Why::Other, false);
         assert!(STATS[stat::POISON_SEEN].load(Relaxed) > seen, "the fill saw the poison");
-        assert!(rig.mirror()[4096..8192].iter().all(|&b| b == 1));
+        assert!(rig.mirror()[4096..12288].iter().all(|&b| b == 1));
+    }
+
+    /// The runtime check of the danger the brief names (a write-watch record
+    /// consumed, the copy skipped, the mirror then taken as defined): at the
+    /// send, every stale piece's mirror holds the pattern (the positive
+    /// control, which a zero would not show), and a stale range whose mark is
+    /// lost is sent out of the mirror with the pattern in it and counted.
+    /// MUST FAIL if `note_stale_sent` or `poison_check` is not wired, or if
+    /// the skip does not poison.
+    #[test]
+    fn the_send_sees_poison_where_stale_and_counts_a_lost_stale_mark() {
+        let rig = Rig::new();
+        let _on = with(Mode::Poison);
+        let at = |i: usize| STATS[i].load(Relaxed);
+        let (looked, seen, sent) = (at(stat::POISON_STALE_LOOKED), at(stat::POISON_STALE_SEEN), at(stat::POISON_SENT));
+        rig.refresh(4096, 12288, false);
+        let _ = rig.dirty();
+        let send = |rig: &Rig| {
+            let mut upload = vec![0u8; 8192];
+            let (mut moves, mut title_moves) = (Vec::new(), Vec::new());
+            crate::host::send_split_moves_for_test(&rig.copy, &[(4096, 0, 8192)], upload.as_mut_ptr() as usize, &mut moves, &mut title_moves);
+            for &(src, dst, n) in &moves {
+                crate::host::send_poison_check_for_test(src, dst, n);
+            }
+            (moves.len(), title_moves.len())
+        };
+        assert_eq!(send(&rig), (0, 1), "the stale range goes out of title memory");
+        assert_eq!(at(stat::POISON_STALE_LOOKED) - looked, 1);
+        assert_eq!(at(stat::POISON_STALE_SEEN) - seen, 1, "positive control: the stale mirror holds the pattern");
+        assert!(control(1, 1).starts_with("PASS"));
+        assert_eq!(at(stat::POISON_SENT), sent, "nothing stale went out of the mirror");
+        // The hazard: the stale mark lost while the mirror was never defined.
+        rig.copy.mirror_stale.clear(0, LEN);
+        assert_eq!(send(&rig), (1, 0));
+        assert!(at(stat::POISON_SENT) > sent, "MUST FAIL if a send of undefined mirror bytes is not seen");
+    }
+
+    #[test]
+    fn page_heads_and_the_control_verdict() {
+        let mut bytes = vec![0u8; 3 * 4096];
+        // SAFETY: the test's own buffer.
+        let written = unsafe { poison_heads(bytes.as_mut_ptr(), 100, 8300) };
+        assert_eq!(written, 32);
+        assert!(bytes[4096..4112].iter().all(|&b| b == POISON) && bytes[8192..8208].iter().all(|&b| b == POISON));
+        assert_eq!(bytes.iter().filter(|&&b| b == POISON).count(), 32, "nothing outside the heads");
+        assert!(!holds_head(100, 4111) && holds_head(100, 4112) && holds_head(0, 16));
+        assert!(control(0, 0).starts_with("NOT EXERCISED"), "zero looked is no observation, never a pass");
+        assert!(control(4, 4).starts_with("PASS"));
+        assert!(control(4, 3).starts_with("BROKEN"));
     }
 }

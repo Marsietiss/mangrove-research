@@ -476,6 +476,12 @@ pub(crate) fn acquire_runs(
     id
 }
 
+/// A lease ID also identifies a failed acquisition for diagnostic outcomes.
+/// Only an installed, unbroken lease authorizes a new GPU read.
+pub(crate) fn active(id: u64) -> bool {
+    id != 0 && table().leases.get(&id).is_some_and(|lease| !lease.tainted)
+}
+
 /// [`acquire`], THEN (with the lease held) stage every judged canary sample of
 /// the submission from the section's own bytes: `(offset, len, sample)`, only
 /// the `Some` ones. The layout's earlier copy (the mirror at layout time) is
@@ -547,7 +553,7 @@ fn acquire_staged_inner(
 }
 
 /// Only now, the lease held: the judged reference.
-fn stage_under(handle: usize, stage: &mut [(u64, u64, &mut Option<Vec<u8>>)]) {
+pub(crate) fn stage_under(handle: usize, stage: &mut [(u64, u64, &mut Option<Vec<u8>>)]) {
     for (at, n, sample) in stage.iter_mut() {
         if sample.is_none() {
             continue;
@@ -1726,6 +1732,25 @@ mod tests {
     fn enable(ms: u64) {
         LEASE_IN_TEST.with(|c| c.set(Some(true)));
         TEST_MS_VALUE.store(ms, Relaxed);
+    }
+
+    #[test]
+    fn a_failed_acquisition_id_does_not_authorize_a_direct_read() {
+        reset();
+        enable(100);
+        let views = Views::new();
+        let handle = views.handle as usize;
+        // Views::new registers only the section's second physical page.
+        let failed = acquire_runs_test(handle, &[(0, 4)], 10);
+        assert_ne!(failed, 0, "the failure still has a diagnostic ID");
+        assert!(!active(failed));
+        let live = acquire_runs_test(handle, &[(PAGE as u64, 4)], 10);
+        assert!(active(live));
+        assert_eq!(protect_of(views.first), mem::PAGE_READONLY);
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY);
+        abandon(live);
+        assert!(!active(live));
+        reset();
     }
 
     /// A lease blocks a store into a leased page until its fence VALUE is
