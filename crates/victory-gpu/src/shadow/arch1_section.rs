@@ -37,6 +37,101 @@ pub fn enabled() -> bool {
     super::arch1_direct() && super::low_l0_dma() && !matches!(mode(), Mode::Off)
 }
 
+// UMA-POSITIVE-1 (PRIVATE research): which section runs go straight (and so
+// are leased). Each lever is its own launch switch; off/unset = today's
+// admission exactly (no look, no count, no line). A refused run takes the CPU
+// path every non-section run takes (mirror -> upload; the title -> mirror
+// refresh of the run was done this frame as for every dirty range), so no
+// title write is lost by refusing (MEM-A10 kept); fewer leases means fewer
+// read-only pages (WT-A1 untouched: a lease never makes a store wrong, only
+// slow).
+victory_core::launch_var!("VICTORY_UMAPOS_MIN_KB", "", "UMA-POSITIVE-1: the smallest section run (KiB) that goes straight from title memory to the card under a read lease; smaller runs take the CPU upload (a lease costs a VirtualProtect pair and stall exposure per 4 KiB page, far more than a memcpy of a few KiB). 0/unset = off (today: every run from 512 B)");
+victory_core::launch_var!("VICTORY_UMAPOS_RO_ONLY", "", "UMA-POSITIVE-1: 1 = a section run goes straight only if every 4 KiB page of it is read-only by the protection arbiter's own records right now (a guard or lease hold), so its lease takes no VirtualProtect on the submitting thread; other runs take the CPU upload. Unset/0 = off");
+victory_core::launch_var!("VICTORY_UMAPOS_REAP", "", "UMA-POSITIVE-1: 1 = release every lease whose fence is reached at each submission's record (outside the prompt lock), not only at the once-a-second section line or a title store's fault. Unset/0 = off");
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: (floor bytes, read-only only, reap) for this thread.
+    static UMAPOS_TEST: std::cell::Cell<Option<(u64, bool, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_umapos_test(levers: Option<(u64, bool, bool)>) {
+    UMAPOS_TEST.with(|c| c.set(levers));
+}
+
+/// (floor in bytes, read-only only, reap at record). Read once.
+fn umapos_levers() -> (u64, bool, bool) {
+    #[cfg(test)]
+    if let Some(v) = UMAPOS_TEST.with(|c| c.get()) {
+        return v;
+    }
+    static L: OnceLock<(u64, bool, bool)> = OnceLock::new();
+    *L.get_or_init(|| {
+        let kb = std::env::var("VICTORY_UMAPOS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let on = |name: &str| std::env::var(name).is_ok_and(|v| v.trim() == "1");
+        (kb.saturating_mul(1024), on("VICTORY_UMAPOS_RO_ONLY"), on("VICTORY_UMAPOS_REAP"))
+    })
+}
+
+/// `VICTORY_UMAPOS_REAP`: release reached leases at each record.
+pub(crate) fn umapos_reap() -> bool {
+    umapos_levers().2
+}
+
+/// Why a UMA-POSITIVE lever kept a run off the direct path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UmaRefusal {
+    /// Below `VICTORY_UMAPOS_MIN_KB`.
+    Small,
+    /// `VICTORY_UMAPOS_RO_ONLY`: a page of it is not read-only by the
+    /// arbiter's records now (its lease would make a `VirtualProtect`).
+    NotReadOnly,
+}
+
+/// [admitted runs, admitted bytes, small runs, small bytes, not-read-only
+/// runs, not-read-only bytes, leases released by the record-time reap].
+/// Swapped by the section line.
+static UMAPOS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+/// The lever decision for the title range `[at, at + len)` (pure in its
+/// inputs but for the arbiter look): `None` = may go straight.
+pub(crate) fn umapos_refusal(min_bytes: u64, ro_only: bool, at: usize, len: usize) -> Option<UmaRefusal> {
+    if (len as u64) < min_bytes {
+        return Some(UmaRefusal::Small);
+    }
+    if ro_only && !crate::prot::recorded_read_only(at, len) {
+        return Some(UmaRefusal::NotReadOnly);
+    }
+    None
+}
+
+/// The levers at the admission: `true` = refused (counted). Off: `false`
+/// with no look and no count.
+fn umapos_refused(at: usize, len: usize) -> bool {
+    let (min, ro, _) = umapos_levers();
+    if min == 0 && !ro {
+        return false;
+    }
+    match umapos_refusal(min, ro, at, len) {
+        None => false,
+        Some(reason) => {
+            let slot = match reason {
+                UmaRefusal::Small => 2,
+                UmaRefusal::NotReadOnly => 4,
+            };
+            UMAPOS[slot].fetch_add(1, Relaxed);
+            UMAPOS[slot + 1].fetch_add(len as u64, Relaxed);
+            true
+        }
+    }
+}
+
+/// Leases released by the record-time reap (`VICTORY_UMAPOS_REAP`).
+pub(crate) fn umapos_reaped(n: u64) {
+    UMAPOS[6].fetch_add(n, Relaxed);
+}
+
 // A change takes the writer before resolving the backing and holds it through
 // the OS mapping calls. Layout never blocks for the reader: it falls back to
 // the staging copy, so it can finish while a change is waiting for its flight.
@@ -219,11 +314,21 @@ pub(crate) fn admit(device: &ID3D12Device, shadow: &Shadow, from: usize, to: usi
         Err(Refusal::CopyMode)
     } else if !l0_run_allowed(true, false, false, false, false, false, true, from, to, shadow.len, 0, shadow.len) {
         Err(Refusal::Span)
+    } else if umapos_refused(shadow.start as usize + from, len) {
+        // UMA-POSITIVE-1: counted in its own line, the CPU upload takes it.
+        return None;
     } else {
         resolve(device, mode(), shadow.start as usize + from, len)
     };
     match result {
-        Ok(source) => Some(source),
+        Ok(source) => {
+            let (min, ro, _) = umapos_levers();
+            if min > 0 || ro {
+                UMAPOS[0].fetch_add(1, Relaxed);
+                UMAPOS[1].fetch_add(len as u64, Relaxed);
+            }
+            Some(source)
+        }
         Err(reason) => {
             COPIED[reason as usize].fetch_add(len as u64, Relaxed);
             None
@@ -406,6 +511,16 @@ pub(crate) fn say(frames: f64) {
         orphan_src, races, wait_max, wait_kinds, wait_parts, landing_lag, super::arch1_lease::release_split(), super::arch1_lease::acquire_split(),
         crate::prot::cost(),
     );
+    let (min, ro, reap) = umapos_levers();
+    if min > 0 || ro || reap {
+        let n: [u64; 7] = std::array::from_fn(|i| UMAPOS[i].swap(0, Relaxed));
+        let runs = |x: u64| x as f64 / frames.max(1.0);
+        tracing::info!(
+            "UMAPOS per frame (VICTORY_UMAPOS_MIN_KB={} VICTORY_UMAPOS_RO_ONLY={} VICTORY_UMAPOS_REAP={}): direct admitted runs={:.1} MiB={:.3}; to the CPU upload: small runs={:.1} MiB={:.3}, not_ro runs={:.1} MiB={:.3}; leases released at record={:.1}",
+            min / 1024, u8::from(ro), u8::from(reap),
+            runs(n[0]), per_frame(n[1]), runs(n[2]), per_frame(n[3]), runs(n[4]), per_frame(n[5]), runs(n[6]),
+        );
+    }
 }
 
 #[cfg(test)]

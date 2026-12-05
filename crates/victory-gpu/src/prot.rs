@@ -560,6 +560,34 @@ fn held_all(map: &BTreeMap<usize, PageState>, a: usize, b: usize) -> Option<u32>
     map.range(a..b).all(|(_, e)| !e.unknown && !e.holds.is_empty()).then_some(PAGE_READONLY)
 }
 
+/// UMA-POSITIVE-1 (`VICTORY_UMAPOS_RO_ONLY`): whether every 4 KiB page of
+/// `[start, start + len)` is read-only by this module's own records right now
+/// (a hold stands, an idle lease page, or a read-only base) with no entry
+/// marked unknown. No syscall: each 64 KiB group is looked at under its stripe
+/// lock. A page with no entry (never seen) is NOT read-only here: its
+/// protection is unknown to us. A lease hold on such a range is then decided
+/// from the records with no `VirtualProtect` (`hold_lazy`'s known path),
+/// unless the page changes between this look and the hold (then the hold
+/// makes the call itself, as today). An answer, not a promise.
+pub(crate) fn recorded_read_only(start: usize, len: usize) -> bool {
+    let first = start / PAGE;
+    let last = start.saturating_add(len.max(1)).div_ceil(PAGE);
+    let mut page = first;
+    while page < last {
+        let stop = last.min((page / GROUP + 1) * GROUP);
+        let map = stripe(page);
+        let all = (page..stop).all(|p| {
+            map.get(&p)
+                .is_some_and(|e| !e.unknown && (!e.holds.is_empty() || e.idle || e.base == PAGE_READONLY))
+        });
+        if !all {
+            return false;
+        }
+        page = stop;
+    }
+    true
+}
+
 /// The protection to go back to when the last hold goes: the page's protection
 /// at the first hold, taken BEFORE that hold changes it. A read-only base stays
 /// read-only (counted: `base_ro`); this module never infers that an originally
@@ -3296,5 +3324,63 @@ mod tests {
         assert_eq!(TITLE_PROTECT_BOUND.load(Relaxed), 1, "title_protect_bound fires");
         TEST_LEVEL.with(|c| c.set(Some(0)));
         assert_eq!(bind_title_protect(real), real, "level 0: the system's own");
+    }
+
+    /// UMA-POSITIVE-1 `VICTORY_UMAPOS_MIN_KB`: a run below the floor takes the
+    /// CPU upload; one at the floor may go straight; floor 0 refuses nothing.
+    /// MUST FAIL if the floor is not applied (the 4 KiB run is admitted).
+    #[test]
+    fn umapos_floor_keeps_a_small_run_off_the_direct_path() {
+        use crate::shadow::arch1_section::{UmaRefusal, umapos_refusal};
+        let at = 0x1000_0000;
+        assert_eq!(umapos_refusal(64 << 10, false, at, 4096), Some(UmaRefusal::Small), "MUST FAIL if the floor is dropped");
+        assert_eq!(umapos_refusal(64 << 10, false, at, (64 << 10) - 4), Some(UmaRefusal::Small));
+        assert_eq!(umapos_refusal(64 << 10, false, at, 64 << 10), None, "a run at the floor may go straight");
+        assert_eq!(umapos_refusal(0, false, at, 512), None, "floor off: today's admission");
+    }
+
+    /// UMA-POSITIVE-1 `VICTORY_UMAPOS_RO_ONLY` + `recorded_read_only`: a run is
+    /// admitted only while every page of it is read-only by the records; the
+    /// lease hold on an admitted run then makes NO VirtualProtect (the cost the
+    /// lever removes from the submitting thread). Cases that must fail: a page
+    /// never seen, a partly held range, a range given back.
+    #[test]
+    fn umapos_ro_only_admits_only_recorded_read_only_pages() {
+        use crate::shadow::arch1_section::{UmaRefusal, umapos_refusal};
+        let _l = lazy(3);
+        let at = group();
+        let len = 4 * PAGE;
+        assert!(!recorded_read_only(at, len), "MUST FAIL if a page never seen counted as read-only");
+        assert_eq!(umapos_refusal(0, true, at, len), Some(UmaRefusal::NotReadOnly));
+        assert_eq!(umapos_refusal(0, false, at, len), None, "lever off: no look");
+        let (g, _) = hold(at, len, Kind::Guard, 9901);
+        assert_eq!(protect(at), PAGE_READONLY);
+        assert!(recorded_read_only(at, len), "positive control: guard-held pages are read-only by the records");
+        assert_eq!(umapos_refusal(0, true, at, len), None, "admitted");
+        let s0 = syscalls();
+        let (l, _) = hold(at, len, Kind::Lease, 9902);
+        let s1 = syscalls();
+        assert_eq!(l.len(), 4, "every page leased");
+        assert_eq!(s1.1 - s0.1, 0, "the lease on an admitted run makes no VirtualProtect");
+        assert_eq!(s1.0 - s0.0, 0, "and no VirtualQuery");
+        drop_holds(&l);
+        // Partly held: the page past the guard is not ours.
+        assert!(!recorded_read_only(at, len + PAGE), "MUST FAIL if one unheld page were overlooked");
+        assert_eq!(umapos_refusal(0, true, at, len + PAGE), Some(UmaRefusal::NotReadOnly));
+        // A lease on a page that is writable makes the call (why it is refused).
+        let (_, writable) = drop_holds(&g);
+        assert!(writable);
+        assert_eq!(protect(at), PAGE_READWRITE);
+        assert!(!recorded_read_only(at, len), "MUST FAIL if a given-back page still counted as read-only");
+        let s2 = syscalls();
+        let (l, _) = hold(at, len, Kind::Lease, 9903);
+        assert!(syscalls().1 - s2.1 >= 1, "setup witness: a lease on writable pages makes a VirtualProtect");
+        drop_holds(&l);
+        // Across two lock groups: the second group's pages count too.
+        let (g, _) = hold(at, GROUP * PAGE, Kind::Guard, 9904);
+        assert!(recorded_read_only(at, GROUP * PAGE));
+        assert!(!recorded_read_only(at + (GROUP - 1) * PAGE, 2 * PAGE), "MUST FAIL if only the first group is looked at");
+        drop_holds(&g);
+        forget(at, GROUP * PAGE);
     }
 }

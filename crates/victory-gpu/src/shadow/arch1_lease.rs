@@ -943,9 +943,9 @@ pub(crate) fn abandon(id: u64) {
 /// Release every lease whose fence value is reached. Called per frame
 /// (`arch1_section::say`) so protections do not linger; the fault handler also
 /// releases on a reached fence, so a lingering lease never inflates a stall.
-pub(crate) fn reap() {
+pub(crate) fn reap() -> u64 {
     if !enabled() {
-        return;
+        return 0;
     }
     // Snapshot the targets under the registry lock, then query the fences with
     // NO lock held: `prompt_send` holds the PROMPT lock across `acquire`
@@ -955,11 +955,14 @@ pub(crate) fn reap() {
         let t = table();
         t.leases.iter().map(|(&id, l)| (id, l.target)).collect()
     };
+    let mut released = 0;
     for (id, target) in candidates {
         if target.reached() {
             release(id, false);
+            released += 1;
         }
     }
+    released
 }
 
 /// The canary reads whether a lease broke (its samples are then FAILED, counted
@@ -2673,6 +2676,32 @@ mod tests {
         assert!(waited, "MUST FAIL (P2): host_write did not wait for the lease on a later sub-page");
         assert!(HOST_WAITS.load(Relaxed) > waits);
         assert!(!crate::prot::lease_holds(sub), "released");
+        reset();
+    }
+
+    /// UMA-POSITIVE-1 `VICTORY_UMAPOS_REAP`: the record-time reap releases
+    /// exactly the leases whose fence is reached and says how many (the
+    /// positive control the UMAPOS line prints). MUST FAIL if reap releases
+    /// a lease before its fence, or reports a count that is not the releases.
+    #[test]
+    fn umapos_reap_releases_reached_leases_and_counts_them() {
+        reset();
+        enable(5000);
+        set_test_fence(Some(0));
+        let views = Views::new();
+        let a = acquire_test(views.handle as usize, PAGE as u64, 4096, 3, 0);
+        let b = acquire_test(views.handle as usize, PAGE as u64, 4096, 7, 0);
+        assert!(a != 0 && b != 0);
+        assert_eq!(reap(), 0, "MUST FAIL if a lease were released before its fence");
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY);
+        set_test_fence(Some(3));
+        assert_eq!(reap(), 1, "one lease reached, one released");
+        assert_eq!(protect_of(views.second), mem::PAGE_READONLY, "the other lease still holds the page");
+        set_test_fence(Some(7));
+        assert_eq!(reap(), 1);
+        assert_eq!(ACTIVE.load(Relaxed), 0);
+        assert_eq!(protect_of(views.second), mem::PAGE_READWRITE, "given back by the last release");
+        assert_eq!(reap(), 0, "nothing left");
         reset();
     }
 }

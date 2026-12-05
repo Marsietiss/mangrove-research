@@ -1036,6 +1036,13 @@ impl Own {
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         let dest = D3D12_RESOURCE_STATE_COPY_DEST;
+        // UMA-POSITIVE-1 (`VICTORY_UMAPOS_REAP`): give back the leases whose
+        // GPU read is done before this submission leases more, so the title's
+        // next store finds those pages writable instead of faulting into the
+        // lease. Here, outside the PROMPT lock (reached() may take it).
+        if !self.copies.iter().all(|c| c.sections.is_empty()) && arch1_section::umapos_reap() {
+            arch1_section::umapos_reaped(crate::shadow::arch1_lease::reap());
+        }
         // `VICTORY_L0_PROMPT`: the direct runs go in a list of their own,
         // sent at once ahead of this one; this list must not copy them again.
         let (mut prompt, took) = self.prompt_runs(dirty);
