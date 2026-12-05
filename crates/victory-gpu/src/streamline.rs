@@ -694,6 +694,22 @@ pub fn serving() -> bool {
 
 /// Whether DLSS is to take the title's upscale dispatches (`VICTORY_DLSS=1`
 /// and Streamline loaded).
+/// When DLSS last recorded an upscaling, in ms since [`since_start_ms`]'s
+/// start (0: never).
+static UPSCALED_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+fn since_start_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+/// Whether DLSS recorded an upscaling in the last two seconds (the present's
+/// sharpening, [`crate::sharpen::at_present`], follows only those).
+pub(crate) fn upscaled_lately() -> bool {
+    let at = UPSCALED_AT_MS.load(Relaxed);
+    at != 0 && since_start_ms().saturating_sub(at) <= 2_000
+}
+
 pub fn upscaling() -> bool {
     PLAN.get().is_some_and(|p| p.dlss)
 }
@@ -709,6 +725,10 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
     // through the sampler list: a static sampler new after this is not
     // stored in the pipeline library (`VICTORY_SAMPLER_SEED`).
     crate::pipeline::plugin_handed_device();
+    // NGX and CUDA reserve tens of GB of address space as they load; with
+    // `VICTORY_DLSS_WINDOW_HOLD=1` none of it in the title's window
+    // (Darner e6245bf, streamline.rs L1264-L1267).
+    let _window = crate::dlss_window::hold();
     // SAFETY: the native device.
     let code = unsafe { (sl.set_d3d_device)(device.as_raw()) };
     if code != 0 {
@@ -1104,6 +1124,14 @@ fn evaluate(host: &crate::host::HostList, up: &Upscale, id: u64) -> bool {
     if timed {
         gpu_stamp(host, id, 1);
     }
+    // `VICTORY_SHARPEN` ([`crate::sharpen`]; Darner e6245bf streamline.rs
+    // L2180-L2184): NIS sharpening of what DLSS just wrote, where the
+    // presented scene cannot be sharpened. Off (0, the default): one atomic
+    // load. Its time is outside the evaluation's own stamps.
+    if let Some((output, state)) = textures[OUTPUT].as_ref() {
+        crate::sharpen::after_dlss(host, output, *state, camera.output);
+    }
+    UPSCALED_AT_MS.store(since_start_ms(), Relaxed);
     crate::external::output_written(up.resources[OUTPUT].0);
     EVALUATED.fetch_add(1, Relaxed);
     let all = EVALUATED_ALL.fetch_add(1, Relaxed) + 1;
@@ -1287,6 +1315,16 @@ fn evaluated(code: i32) -> Option<bool> {
     }
 }
 
+victory_core::launch_var!("VICTORY_DLSS_PLANES_ORDER", "0", "DLSS upscaling is told the camera's planes nearer first (1)");
+
+/// `VICTORY_DLSS_PLANES_ORDER=1` (read once; off by default): DLSS upscaling
+/// is told the camera's planes in order, nearer first
+/// ([`plan::Camera::for_upscaling`]).
+fn dlss_planes_order_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_DLSS_PLANES_ORDER").is_some_and(|v| v == "1"))
+}
+
 /// The DLSS evaluation of `textures` recorded into the open command list
 /// `list`: the mode whose render size holds the title's, the options, the
 /// frame's constants (frame `id` of the upscaling's viewport), the textures
@@ -1400,10 +1438,29 @@ fn record(list: *mut c_void, textures: &Textures, camera: &plan::Camera, pre_exp
     let changed = calls.last != Some((mode, camera.render, output));
     calls.last = Some((mode, camera.render, output));
     let token = frame_token(sl, id as u32).ok_or("no frame token")?;
-    let mut constants = camera.constants(plan.asked.jitter, plan.asked.mvec);
+    let in_order = dlss_planes_order_on();
+    let mut constants = camera.for_upscaling(in_order).constants(plan.asked.jitter, plan.asked.mvec);
     if switched {
         // A new feature after a dlss_mode change: no history to blend.
         constants.reset = abi::TRUE;
+    }
+    if in_order {
+        // What upscaling is told, now and then: a smear that comes and goes
+        // is matched to these by time.
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Relaxed);
+        if n % 240 < 8 {
+            tracing::info!(
+                n,
+                render = ?camera.render,
+                jitter = ?constants.jitter_offset,
+                mvec_scale = ?constants.mvec_scale,
+                reset = constants.reset,
+                near = constants.camera_near,
+                far = constants.camera_far,
+                "DLSS: upscaling constants, planes in order (VICTORY_DLSS_PLANES_ORDER=1; 8 in a row every 240)"
+            );
+        }
     }
     // SAFETY: constants for this frame and viewport.
     let code = unsafe { (sl.set_constants)(&constants, token, &viewport) };

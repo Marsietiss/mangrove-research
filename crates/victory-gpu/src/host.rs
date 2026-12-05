@@ -16578,6 +16578,12 @@ mod swap_buffers_tests {
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    /// The swap chain was made to let a frame be shown at once
+    /// ([`tearing`], `VICTORY_TEARING=1`): its flags, kept for its resizes.
+    tearing: bool,
+    /// Presents ask to be shown at once; cleared for the rest of the run
+    /// when one such present is refused.
+    presents_tearing: bool,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -17143,7 +17149,7 @@ impl Host {
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(swap_buffers(), width, height, format, DXGI_SWAP_CHAIN_FLAG(0))
+                    .ResizeBuffers(swap_buffers(), width, height, format, chain_flags(p.tearing))
             };
             match resized {
                 Ok(()) => {
@@ -17215,12 +17221,22 @@ impl Host {
             copy.keep(texture);
             let list = &copy.list;
             let mut converted: Option<(ID3D12Resource, u32)> = None;
+            // `VICTORY_SHARPEN` with two planes ([`crate::sharpen::at_present`];
+            // Darner e6245bf host.rs L19729-L19736): the scene sharpened into a
+            // texture of ours before the interface goes over it; what is
+            // composed, and what frame generation is given as the scene. Off:
+            // `None`, the scene as it is (one atomic load).
+            let sharpened = match planes {
+                Some(_) if p.composer.is_some() => crate::sharpen::at_present(self, copy, texture, state),
+                _ => None,
+            };
+            let (scene, scene_state) = sharpened.as_ref().map_or((texture, state), |(t, s)| (t, *s));
             let composed = if let Some((over, over_state, base_fmt, over_fmt)) = planes {
                 copy.keep(over);
                 if let Some(composer) = p.composer.as_mut() {
                     let mut pre = Vec::with_capacity(3);
-                    if state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
-                        pre.push(transition(texture, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+                    if scene_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
+                        pre.push(transition(scene, scene_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                     }
                     if over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
                         pre.push(transition(over, over_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
@@ -17232,7 +17248,7 @@ impl Host {
                         self,
                         compose_slot,
                         list,
-                        [(texture, base_fmt), (over, over_fmt)],
+                        [(scene, base_fmt), (over, over_fmt)],
                         &back,
                         (width, height),
                     ) {
@@ -17284,8 +17300,8 @@ impl Host {
                         }
                     }
                     let mut post = Vec::with_capacity(3);
-                    if state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
-                        post.push(transition(texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, state));
+                    if scene_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
+                        post.push(transition(scene, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, scene_state));
                     }
                     if over_state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE {
                         post.push(transition(over, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, over_state));
@@ -17456,14 +17472,22 @@ impl Host {
             let presenting = crate::streamline::present_begins(
                 frame,
                 crate::streamline::Planes {
-                    base: (texture, state_u32),
+                    base: if composed && sharpened.is_some() { (scene, scene_state.0 as u32) } else { (texture, state_u32) },
                     overlay: converted.as_ref().map(|(r, st)| (r, *st)).or(overlay.filter(|_| composed)),
                     size: [width, height],
                 },
             );
             let called = crate::streamline::present_called(&presenting);
             crate::frame::before_present();
-            let presented = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            let mut presented = p.swap_chain.Present(0, if p.presents_tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) });
+            if presented.is_err() && p.presents_tearing {
+                // (Darner saw a white window on one card when presents that
+                // may tear were not shown.) The rest of the run presents at
+                // the next refresh.
+                tracing::warn!(code = %presented, frame, "VICTORY_TEARING: a present shown at once was refused; presenting at the next refresh for the rest of the run");
+                p.presents_tearing = false;
+                presented = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            }
             // `VICTORY_WINDOW=background`: occluded presents counted (`background`).
             crate::background::presented(presented);
             crate::picture::swap_chain(p.width, p.height);
@@ -17505,6 +17529,10 @@ impl Host {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             let buffers = swap_buffers();
+            let tearing = tearing(&factory);
+            if tearing {
+                tracing::info!("swap chain: frames shown as soon as presented (VICTORY_TEARING=1)");
+            }
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -17516,6 +17544,7 @@ impl Host {
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: buffers,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                Flags: chain_flags(tearing).0 as u32,
                 ..Default::default()
             };
             // With frame generation, through Streamline's factory proxy and
@@ -17552,6 +17581,8 @@ impl Host {
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
+                tearing,
+                presents_tearing: tearing,
                 width,
                 height,
                 format,
@@ -17565,6 +17596,66 @@ impl Host {
                 panel: panel::Panel::new(),
             })
         }
+    }
+}
+
+victory_core::launch_var!("VICTORY_TEARING", "0", "A frame is shown as soon as it is presented, not at the screen's next refresh, where the system allows it (1)");
+
+/// `VICTORY_TEARING=1` (launch, off by default): whether the swap chain lets
+/// a frame be shown as soon as it is presented, not at the screen's next
+/// refresh (`DXGI_FEATURE_PRESENT_ALLOW_TEARING`, asked of the system). Off:
+/// the swap chain and its presents as before (no flag).
+///
+/// Ported from Darner (GPL-3.0-or-later), commit e6245bf,
+/// crates/darner-gpu/src/host.rs L18584-L18610 (`tearing`, `chain_flags`) and
+/// the present's refusal fallback (L18529-L18537); there it is on unless
+/// `DARNER_TEARING=0`. Their reason: without it a window in front, shown by
+/// Windows without its compositor (independent flip), had each frame wait for
+/// a refresh with two buffers, frame times rounded up to whole refreshes,
+/// about 2 fps fewer. On a variable-refresh screen nothing tears; on others a
+/// frame may. The flag must be the same at every resize as at creation.
+fn tearing(factory: &IDXGIFactory2) -> bool {
+    if !crate::switch::on("VICTORY_TEARING") {
+        return false;
+    }
+    let Ok(factory) = factory.cast::<IDXGIFactory5>() else { return false };
+    let mut allowed = windows::core::BOOL(0);
+    // SAFETY: a BOOL-sized answer for this feature.
+    let asked = unsafe {
+        factory.CheckFeatureSupport(
+            DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+            (&raw mut allowed).cast(),
+            size_of_val(&allowed) as u32,
+        )
+    };
+    let on = asked.is_ok() && allowed.as_bool();
+    if !on {
+        tracing::warn!("VICTORY_TEARING=1: the system does not let presents tear; presenting at the next refresh");
+    }
+    on
+}
+
+/// The swap chain's flags for [`tearing`].
+fn chain_flags(tearing: bool) -> DXGI_SWAP_CHAIN_FLAG {
+    if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
+}
+
+#[cfg(test)]
+mod tearing_tests {
+    use super::*;
+
+    /// Off: the swap chain's flags are the old ones (0), whatever the system
+    /// allows; on: the tearing flag. Must-fail: `tearing` ignoring the
+    /// switch fails the first assertion on a system that allows tearing.
+    #[test]
+    fn tearing_is_asked_only_with_the_switch() {
+        if std::env::var_os("VICTORY_TEARING").is_none() {
+            // SAFETY: a factory of our own.
+            let factory: IDXGIFactory2 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.unwrap();
+            assert!(!tearing(&factory), "tearing asked with VICTORY_TEARING unset");
+        }
+        assert_eq!(chain_flags(false), DXGI_SWAP_CHAIN_FLAG(0));
+        assert_eq!(chain_flags(true), DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
     }
 }
 

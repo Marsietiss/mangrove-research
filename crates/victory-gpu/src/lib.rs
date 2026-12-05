@@ -126,6 +126,8 @@ mod tiles;
 #[cfg(windows)]
 mod tile_lists;
 pub mod signature;
+/// `VICTORY_DLSS_WINDOW_HOLD=1`: the title's address window held while NVIDIA's libraries load.
+pub mod dlss_window;
 #[cfg(windows)]
 pub mod streamline;
 #[cfg(windows)]
@@ -134,6 +136,9 @@ mod picture;
 pub mod stream_trace;
 #[cfg(windows)]
 pub mod upscale_fallback;
+/// `VICTORY_SHARPEN`: NIS or CAS sharpening after DLSS (ported from Darner e6245bf).
+#[cfg(windows)]
+mod sharpen;
 mod switch;
 #[cfg(windows)]
 mod switches;

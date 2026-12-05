@@ -45,6 +45,7 @@
 //! Measured upstream in one interior on a 4 GB card: the image's mean 0.24
 //! in a clean run, 0.67 in a veiled one; about 1 is where to begin.
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -63,6 +64,10 @@ pub(crate) enum Role {
     /// Adds the lamps' light to what the air scatters (the last program
     /// that writes that volume before it is summed up along the view).
     Air,
+    /// Filters the light transparent surfaces and particles get, a volume
+    /// before the eye (`CS_SpatialFilterAlpha`, the last program that writes
+    /// it; `VICTORY_AMBIENT_ALPHA`, [`alpha`]).
+    Alpha,
     /// Rebuilds the in-scatter marched along rays from its gathered image:
     /// followed before it runs, not after ([`clear_march`]).
     March,
@@ -77,11 +82,77 @@ pub(crate) fn role(container: &[u8]) -> Option<Role> {
         Some(Role::Radiance)
     } else if has(b"CS_AccumulateLocalLightInscatteringVolume") {
         Some(Role::Air)
+    } else if alpha() > 0.0 && has(b"CS_SpatialFilterAlpha") {
+        // (Only with its switch on: off, this program is not followed.)
+        if alpha_first(&ALPHA_SAID, ALPHA_SEEN) {
+            tracing::info!("VICTORY_AMBIENT_ALPHA: the alpha filter's program was seen (a compute pipeline of it is made)");
+        }
+        Some(Role::Alpha)
     } else if march() > 0.0 && marches(container) {
         // (Only with its switch on: off, these programs are not followed.)
         Some(Role::March)
     } else {
         None
+    }
+}
+
+/// Why a dispatch of the alpha filter was not followed
+/// (`VICTORY_AMBIENT_ALPHA`; [`alpha_refused`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum AlphaRefusal {
+    /// The stand-in is not on: `VICTORY_AMBIENT` unset or off, or the title's
+    /// rays find something (the structure builder runs).
+    StandInOff,
+    /// The program has no translation, or the list no view heap.
+    NoViewHeap,
+    /// Its tables do not hold the volume where [`ALPHA`] says.
+    OtherTables,
+    /// What is there is not an R11G11B10 volume.
+    OtherImage { format: i32, dimension: i32 },
+    /// The stand-in's passes could not be made.
+    NoPasses,
+    /// The stand-in is a constant: there is no light around to bound to.
+    Constant,
+    /// No frame's light has been kept yet (the first frames).
+    NothingKept,
+}
+
+impl AlphaRefusal {
+    /// The reason's bit in [`ALPHA_SAID`]: each reason is said once.
+    fn bit(self) -> u32 {
+        match self {
+            Self::StandInOff => 0,
+            Self::NoViewHeap => 1,
+            Self::OtherTables => 2,
+            Self::OtherImage { .. } => 3,
+            Self::NoPasses => 4,
+            Self::Constant => 5,
+            Self::NothingKept => 6,
+        }
+    }
+}
+
+/// The bits of [`ALPHA_SAID`] beside the refusals': the program was seen, and
+/// the clamp ran.
+const ALPHA_SEEN: u32 = 16;
+const ALPHA_RAN: u32 = 17;
+
+/// What of `VICTORY_AMBIENT_ALPHA` has been said, a bit each: its own, so
+/// another role's lines cannot use one up.
+static ALPHA_SAID: AtomicU32 = AtomicU32::new(0);
+
+/// Whether `bit` is said now for the first time in `said`.
+fn alpha_first(said: &AtomicU32, bit: u32) -> bool {
+    said.load(Relaxed) & (1 << bit) == 0 && said.fetch_or(1 << bit, Relaxed) & (1 << bit) == 0
+}
+
+/// A dispatch of the alpha filter was not followed: said once for each
+/// reason. With the program-seen and ran lines a run tells "no visible
+/// change" from "never ran" (none of the three: its program never made;
+/// seen only: never dispatched directly, the one path followed).
+pub(crate) fn alpha_refused(why: AlphaRefusal) {
+    if alpha_first(&ALPHA_SAID, why.bit()) {
+        tracing::info!(?why, "VICTORY_AMBIENT_ALPHA: refused: a dispatch of the alpha filter was not followed (each reason said once)");
     }
 }
 
@@ -99,6 +170,9 @@ pub(crate) const DEPTH: (u8, u32) = (0, 464);
 pub(crate) const RADIANCE: (u8, u32) = (1, 16);
 /// Where the light the air scatters is.
 pub(crate) const AIR: (u8, u32) = (1, 32);
+/// Where `CS_SpatialFilterAlpha` writes the light of transparent surfaces and
+/// particles (a volume of R11G11B10).
+pub(crate) const ALPHA: (u8, u32) = (1, 24);
 /// Where the reconstructs read the gathered in-scatter (R16G16B16A16_FLOAT,
 /// 180x102 on Series S; `Full` reads both, `NoAlpha` the first).
 pub(crate) const MARCH: [(u8, u32); 2] = [(1, 96), (1, 112)];
@@ -224,6 +298,28 @@ fn air() -> f32 {
         let set = std::env::var("VICTORY_AMBIENT_AIR").unwrap_or_default();
         set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
     })
+}
+
+victory_core::launch_var!("VICTORY_AMBIENT_ALPHA", "0", "The most light transparent surfaces and particles get from their volume, as a multiple of the light around (unset or 0: the title's)");
+
+/// The most light transparent surfaces and particles get from their volume,
+/// as a multiple of the light around (`VICTORY_AMBIENT_ALPHA=<multiple>`;
+/// unset or 0: what the title has, the program is not followed;
+/// [`Role::Alpha`]). Only where the stand-in is on (`VICTORY_AMBIENT`).
+///
+/// Ported from Darner (GPL-3.0-or-later), tyr0nsur tree commit e3dc83a
+/// (their d3c4b78, from VIctory-xmem e5a00326, GPL-3.0-or-later):
+/// crates/darner-gpu/src/ambient.rs `alpha`, `alpha_from`, `Role::Alpha`,
+/// `ALPHA`, and the `after` lines. Changed: off unless set (theirs: on at 1).
+/// What it fixes there: dust and particles lit far too bright indoors.
+fn alpha() -> f32 {
+    static SET: OnceLock<f32> = OnceLock::new();
+    *SET.get_or_init(|| alpha_from(&std::env::var("VICTORY_AMBIENT_ALPHA").unwrap_or_default()))
+}
+
+/// [`alpha`] from its setting: a finite multiple over 0, else 0 (off).
+fn alpha_from(set: &str) -> f32 {
+    set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
 }
 
 fn multiple(set: &str) -> f32 {
@@ -654,19 +750,29 @@ pub(crate) struct Views {
 /// if it recorded nothing.
 pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     use std::sync::atomic::Ordering;
+    let refused = |why| {
+        if role == Role::Alpha {
+            alpha_refused(why);
+        }
+        false
+    };
     let Some(pass) = pass() else {
-        return false;
+        return refused(AlphaRefusal::NoPasses);
     };
     let (level, constant) = match set() {
-        Set::Off => return false,
+        Set::Off => return refused(AlphaRefusal::StandInOff),
         Set::Estimate(level) => (level, 0.0f32),
         Set::Constant(level) => (0.0, level),
     };
     if role != Role::Radiance && constant == 0.0 && !KEPT.load(Ordering::Relaxed) {
-        return false;
+        return refused(AlphaRefusal::NothingKept);
     }
     if role == Role::March || role == Role::Air && (constant > 0.0 || air() == 0.0) {
         return false;
+    }
+    if role == Role::Alpha && (constant > 0.0 || alpha() == 0.0) {
+        // (With the multiple 0 the program is given no role: not refused here.)
+        return refused(AlphaRefusal::Constant);
     }
     static SAID: Mutex<u32> = Mutex::new(0);
     {
@@ -688,7 +794,7 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     words[7] = views.size[1];
     words[8] = 0.04f32.to_bits();
     words[9] = 4.0f32.to_bits();
-    words[10] = air().to_bits();
+    words[10] = if role == Role::Alpha { alpha() } else { air() }.to_bits();
     words[11] = hue();
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
@@ -713,7 +819,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 run(&pass.mean, 1, 1, 1);
                 KEPT.store(true, Ordering::Relaxed);
             }
-            Role::Air => run(&pass.air, views.size[0].div_ceil(8), views.size[1].div_ceil(8), views.slices.div_ceil(2)),
+            Role::Air | Role::Alpha => {
+                run(&pass.air, views.size[0].div_ceil(8), views.size[1].div_ceil(8), views.slices.div_ceil(2))
+            }
             // (Returned above: before its program, not after.)
             Role::March => {}
             Role::Resolve => {
@@ -734,6 +842,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 }
             }
         }
+    }
+    if role == Role::Alpha && alpha_first(&ALPHA_SAID, ALPHA_RAN) {
+        tracing::info!(size = ?views.size, slices = views.slices, level, multiple = alpha(), "VICTORY_AMBIENT_ALPHA: ran: the light of transparent surfaces and particles bounded after the title's alpha filter (said once)");
     }
     true
 }
@@ -871,11 +982,46 @@ mod tests {
         assert_eq!(hue_flags(" right "), 5);
     }
 
+    /// `VICTORY_AMBIENT_ALPHA`'s values (Darner's test). Must-fail: a parse
+    /// that keeps 0 or a negative multiple fails the first lines.
+    #[test]
+    fn alpha_setting() {
+        assert_eq!(alpha_from(""), 0.0);
+        assert_eq!(alpha_from("0"), 0.0);
+        assert_eq!(alpha_from("-1"), 0.0);
+        assert_eq!(alpha_from("nan"), 0.0);
+        assert_eq!(alpha_from("inf"), 0.0);
+        assert_eq!(alpha_from("off"), 0.0);
+        assert_eq!(alpha_from(" 1 "), 1.0);
+        assert_eq!(alpha_from("0.75"), 0.75);
+    }
+
+    /// Each of `VICTORY_AMBIENT_ALPHA`'s lines is said once, and none uses up
+    /// another's. Must-fail: one bit (one `Once`) for all fails the second
+    /// reason's first line.
+    #[test]
+    fn alpha_lines_are_said_once_each() {
+        use AlphaRefusal::*;
+        let said = AtomicU32::new(0);
+        let all = [StandInOff, NoViewHeap, OtherTables, OtherImage { format: 0, dimension: 0 }, NoPasses, Constant, NothingKept];
+        let bits: Vec<u32> = all.iter().map(|why| why.bit()).chain([ALPHA_SEEN, ALPHA_RAN]).collect();
+        for &bit in &bits {
+            assert!(alpha_first(&said, bit), "bit {bit} the first time");
+        }
+        for &bit in &bits {
+            assert!(!alpha_first(&said, bit), "bit {bit} again");
+        }
+    }
+
     #[test]
     fn roles_by_name() {
         assert_eq!(role(b"..CS_ScreenProbes_TemporalResolve_a911b49c_Wrapped.."), Some(Role::Resolve));
         assert_eq!(role(b"..CS_CacheScreenSpaceRadiance_eed2fc35.."), Some(Role::Radiance));
         assert_eq!(role(b"CS_AccumulateLocalLightInscatteringVolume_7e2f5eef"), Some(Role::Air));
+        // `VICTORY_AMBIENT_ALPHA` unset: the alpha filter is not followed.
+        if std::env::var_os("VICTORY_AMBIENT_ALPHA").is_none() {
+            assert_eq!(role(b"CS_SpatialFilterAlpha_0123"), None);
+        }
         assert!(marches(b"..CS_ReconstructRaymarchClassifiedFull_2d384eab_Wrapped.."));
         assert!(marches(b"CS_ReconstructRaymarchClassifiedNoAlpha_2d384eab"));
         assert!(!marches(b"CS_ReconstructRaymarch_High_66f3d2a0"));

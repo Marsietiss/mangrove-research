@@ -4315,6 +4315,9 @@ impl State {
         self.buffers_written();
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
         self.reflection(list, p);
+        if p.stages.first().is_some_and(|s| s.shader.ambient == Some(crate::ambient::Role::Alpha)) && !crate::ambient::on() {
+            crate::ambient::alpha_refused(crate::ambient::AlphaRefusal::StandInOff);
+        }
         if let Some(role) = p.stages.first().and_then(|s| s.shader.ambient)
             && crate::ambient::on()
             && self.ambient(list, p, role)
@@ -4412,13 +4415,20 @@ impl State {
     }
 
     fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
-        use crate::ambient::{AIR, DEPTH, LIGHT, RADIANCE, Role, Views};
+        use crate::ambient::{AIR, AlphaRefusal, DEPTH, LIGHT, RADIANCE, Role, Views};
+        // (The alpha filter's own one-time lines: [`crate::ambient::alpha_refused`].)
+        let refused = |why| {
+            if role == Role::Alpha {
+                crate::ambient::alpha_refused(why);
+            }
+            false
+        };
         let Some(t) = p.stages.first().map(|s| s.translated()) else {
-            return false;
+            return refused(AlphaRefusal::NoViewHeap);
         };
         let Some(heap) = (self.heaps[0] != 0).then(|| crate::descriptor::heap(self.heaps[0] as This).host()).flatten()
         else {
-            return false;
+            return refused(AlphaRefusal::NoViewHeap);
         };
         let entry = |kind: ResourceType, (slot, offset): (u8, u32)| {
             t.used.iter().find(|u| {
@@ -4476,22 +4486,29 @@ impl State {
             Role::Resolve => LIGHT,
             Role::Radiance => RADIANCE,
             Role::Air => AIR,
+            Role::Alpha => crate::ambient::ALPHA,
             // (Before its dispatch: `State::march`.)
             Role::March => return false,
         };
         let image = entry(ResourceType::Uav, at);
         let depth = match role {
             Role::Resolve => entry(ResourceType::Srv, DEPTH),
-            Role::Radiance | Role::Air | Role::March => image,
+            Role::Radiance | Role::Air | Role::Alpha | Role::March => image,
         };
         let (Some((of, image)), Some((seen, depth))) = (image, depth) else {
+            if role == Role::Alpha {
+                return refused(AlphaRefusal::OtherTables);
+            }
             once!(?role, "no stand-in for the indirect light: other tables");
             return false;
         };
         // (R32_UINT holding R9G9B9E5; R11G11B10_FLOAT.)
         let format = if role == Role::Resolve { 42 } else { 26 };
         let volume = of.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        if of.Format.0 != format || (seen.Width, seen.Height) != (of.Width, of.Height) || volume != (role == Role::Air) {
+        if of.Format.0 != format || (seen.Width, seen.Height) != (of.Width, of.Height) || volume != matches!(role, Role::Air | Role::Alpha) {
+            if role == Role::Alpha {
+                return refused(AlphaRefusal::OtherImage { format: of.Format.0, dimension: of.Dimension.0 });
+            }
             once!(?role, format = of.Format.0, "no stand-in for the indirect light: another image");
             return false;
         }

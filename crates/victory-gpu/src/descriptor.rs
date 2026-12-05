@@ -547,14 +547,15 @@ pub(crate) fn sync_heaps() {
         polled += polled_end - start;
         let taken = if ticket { written.take_now(start as usize, polled_end as usize) } else { written.take(start as usize, polled_end as usize) };
         spent[0] += since(began);
-        let mut parts: Vec<(usize, usize)> = Vec::new();
-        for (range_from, range_end) in taken {
-            let mut page = range_from & !(crate::watch::PAGE - 1);
-            while page < range_end {
-                parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end)));
-                page += crate::watch::PAGE;
-            }
-        }
+        count_record_edges(&taken, start as usize, step, mirrored_count);
+        // `VICTORY_DESC_RECORD_PARTS=1`: whole records, each in one part
+        // only, a record across a watch page a part of its own
+        // ([`sync_record_parts`]). Off: the written ranges cut at watch pages.
+        let parts = if record_parts_on() {
+            sync_record_parts(taken, start as usize, step, mirrored_count)
+        } else {
+            page_parts(taken)
+        };
         // A few pages a thread at a time: read, compared with what was last
         // seen there and sorted out, beside one another (14 ms a frame of one
         // thread at 160 pages, run faults-6).
@@ -577,14 +578,14 @@ pub(crate) fn sync_heaps() {
                 out.pages += 1;
                 out.views += u64::from(crate::watch::guarded(from, to));
                 out.bytes += (to - from) as u64;
-                let slots = changed_slots(from, to, start as usize, step, mirrored_count);
                 // A record that straddles the range's ends is left
-                // to the range that holds its first byte.
-                let first = ((from - start as usize) as u64).div_ceil(step).max(slots.start);
+                // to the range that holds its first byte ([`whole_records`]).
+                let read = whole_records(from, to, start as usize, step, mirrored_count);
+                let first = read.start;
                 let Some(records) = page_bytes.get((start + first * step) as usize - from..) else {
                     continue;
                 };
-                let count = (records.len() as u64 / step).min(slots.end.saturating_sub(first));
+                let count = read.end - read.start;
                 out.looked += count;
                 // Only the records that are not the ones last seen
                 // there (`host::Copied::changes`).
@@ -737,6 +738,7 @@ static SYNC_SPLIT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomi
 /// Nothing while no heap page changed.
 #[cfg(windows)]
 pub(crate) fn sync_line(frames: f64) {
+    record_edges_line();
     let [twins, moved, lost, skipped] = [0, 1, 2, 3].map(|i| host::TWINS[i].swap(0, std::sync::atomic::Ordering::Relaxed));
     if twins > 0 || skipped > 0 {
         tracing::info!(
@@ -805,6 +807,202 @@ fn desc_mirror_cap() -> bool {
 #[cfg(windows)]
 pub(crate) fn poll_end(cap: bool, start: u64, end: u64, step: u64, mirrored_count: u32) -> u64 {
     if cap { end.min(start + step * u64::from(mirrored_count)) } else { end }
+}
+
+/// The written ranges `taken` cut at watch pages (the parts read before
+/// `VICTORY_DESC_RECORD_PARTS`). A part reads only the records lying whole in
+/// it ([`whole_records`]), so a record across a page boundary lies in no part
+/// and the sync never mirrors it, whichever of its pages was written.
+#[cfg(windows)]
+fn page_parts(taken: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    let mut parts = Vec::new();
+    for (range_from, range_end) in taken {
+        let mut page = range_from & !(crate::watch::PAGE - 1);
+        while page < range_end {
+            parts.push((page.max(range_from), (page + crate::watch::PAGE).min(range_end)));
+            page += crate::watch::PAGE;
+        }
+    }
+    parts
+}
+
+victory_core::launch_var!("VICTORY_DESC_RECORD_PARTS", "0", "The descriptor heap sync reads whole records, one across a watch page as a part of its own (1)");
+
+/// `VICTORY_DESC_RECORD_PARTS=1` (launch, off by default): heap syncs read
+/// whole records ([`sync_record_parts`]).
+#[cfg(windows)]
+fn record_parts_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::on("VICTORY_DESC_RECORD_PARTS"))
+}
+
+/// The parts of a heap to look at for the written byte ranges `taken`: the
+/// records (of `step` bytes from `start`, the first `count`) any of them
+/// touches, each in exactly one part. A part is a run of whole records within
+/// one watch page, or a single record that crosses a page boundary. Each part
+/// starts at a record's start, so the reading loop's first record is the
+/// part's own.
+///
+/// Ported from Darner (GPL-3.0-or-later), tyr0nsur tree commit e3dc83a
+/// (their 7a2c516 + 29c3404, a port of foxhound PR 504, GPL-3.0):
+/// crates/darner-gpu/src/descriptor.rs `sync_record_parts`.
+#[cfg(windows)]
+fn sync_record_parts(mut taken: Vec<(usize, usize)>, start: usize, step: u64, count: u32) -> Vec<(usize, usize)> {
+    if !taken.is_sorted_by_key(|part| part.0) {
+        taken.sort_unstable();
+    }
+    let mut parts = Vec::new();
+    // The first record no part has yet: written ranges may overlap.
+    let mut next = 0;
+    for (from, to) in taken {
+        if from >= to || from < start {
+            continue;
+        }
+        let slots = changed_slots(from, to, start, step, count);
+        let mut index = slots.start.max(next);
+        while index < slots.end {
+            let at = start + (index * step) as usize;
+            let left = crate::watch::PAGE - at % crate::watch::PAGE;
+            let n = (left as u64 / step).max(1).min(slots.end - index);
+            parts.push((at, at + (n * step) as usize));
+            index += n;
+        }
+        next = next.max(slots.end);
+    }
+    parts
+}
+
+/// Placed shader-visible heaps made since the start (the kind
+/// [`sync_heaps`] looks at), and of them those that start off the descriptor
+/// step: only in those can a record lie across a watch page.
+#[cfg(windows)]
+static PLACED_HEAPS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// At [`create_heap`], for a heap the title placed: counted when it is a
+/// shader-visible one, and said once when it starts off the descriptor step
+/// (once for shader-visible heaps, once for the others, which are not synced
+/// and so cannot use up the first's line). In both arms of
+/// `VICTORY_DESC_RECORD_PARTS`.
+#[cfg(windows)]
+fn note_placed_heap(start: u64, desc: HeapDesc, visible: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(step) = increment(desc.kind).map(u64::from) else {
+        return;
+    };
+    let off = start % step != 0;
+    if visible {
+        PLACED_HEAPS[0].fetch_add(1, Relaxed);
+        PLACED_HEAPS[1].fetch_add(u64::from(off), Relaxed);
+    }
+    if off {
+        static SAID: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
+        SAID[usize::from(visible)].call_once(|| {
+            tracing::warn!(
+                start = format_args!("{start:#x}"),
+                step,
+                count = desc.count,
+                kind = desc.kind,
+                shader_visible = visible,
+                "a placed descriptor heap starts off the descriptor step: records of it can lie across a 64 KiB watch page (VICTORY_DESC_RECORD_PARTS; said once)"
+            )
+        });
+    }
+}
+
+/// Of the records (of `step` bytes from `start`, the first `count`) that the
+/// written byte ranges `taken` touch, each once: how many, and how many of
+/// them lie across a watch page edge. The page-cut parts ([`page_parts`])
+/// never read the latter; [`sync_record_parts`] does.
+#[cfg(windows)]
+fn touched_records(taken: &[(usize, usize)], start: usize, step: u64, count: u32) -> (u64, u64) {
+    let mut sorted = Vec::new();
+    let taken = if taken.is_sorted_by_key(|part| part.0) {
+        taken
+    } else {
+        sorted.extend_from_slice(taken);
+        sorted.sort_unstable();
+        &sorted[..]
+    };
+    let size = step as usize;
+    // With the start on the step (a step divides a page) no record crosses.
+    let on_step = start % size == 0 && crate::watch::PAGE % size == 0;
+    let (mut touched, mut across, mut next) = (0, 0, 0);
+    for &(from, to) in taken {
+        if from >= to || from < start {
+            continue;
+        }
+        let slots = changed_slots(from, to, start, step, count);
+        let first = slots.start.max(next);
+        if first >= slots.end {
+            continue;
+        }
+        touched += slots.end - first;
+        next = slots.end;
+        if on_step {
+            continue;
+        }
+        let end = start + (slots.end * step) as usize;
+        let mut edge = ((start + (first * step) as usize) / crate::watch::PAGE + 1) * crate::watch::PAGE;
+        while edge < end {
+            across += u64::from((edge - start) % size != 0);
+            edge += crate::watch::PAGE;
+        }
+    }
+    (touched, across)
+}
+
+/// Since the last frame line, of [`sync_heaps`]: heaps looked at (once each
+/// pass), of them heaps that start off the descriptor step, written ranges
+/// they gave, records those touched, and of the records those across a watch
+/// page. The first four say whether a 0 in the last was observed.
+#[cfg(windows)]
+static RECORD_EDGES: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// Touched records across a watch page since the start (the last of
+/// [`RECORD_EDGES`], never taken).
+#[cfg(windows)]
+static RECORDS_ACROSS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One heap's look of [`sync_heaps`] into [`RECORD_EDGES`], in both arms of
+/// `VICTORY_DESC_RECORD_PARTS`. Counts only: nothing the sync reads changes.
+#[cfg(windows)]
+fn count_record_edges(taken: &[(usize, usize)], start: usize, step: u64, count: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (touched, across) = touched_records(taken, start, step, count);
+    let off = u64::from(start as u64 % step != 0);
+    for (count, n) in RECORD_EDGES.iter().zip([1, off, taken.len() as u64, touched, across]) {
+        count.fetch_add(n, Relaxed);
+    }
+    RECORDS_ACROSS.fetch_add(across, Relaxed);
+}
+
+/// With every frame line, zeros too: [`RECORD_EDGES`], so a run tells "no
+/// record lies across a watch page" (heaps looked at and ranges written, 0
+/// across) from "not observed" (0 heaps looked at or 0 ranges).
+#[cfg(windows)]
+fn record_edges_line() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let [looks, off, ranges, touched, across] = [0, 1, 2, 3, 4].map(|i| RECORD_EDGES[i].swap(0, Relaxed));
+    tracing::info!(
+        "descriptor records across a 64 KiB watch page (VICTORY_DESC_RECORD_PARTS={}), since the last frame line: {across} written ({} since the start); \
+         observed: {looks} heap looks ({off} of heaps off the descriptor step), {ranges} written ranges, {touched} records touched; \
+         placed shader-visible heaps made since the start {}, of them off the step {}",
+        u8::from(record_parts_on()),
+        RECORDS_ACROSS.load(Relaxed),
+        PLACED_HEAPS[0].load(Relaxed),
+        PLACED_HEAPS[1].load(Relaxed),
+    );
+}
+
+/// The records the sync reads of the part `from..to`: those that lie whole
+/// in it (a record that straddles the part's start is left to the part
+/// holding its first byte), as indices from `start`.
+#[cfg(windows)]
+fn whole_records(from: usize, to: usize, start: usize, step: u64, count: u32) -> std::ops::Range<u64> {
+    let slots = changed_slots(from, to, start, step, count);
+    let first = ((from - start) as u64).div_ceil(step).max(slots.start);
+    let whole = (to.saturating_sub(start + (first * step) as usize) as u64 / step).min(slots.end.saturating_sub(first));
+    first..first + whole
 }
 
 /// Title descriptor slots in a changed byte range that have host counterparts.
@@ -1881,6 +2079,10 @@ pub(crate) extern "system" fn create_heap(
         }
     };
     let visible = desc.flags & SHADER_VISIBLE != 0 && matches!(desc.kind, VIEWS_KIND | SAMPLERS);
+    #[cfg(windows)]
+    if placed {
+        note_placed_heap(start, desc, visible);
+    }
     let heap = Box::new(Heap {
         object: Object::new(&FUNCTIONS),
         desc,
@@ -1981,6 +2183,128 @@ mod tests {
             ),
             5..5
         );
+    }
+
+    /// Written ranges become parts of whole records, each record touched in
+    /// exactly one part, none across a watch page unless it is one record
+    /// (Darner e3dc83a / foxhound PR 504's test).
+    #[cfg(windows)]
+    #[test]
+    fn dirty_parts_cover_only_touched_records_once() {
+        let page = crate::watch::PAGE;
+        for step in [16usize, 32] {
+            for offset in [0usize, 1, 8, step - 1] {
+                let start = page - offset;
+                let count = page / step + 3;
+                let end = start + count * step;
+                let dirty = vec![(end - 1, end + 1), (start + 1, start + 2), (start + 5, start + 8), (2 * page - 1, 2 * page + 1)];
+                let expected: Vec<_> = (0..count)
+                    .filter(|i| dirty.iter().any(|&(a, b)| a < start + (i + 1) * step && start + i * step < b))
+                    .collect();
+                let mut seen = Vec::new();
+                for (a, b) in sync_record_parts(dirty, start, step as u64, count as u32) {
+                    assert_eq!(((a - start) % step, (b - start) % step), (0, 0));
+                    assert!(a / page == (b - 1) / page || b - a == step);
+                    seen.extend((a - start) / step..(b - start) / step);
+                }
+                assert_eq!(seen, expected);
+            }
+        }
+    }
+
+    /// The records the sync reads (`whole_records`, the reading loop's own
+    /// choice) for a write of only the second page of a record that crosses
+    /// a watch page: with `VICTORY_DESC_RECORD_PARTS`' parts it is read;
+    /// with the page-cut parts (off) it is not. Must-fail: asserting the
+    /// page-cut parts read it fails (the bug the switch fixes).
+    #[cfg(windows)]
+    #[test]
+    fn a_record_across_a_watch_page_written_on_its_second_page_is_read() {
+        let page = crate::watch::PAGE;
+        let step = 16u64;
+        // Slot 0 lies 8 bytes each side of the page boundary.
+        let start = page - 8;
+        let count = 4u32;
+        // The title wrote one byte of the second page: the record's 9th byte.
+        let written = vec![(page, page + 1)];
+        let read = |parts: Vec<(usize, usize)>| -> Vec<u64> {
+            parts.into_iter().flat_map(|(from, to)| whole_records(from, to, start, step, count)).collect()
+        };
+        assert_eq!(read(sync_record_parts(written.clone(), start, step, count)), vec![0]);
+        assert!(!read(page_parts(written)).contains(&0), "the page-cut parts read the straddling record");
+    }
+
+    /// The count's positive control: a record across a watch page is counted,
+    /// once, whichever of its pages was written; a heap on the step has none.
+    /// The page-cut parts read it in none of the cases. Must-fail: a count
+    /// that takes every heap as on the step gives 0 across.
+    #[cfg(windows)]
+    #[test]
+    fn records_across_a_watch_page_are_counted() {
+        let page = crate::watch::PAGE;
+        let step = 16u64;
+        // Slot 0 lies 8 bytes each side of the page boundary.
+        let start = page - 8;
+        let count = 4u32;
+        let first = vec![(page - 4, page - 3)];
+        let second = vec![(page, page + 1)];
+        let both = vec![(page, page + 1), (page - 4, page)];
+        for written in [first, second, both] {
+            assert_eq!(touched_records(&written, start, step, count), (1, 1), "{written:?}");
+            let read: Vec<u64> = page_parts(written)
+                .into_iter()
+                .flat_map(|(from, to)| whole_records(from, to, start, step, count))
+                .collect();
+            assert!(!read.contains(&0), "the page-cut parts read the straddling record");
+        }
+        // A record wholly in the second page: touched, not across.
+        assert_eq!(touched_records(&[(start + 16, start + 17)], start, step, count), (1, 0));
+        // A heap on the step, written across the boundary.
+        assert_eq!(touched_records(&[(page - 16, page + 16)], page - 32, step, count), (2, 0));
+        // Two page edges inside one written range of a long heap off the step.
+        let long = (2 * page / 16 + 4) as u32;
+        assert_eq!(touched_records(&[(start, start + long as usize * 16)], start, step, long).1, 3);
+    }
+
+    /// The count executes on the sync's own path: a heap placed off the step,
+    /// a record across its watch page copied as bytes, one [`sync_heaps`].
+    /// Needs a D3D12 host (said when there is none). Must-fail: without the
+    /// call in [`sync_heaps`] nothing is counted.
+    #[cfg(windows)]
+    #[test]
+    fn a_sync_counts_a_record_across_a_watch_page() {
+        use std::sync::atomic::Ordering::Relaxed;
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        const MEM_WRITE_WATCH: u32 = 0x20_0000;
+        const PAGE: usize = crate::watch::PAGE;
+        // SAFETY: a plain allocation of the test's.
+        let memory = unsafe {
+            VirtualAlloc(std::ptr::null(), 2 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE)
+        };
+        assert!(!memory.is_null());
+        assert_eq!(memory as usize % PAGE, 0);
+        let start = memory as usize + PAGE - 8;
+        let desc = HeapDesc { kind: SAMPLERS, count: 64, flags: SHADER_VISIBLE, nodes: 1 };
+        let made = PLACED_HEAPS[1].load(Relaxed);
+        let mut h: This = std::ptr::null();
+        assert_eq!(create(desc, Placement { address: start as u64, size: 64 * 16 }, &mut h), S_OK);
+        assert!(PLACED_HEAPS[1].load(Relaxed) > made, "the heap off the step is noted");
+        if heap(h).host().is_some() {
+            assert!(heap(h).written.is_some(), "a write-watched placed heap");
+            sync_heaps();
+            let before = RECORDS_ACROSS.load(Relaxed);
+            // SAFETY: slot 0's 16 bytes lie in the allocation.
+            unsafe { (start as *mut u8).write_bytes(0x5a, 16) };
+            sync_heaps();
+            assert!(RECORDS_ACROSS.load(Relaxed) > before, "the record across the page is counted");
+        } else {
+            eprintln!("no D3D12 host: not tested");
+        }
+        slot::<extern "system" fn(This) -> u32>(h, 0x10)(h);
+        // SAFETY: this allocation belongs to the test.
+        unsafe { VirtualFree(memory, 0, MEM_RELEASE) };
     }
 
     #[test]

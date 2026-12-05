@@ -141,6 +141,10 @@ pub extern "system" fn XMemVirtualAlloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    // A reservation that picks its place waits while the window is held for
+    // NVIDIA's libraries (`VICTORY_DLSS_WINDOW_HOLD=1`; Darner e6245bf,
+    // xmem.rs L552-L554).
+    let _window = if base.is_null() { victory_gpu::dlss_window::allocating() } else { None };
     let (lowest, highest) = address_range(flags);
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
         LowestStartingAddress: lowest as *mut c_void,
@@ -653,6 +657,9 @@ const WATCHED_BIT: usize = 1 << (usize::BITS - 1);
 /// address bounds ([`TITLE_TOP_BITS`]). The GPU rounds its write-watch
 /// queries out to 64 KiB boundaries.
 fn watched_reservation(layout: Layout) -> *mut c_void {
+    // Picks its place in the title's window: waits while it is held
+    // (`VICTORY_DLSS_WINDOW_HOLD=1`).
+    let _window = victory_gpu::dlss_window::allocating();
     let large_align = layout.align() > PAGE;
     let (lowest, highest) = address_range(0);
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
