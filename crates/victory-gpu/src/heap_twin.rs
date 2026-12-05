@@ -63,8 +63,8 @@
 //!    ours to its physical pages are also made in the heap.
 //! 2. No page-mapping copy (MEM-A22) moves the heap's GPU mappings.
 //! 3. Every earlier host submission has run when the next one is synced:
-//!    true while each is waited for (the default; on is refused with
-//!    `VICTORY_LATE_WAIT`), so the CPU never writes twin bytes a list in
+//!    true while each is waited for (admission checks effective late
+//!    submission, including the relay default), so the CPU never writes twin bytes a list in
 //!    flight reads.
 //! 4. The driver offers GPU upload heaps (a resizable BAR); without one no
 //!    twin is made and copies are made as for other private memory.
@@ -190,12 +190,6 @@ pub fn asked(base_null: bool, size: usize, kind: u32, flags: u64, protect: u32) 
     }
 }
 
-/// `VICTORY_LATE_WAIT` asked at launch: submissions not waited for, which
-/// the twin's sync does not allow for (assumption 3).
-fn late_asked() -> bool {
-    std::env::var("VICTORY_LATE_WAIT").is_ok_and(|v| !matches!(v.trim(), "" | "0"))
-}
-
 /// The heap: `[start, end)`, end 0 for none yet; whether it is private.
 static RANGE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static PRIVATE: AtomicBool = AtomicBool::new(false);
@@ -214,9 +208,11 @@ fn wants_private_in(mode: Mode, base_null: bool, kind: u32, flags: u64) -> bool 
     if !mode.on() || !is_heap_request(base_null, kind, flags) {
         return false;
     }
-    if late_asked() {
+    // The relay can enable late submission even with VICTORY_LATE_WAIT
+    // unset. With a single twin, CPU sync must follow all previous readers.
+    if crate::host::late() {
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN is off with VICTORY_LATE_WAIT: its sync needs every submission waited for"));
+        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN refused with effective late submission: its sync needs every submission waited for"));
         return false;
     }
     !CLAIMED.swap(true, SeqCst)
@@ -1068,6 +1064,29 @@ pub(crate) fn line(frames: f64) {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+
+    #[test]
+    fn heap_twin_admission_obeys_effective_late_submission() {
+        const CHILD: &str = "VICTORY_TEST_TWIN_ADMISSION";
+        const TEST: &str = "heap_twin::tests::heap_twin_admission_obeys_effective_late_submission";
+        if let Some(expected) = std::env::var_os(CHILD) {
+            let admitted = wants_private_in(Mode::Ro, true, RESERVE | PAGES_64K, GRAPHICS | ADDRESS_32BIT);
+            assert_eq!(admitted, expected == "admit");
+            return;
+        }
+        for (explicit_wait, expected) in [(None, "refuse"), (Some("0"), "admit")] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", TEST]).env(CHILD, expected).env("VICTORY_RELAY", "2")
+                .env_remove("VICTORY_LATE_WAIT").env_remove("VICTORY_GPU_TIMING")
+                .env_remove("VICTORY_KEEP_SNAPSHOTS");
+            if let Some(wait) = explicit_wait {
+                child.env("VICTORY_LATE_WAIT", wait);
+            }
+            let result = child.output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        }
+    }
 
     const RESERVE: u32 = 0x2000;
     /// 64 KiB pages: the 2 MiB bit and the one beside it.
