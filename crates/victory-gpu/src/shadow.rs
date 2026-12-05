@@ -5893,6 +5893,21 @@ fn by_parts(runs: Vec<(usize, usize, bool)>, pages: &[(usize, u64)], parts: &[u1
     out
 }
 
+/// Compare only stable parts inside the requested span.
+fn arch2_differing_parts(range: (usize, usize), mask: u16, copy: &[u8], title: &[u8]) -> u16 {
+    let (from, to) = range;
+    let base = from / PAGE * PAGE;
+    let mut differing = 0;
+    for part in (0..16).filter(|&part| mask & (1 << part) != 0) {
+        let start = (base + part * KERNEL_PAGE).max(from) - from;
+        let end = (base + (part + 1) * KERNEL_PAGE).min(to) - from;
+        if copy[start..end] != title[start..end] {
+            differing |= 1 << part;
+        }
+    }
+    differing
+}
+
 #[cfg(test)]
 thread_local! {
     static ARCH2_AFTER_TAKE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
@@ -5981,14 +5996,14 @@ mod landing_tests {
             ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
             std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
         }
-        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE));
+        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE), None);
         assert!(crate::arch2::test_count("diverge") >= 1, "MUST FAIL: the missed part-1 write not counted as a divergence");
         assert!(crate::arch2::test_count("samples") >= 1, "the canary observed: not a vacuous zero");
         // Positive control: a fully-current copy has no divergence.
         crate::arch2::test_reset();
         // SAFETY: inside the aligned buffers.
         unsafe { std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, 2 * PAGE) };
-        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE));
+        shadow.arch2_canary(&[(t / PAGE, 0)], &[1u16], (t, t + PAGE), None);
         assert_eq!(crate::arch2::test_count("diverge"), 0, "a current copy: no divergence");
         assert!(crate::arch2::test_count("samples") >= 1, "the control was observed");
         crate::watch::arch2_test_clear(t / PAGE);
@@ -6025,7 +6040,7 @@ mod landing_tests {
             std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
             ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
         }
-        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE), None);
         assert_eq!(crate::arch2::test_count("diverge"), 0,
             "MUST FAIL: a part faulted during the take (in the live mask) counted as a lost write");
         assert!(crate::arch2::test_count("maskdiff") >= 1, "the concurrent part is counted apart");
@@ -6063,7 +6078,7 @@ mod landing_tests {
             std::ptr::copy_nonoverlapping(t as *const u8, c as *mut u8, KERNEL_PAGE);
             ((t + KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
         }
-        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE), None);
         assert!(crate::arch2::test_count("diverge") >= 1, "the lost write is counted");
         assert!(crate::watch::arch2_test_is_whole(block), "MUST FAIL: the block not fell back to the whole-block re-read");
         assert!(crate::arch2::test_count("fallback") >= 1, "the fallback is counted");
@@ -6094,7 +6109,7 @@ mod landing_tests {
                 ((t + k * KERNEL_PAGE + 5) as *mut u8).write_volatile(9);
             }
         }
-        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE));
+        shadow.arch2_canary(&[(block, 0)], &[1u16], (t, t + PAGE), None);
         assert_eq!(crate::arch2::test_count("diverge"), 15,
             "a whole-open state cannot excuse bytes omitted from the take");
         assert_eq!(crate::arch2::test_count("samples"), 1);
@@ -6102,6 +6117,29 @@ mod landing_tests {
         crate::watch::arch2_test_clear(block);
         crate::arch2::test_on(None);
         crate::arch2::test_canary_rate(None);
+    }
+
+    #[test]
+    fn arch2_legacy_canary_observes_writes_already_reset_by_another_asking() {
+        let mut room = vec![0u8; 2 * PAGE];
+        let mut bytes = vec![0u8; PAGE];
+        let t = (room.as_mut_ptr() as usize).next_multiple_of(PAGE);
+        let block = t / PAGE;
+        let copy = Shadow::unbacked(t as u64, bytes.as_mut_ptr(), PAGE as u64, false);
+        crate::arch2::test_on(Some(true));
+        crate::arch2::test_canary_rate(Some(1));
+        crate::arch2::test_reset();
+        let now = crate::watch::arch2_test_note_part(block, 1);
+        // The observed take skipped part 1. A title store then lands and a
+        // different asking resets the bit and publishes the part to the journal.
+        unsafe { ((t + KERNEL_PAGE) as *mut u8).write_volatile(8) };
+        crate::watch::arch2_test_note_part(block, 2);
+        copy.arch2_canary(&[(block, 0)], &[1], (t, t + PAGE), Some(now));
+        assert_eq!(crate::arch2::test_count("diverge"), 0);
+        assert_eq!(crate::arch2::test_count("maskdiff"), 1, "the later write is still owed");
+        assert_eq!(crate::arch2::test_count("samples"), 1);
+        crate::arch2::test_canary_rate(None);
+        crate::arch2::test_on(None);
     }
 
     fn landed_once(free: bool) {
@@ -8551,10 +8589,9 @@ impl Shadow {
         let mut bytes = 0;
         let mut unshared = 0;
         let mut at = from;
-        // ARCH2-BATCH (`VICTORY_ARCH2_BATCH=1`, off: per block as before): one
-        // guards take finds the blocks with nothing dirty; only the others
-        // take the per-block path (unchanged: re-snapshotted under `copied`).
-        // The canary also samples blocks accepted by the batch.
+        // ARCH2-BATCH takes the guards once for multiple shared blocks.
+        // Each answer is checked at its use site, after the earlier blocks
+        // have refreshed. The byte canary samples accepted answers there.
         let blocks: Vec<usize> = crate::inplace::shared_blocks(from / PAGE, to.div_ceil(PAGE));
         // ARCH2-VERFAST (`VICTORY_ARCH2_VERFAST=1`, off: as before): a block this
         // copy found clean is skipped on one lock-free version check while its
@@ -8566,24 +8603,16 @@ impl Shadow {
         // already took (before this range's first byte was read), instead of one
         // more guards take each inside `update_backing`.
         let copyfast = crate::arch2::copyfast();
-        let mut pre: Vec<Option<crate::watch::backing::Snapshot>> = Vec::new();
-        let clean: Vec<bool> = if verfast {
-            let (clean, kept) = self.arch2_verfast_clean(&blocks, from, to);
-            pre = kept;
-            clean
+        let (clean, mut pre) = if verfast {
+            self.arch2_verfast_clean(&blocks, from, to)
         } else if arch2_batch() && blocks.len() > 1 {
             let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
             let span = (self.start as usize, (self.start + self.len) as usize);
-            let items: Vec<(usize, (usize, usize))> =
+            let items: Vec<_> =
                 blocks.iter().map(|&b| (b, ((b * PAGE).max(from), ((b + 1) * PAGE).min(to)))).collect();
-            let snapshots = crate::watch::backing::snapshots(lifetime, span, &items);
-            let clean = snapshots.iter().map(|s| s.as_ref().is_some_and(|s| s.dirty == 0)).collect();
-            if copyfast {
-                pre = snapshots.into_iter().map(|s| s.filter(|s| s.dirty != 0)).collect();
-            }
-            clean
+            (Vec::new(), crate::watch::backing::snapshots(lifetime, span, &items))
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         for (i, &block) in blocks.iter().enumerate() {
             let start = (block * PAGE).max(from);
@@ -8593,12 +8622,9 @@ impl Shadow {
             }
             if clean.get(i).copied().unwrap_or(false) {
                 crate::arch2::note_taken(true, 0);
-                if !verfast {
-                    crate::arch2::note_batch_skip();
-                    self.arch2_check_batch_skip(block, (start, end));
-                }
             } else {
-                let carried = if copyfast { pre.get_mut(i).and_then(Option::take) } else { None };
+                let batched = pre.get_mut(i).and_then(Option::take);
+                let carried = batched.filter(|s| s.dirty == 0 || copyfast);
                 bytes += self.update_backing(block, start, end, carried);
             }
             at = end;
@@ -8666,30 +8692,11 @@ impl Shadow {
             let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
             let asked: Vec<(usize, (usize, usize))> = misses.iter().map(|&i| items[i]).collect();
             let snapshots = crate::watch::backing::snapshots(lifetime, span, &asked);
-            for (&i, mut snapshot) in misses.iter().zip(snapshots) {
-                self.arch2_verfast.keep(items[i].0, snapshot.as_ref());
-                if snapshot.as_ref().is_some_and(|s| s.dirty == 0) {
-                    clean[i] = true;
-                    crate::arch2::note_batch_skip();
-                    let (block, range) = items[i];
-                    self.arch2_check_batch_skip(block, range);
-                } else {
-                    // ARCH2-COPYFAST: hand the dirty take to `update_backing`.
-                    kept[i] = snapshot.take();
-                }
+            for (&i, snapshot) in misses.iter().zip(snapshots) {
+                kept[i] = snapshot;
             }
         }
         (clean, kept)
-    }
-
-    fn arch2_check_batch_skip(&self, block: usize, range: (usize, usize)) {
-        if crate::arch2::canary_sample_now() {
-            let lifetime = self.arch2_lifetime.get_or_init(|| Arc::new(()));
-            let _copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
-            if self.arch2_backing_canary(lifetime, block, range) {
-                crate::arch2::note_batch_canary(false);
-            }
-        }
     }
 
     fn update_backing(
@@ -8707,18 +8714,25 @@ impl Shadow {
         let mut bytes = 0;
         let mut taken = 0;
         let mut current = None;
-        let from_batch = carried.is_some();
-        let mut carried = carried;
-        // A new generation can arrive during the take. Give an observed
-        // transition one more take before submission, and leave later writes
-        // dirty for the next asking. A carried range snapshot was taken before
-        // this range's first byte, and its consumption below leaves everything
-        // written since then dirty: no second take is owed.
+        // The batch ran before earlier blocks and before this lock. A write,
+        // re-arm or remap may have invalidated either a clean or a dirty answer.
+        let mut carried = carried.filter(|snapshot| {
+            let current = backing::batch_current(block, snapshot);
+            if !current {
+                crate::arch2::note_batch_refresh();
+            }
+            current
+        });
+        let mut batch_scope = None;
         for _ in 0..2 {
-            let from_carried = carried.is_some();
             let snapshot = match carried.take() {
                 Some(snapshot) => {
-                    crate::arch2::note_copyfast_saved(crate::arch2::CF_SNAPSHOT);
+                    if snapshot.dirty == 0 {
+                        crate::arch2::note_batch_skip();
+                    } else {
+                        crate::arch2::note_copyfast_saved(crate::arch2::CF_SNAPSHOT);
+                    }
+                    batch_scope = Some(snapshot.dirty);
                     Some(snapshot)
                 }
                 None => backing::snapshot(lifetime, block, span, range),
@@ -8754,9 +8768,13 @@ impl Shadow {
             if clean {
                 current = Some(snapshot);
             }
-            if !changed || from_carried {
+            if !changed {
                 break;
             }
+            // An observed transition is owed before submission, including a
+            // write to a part omitted by the carried mask. The retry uses a
+            // fresh snapshot; later writes remain dirty for the next asking.
+            batch_scope = None;
         }
         if taken != 0 && from == (block * PAGE).max(span.0) && to == ((block + 1) * PAGE).min(span.1) {
             let page = &mut copied.pages[block - span.0 / PAGE];
@@ -8776,15 +8794,14 @@ impl Shadow {
         if taken != 0 {
             crate::arch2::note_guard_report(taken);
         }
-        if crate::arch2::canary_sample_now() && self.arch2_backing_canary(lifetime, block, range) && from_batch {
-            crate::arch2::note_batch_canary(true);
+        if crate::arch2::canary_sample_now() {
+            self.arch2_backing_canary(lifetime, block, range, batch_scope);
         }
         drop(copied);
         bytes
     }
 
-    /// Returns whether any part of the exercised view range was judged.
-    fn arch2_backing_canary(&self, lifetime: &Arc<()>, block: usize, range: (usize, usize)) -> bool {
+    fn arch2_backing_canary(&self, lifetime: &Arc<()>, block: usize, range: (usize, usize), batch_scope: Option<u16>) {
         use crate::watch::backing;
         let base = block * PAGE;
         let (from, to) = range;
@@ -8792,11 +8809,11 @@ impl Shadow {
             .fold(0u16, |mask, part| mask | (1 << part));
         if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) {
             crate::arch2::note_unjudged(scope);
-            return false;
+            return;
         }
         let Some(before) = backing::observe(lifetime, block).filter(|view| view.clean & scope != 0) else {
             crate::arch2::note_unjudged(scope);
-            return false;
+            return;
         };
         let mut title = vec![0; to - from];
         crate::host::copy_mapped(title.as_mut_ptr(), from as *const u8, title.len(), false);
@@ -8804,16 +8821,25 @@ impl Shadow {
         let clean = if self.landing.load(Ordering::Acquire) || self.has_pending.load(Ordering::Acquire) { 0 } else { clean };
         crate::arch2::note_unjudged(scope & !clean);
         if clean == 0 {
-            return false;
+            return;
         }
         // SAFETY: this is inside the copy and the copied lock is held.
         let held = unsafe { std::slice::from_raw_parts(self.data.add(from - self.start as usize), to - from) };
-        let mut diverged = 0;
-        for part in (0..16).filter(|&part| clean & (1 << part) != 0) {
-            let a = (base + part * KERNEL_PAGE).max(from) - from;
-            let b = (base + (part + 1) * KERNEL_PAGE).min(to) - from;
-            if held[a..b] != title[a..b] {
-                diverged |= 1 << part;
+        let diverged = arch2_differing_parts(range, clean, held, &title);
+        if let Some(carried) = batch_scope {
+            let observed = if carried == 0 { clean } else { clean & carried };
+            if observed != 0 {
+                let check = crate::arch2::note_batch_canary(carried != 0, diverged & observed);
+                if check {
+                    let part = observed.trailing_zeros() as usize;
+                    let offset = (base + part * KERNEL_PAGE).max(from) - from;
+                    // Plant one stale byte in a scratch copy of the reference.
+                    // The title and the bytes that feed the GPU stay untouched.
+                    let mut stale = title.clone();
+                    stale[offset] ^= 1;
+                    let caught = arch2_differing_parts(range, observed, &stale, &title) == 1 << part;
+                    crate::arch2::note_batch_control(carried != 0, block, part, caught);
+                }
             }
         }
         crate::arch2::canary_result(base, diverged, 0);
@@ -8822,7 +8848,6 @@ impl Shadow {
             crate::watch::arch2_fallback_whole(block);
             crate::arch2::note_canary_fallback();
         }
-        true
     }
 
     fn update_free_legacy(&self, from: usize, to: usize) -> usize {
@@ -8973,7 +8998,7 @@ impl Shadow {
         // nothing. The copied lock is let go first (the canary takes pending).
         if arch2 {
             if crate::arch2::canary_rate() > 0 {
-                self.arch2_canary(&again_at, &parts, (from, to));
+                self.arch2_canary(&again_at, &parts, (from, to), Some(now));
             }
         }
         bytes
@@ -8987,7 +9012,7 @@ impl Shadow {
     /// pending shader range over it is skipped: a card write there is not a
     /// lost title write. Skips are counted, so zero divergences with zero
     /// samples is NO OBSERVATION, never safety (CONDUCTOR vacuous-zero rule).
-    fn arch2_canary(&self, again_at: &[(usize, u64)], parts: &[u16], range: (usize, usize)) {
+    fn arch2_canary(&self, again_at: &[(usize, u64)], parts: &[u16], range: (usize, usize), asking: Option<u64>) {
         let start = self.start as usize;
         let end = start + self.len as usize;
         let landing = self.landing.load(Ordering::Acquire);
@@ -9016,7 +9041,10 @@ impl Shadow {
             }
             // SAFETY: inside the copy's own CPU buffer (`data`), the page just
             // taken; the refresh reads it here as `cpu_side` does in tests.
-            let copy = unsafe { std::slice::from_raw_parts(self.data.add(from - start), to - from) };
+            let copy = {
+                let _copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
+                unsafe { std::slice::from_raw_parts(self.data.add(from - start), to - from) }.to_vec()
+            };
             // SAFETY: title memory of this copy's range; reads do not fault on
             // a read-only part, and pages not there read as zeros.
             crate::host::copy_mapped(title.as_mut_ptr(), from as *const u8, to - from, false);
@@ -9033,11 +9061,15 @@ impl Shadow {
             // unguarded read-write memory, and every diverged part, 26 of 26,
             // had its bit SET when compared. Asked without reset, after the
             // title bytes. Not write-watched: 0 (judged as before).
-            let ww = crate::watch::write_watch_parts(page);
-            if ww != 0 {
-                crate::arch2::note_canary_ww((ww & !(mask | crate::watch::arch2_live_parts(page))).count_ones() as u64);
+            let (ww, noted) = asking.map_or_else(|| (crate::watch::write_watch_parts(page), 0), |now| {
+                crate::watch::arch2_after_asking_parts(page, now)
+            });
+            let live = crate::watch::arch2_live_parts(page);
+            let known = mask | live;
+            if ww & !known != 0 {
+                crate::arch2::note_canary_ww((ww & !known).count_ones() as u64);
             }
-            let eff = mask | crate::watch::arch2_live_parts(page) | ww;
+            let eff = known | ww | noted;
             let mut diverged = 0u16;
             let mut maskdiff = 0u16;
             let mut unjudged = 0;
@@ -9057,13 +9089,17 @@ impl Shadow {
                     }
                 }
             }
+            let later = maskdiff & noted & !(known | ww);
+            if later != 0 {
+                crate::arch2::note_canary_later_note(later.count_ones() as u64);
+            }
             crate::arch2::note_unjudged(unjudged);
             if unjudged != u16::MAX {
                 crate::arch2::canary_result(at, diverged, maskdiff);
             }
             if diverged != 0 {
                 tracing::debug!(target: "victory_gpu::host", at, from, to, mask, unjudged, diverged, "ARCH2 legacy mismatch");
-                arch2_divergence_log("legacy", self, page, diverged, mask, eff, from, copy, &title[..to - from]);
+                arch2_divergence_log("legacy", self, page, diverged, mask, eff, from, &copy, &title[..to - from]);
                 // Current page protection cannot tell when a difference arose.
                 // Keep it visible and use whole takes on subsequent askings.
                 fell.push(page);
@@ -16715,7 +16751,7 @@ fn arch2_divergence_log(site: &str, copy: &Shadow, page: usize, diverged: u16, m
 
 /// `VICTORY_ARCH2_BATCH=1`: [`Shadow::update_free`] snapshots a range's shared
 /// blocks under one guards take and skips the clean ones. Off by default.
-fn arch2_batch() -> bool {
+pub(crate) fn arch2_batch() -> bool {
     #[cfg(test)]
     {
         if let Some(v) = BATCH_HERE.get() {

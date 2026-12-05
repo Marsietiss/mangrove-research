@@ -69,11 +69,12 @@ pub(crate) struct Mat {
 }
 
 /// A block's entry for one epoch. `Cold`: the block is not of the population
-/// that repeats (it closes, so the journal answers for it); `Hot(None)`: a fill
-/// is under way; `Hot(Some)`: the snapshot is ready to read.
+/// that repeats (it closes, so the journal answers for it); `Filling`: an
+/// owner is reading the backing; `Ready`: the snapshot is ready to read.
 enum Slot {
     Cold,
-    Hot(Option<Arc<Mat>>),
+    Filling(Arc<()>),
+    Ready(Arc<Mat>),
 }
 
 struct Entry {
@@ -86,13 +87,15 @@ struct Table {
     /// By virtual block. Every view of one physical backing is entered together
     /// and points at the same snapshot, so two views share one materialization.
     entries: BTreeMap<usize, Entry>,
+    /// Invalidations between looking up a backing and claiming its views.
+    revision: u64,
     /// (canonical backing, epoch) -> materializations made. The max of these is
     /// the counter that must read 1: more than one means a tracked write dropped
     /// the snapshot mid-epoch (counted apart, `invalidations`).
     copies: BTreeMap<((usize, u64), u64), u32>,
 }
 
-static TABLE: Mutex<Table> = Mutex::new(Table { entries: BTreeMap::new(), copies: BTreeMap::new() });
+static TABLE: Mutex<Table> = Mutex::new(Table { entries: BTreeMap::new(), revision: 0, copies: BTreeMap::new() });
 
 fn table() -> std::sync::MutexGuard<'static, Table> {
     TABLE.lock().unwrap_or_else(|e| e.into_inner())
@@ -106,9 +109,10 @@ pub(crate) fn begin(number: u64) {
     if !arch2::on() || number == 0 {
         return;
     }
+    let mut t = table();
     OPEN.store(number, Relaxed);
     arch2::note_epoch(arch2::E_EPOCHS, 1);
-    let mut t = table();
+    t.revision = t.revision.wrapping_add(1);
     t.entries.clear();
     t.copies.clear();
     drop(t);
@@ -245,13 +249,20 @@ pub(crate) fn source(block: usize) -> Option<Arc<Mat>> {
     let mut waits = 0u32;
     loop {
         // The table alone (a leaf lock, let go before the guards are taken).
-        let found = match table().entries.get(&block) {
-            Some(e) if e.epoch == epoch => match &e.slot {
-                Slot::Hot(Some(mat)) => Some(Ok(mat.clone())),
-                Slot::Hot(None) => Some(Err(())),
-                Slot::Cold => None,
-            },
-            _ => None,
+        let (found, revision) = {
+            let t = table();
+            if current() != Some(epoch) {
+                return None;
+            }
+            let found = match t.entries.get(&block) {
+                Some(e) if e.epoch == epoch => match &e.slot {
+                    Slot::Ready(mat) => Some(Ok(mat.clone())),
+                    Slot::Filling(_) => Some(Err(())),
+                    Slot::Cold => return None,
+                },
+                _ => None,
+            };
+            (found, t.revision)
         };
         match found {
             Some(Ok(mat)) => {
@@ -283,33 +294,40 @@ pub(crate) fn source(block: usize) -> Option<Arc<Mat>> {
             // the next take of it does not ask the guards again; a write that
             // opens it drops this note (`invalidate`), so it is asked anew.
             let mut t = table();
-            t.entries.insert(block, Entry { epoch, slot: Slot::Cold });
+            if current() == Some(epoch) && revision == t.revision {
+                t.entries.entry(block).or_insert(Entry { epoch, slot: Slot::Cold });
+            }
             return None;
         };
         // Claim, or take the snapshot a sibling view already holds.
+        let fill = Arc::new(());
         let claimed = {
             let mut t = table();
+            if current() != Some(epoch) || revision != t.revision {
+                return None;
+            }
             let mut sibling = None;
             for &view in &id.views {
                 if let Some(e) = t.entries.get(&view)
                     && e.epoch == epoch
                 {
                     sibling = Some(match &e.slot {
-                        Slot::Hot(Some(mat)) => Ok(mat.clone()),
-                        _ => Err(()),
+                        Slot::Ready(mat) => Ok(mat.clone()),
+                        Slot::Filling(_) => Err(()),
+                        Slot::Cold => continue,
                     });
                     break;
                 }
             }
             match sibling {
                 Some(Ok(mat)) => {
-                    t.entries.insert(block, Entry { epoch, slot: Slot::Hot(Some(mat.clone())) });
+                    t.entries.insert(block, Entry { epoch, slot: Slot::Ready(mat.clone()) });
                     Some(Ok(mat))
                 }
                 Some(Err(())) => Some(Err(())),
                 None => {
                     for &view in &id.views {
-                        t.entries.insert(view, Entry { epoch, slot: Slot::Hot(None) });
+                        t.entries.insert(view, Entry { epoch, slot: Slot::Filling(fill.clone()) });
                     }
                     None
                 }
@@ -338,10 +356,33 @@ pub(crate) fn source(block: usize) -> Option<Arc<Mat>> {
         let mut bytes = vec![0u8; PAGE].into_boxed_slice();
         // (Pages not there read as zeros, as every refresh read does.)
         crate::host::copy_mapped(bytes.as_mut_ptr(), id.base as *const u8, PAGE, false);
+        #[cfg(test)]
+        AFTER_READ.with(|hook| {
+            let hook = hook.borrow_mut().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        });
         let mat = Arc::new(Mat { bytes });
         let mut t = table();
+        let owns = |t: &Table, view: usize| {
+            t.entries.get(&view).is_some_and(|entry| {
+                entry.epoch == epoch
+                    && matches!(&entry.slot, Slot::Filling(owner) if Arc::ptr_eq(owner, &fill))
+            })
+        };
+        // A writer may have invalidated this claim, and another reader may
+        // already own its replacement. Never publish or return our old bytes.
+        if current() != Some(epoch) || !id.views.iter().all(|&view| owns(&t, view)) {
+            for &view in &id.views {
+                if owns(&t, view) {
+                    t.entries.remove(&view);
+                }
+            }
+            return None;
+        }
         for &view in &id.views {
-            t.entries.insert(view, Entry { epoch, slot: Slot::Hot(Some(mat.clone())) });
+            t.entries.insert(view, Entry { epoch, slot: Slot::Ready(mat.clone()) });
         }
         let copies = t.copies.entry((id.key, epoch)).or_insert(0);
         *copies += 1;
@@ -371,6 +412,11 @@ pub(crate) fn invalidate(blocks: impl Iterator<Item = usize>) {
     }
     let mut t = table();
     let mut dropped = 0u64;
+    let mut blocks = blocks.peekable();
+    if blocks.peek().is_none() {
+        return;
+    }
+    t.revision = t.revision.wrapping_add(1);
     for block in blocks {
         if t.entries.remove(&block).is_some() {
             dropped += 1;
@@ -388,6 +434,16 @@ pub(crate) fn note_staged(bytes: usize) {
     arch2::note_epoch(E_STAGED, bytes as u64);
 }
 
+#[cfg(test)]
+thread_local! {
+    static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_after_read(hook: impl FnOnce() + 'static) {
+    AFTER_READ.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
 /// Tests: the epoch clock, without a submission. `None` closes it.
 #[cfg(test)]
 pub(crate) fn test_epoch(number: Option<u64>) {
@@ -401,6 +457,9 @@ pub(crate) fn test_epoch(number: Option<u64>) {
 /// process-wide, and the OS may reuse a freed address for the next test).
 #[cfg(test)]
 pub(crate) fn test_reset() {
+    AFTER_READ.with(|hook| {
+        hook.borrow_mut().take();
+    });
     let mut t = table();
     t.entries.clear();
     t.copies.clear();

@@ -220,3 +220,60 @@ fn arch2_epoch_opens_at_the_submission_boundary_and_closes_after_it() {
     arch2::test_reset();
     crate::arch2::test_on(None);
 }
+
+/// Invalidation between reading and publishing must defeat the old fill,
+/// even if a replacement has already read and published both aliases.
+#[test]
+fn arch2_epoch_a_cancelled_fill_cannot_overwrite_its_replacement() {
+    let rig = arch2_setup(0);
+    whole_open_cooldown(&rig);
+    let at = rig.one + 8;
+    let alias = rig.two / BLOCK;
+    epoch::test_epoch(Some(1));
+    epoch::test_after_read(move || {
+        store(at, 9);
+        wrote(at, 1);
+        let replacement = epoch::source(alias).expect("a new fill after invalidation");
+        assert_eq!(replacement.bytes[8], 9);
+    });
+    let cancelled = epoch::source(rig.one / BLOCK);
+    assert!(cancelled.is_none(), "a cancelled fill may not return its obsolete bytes");
+    assert_eq!(epoch::source(alias).unwrap().bytes[8], 9, "the newer publish must survive");
+}
+
+#[test]
+fn arch2_epoch_a_kernel_asking_retires_staged_private_bytes() {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    };
+    const MEM_WRITE_WATCH: u32 = 0x20_0000;
+
+    let _reset = arch2_setup(0);
+    // SAFETY: this test owns a fresh committed write-watched reservation.
+    let mem = unsafe {
+        VirtualAlloc(std::ptr::null(), BLOCK, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE)
+    };
+    assert!(!mem.is_null());
+    let start = mem as usize;
+    let block = start / BLOCK;
+    arch2_fallback_whole(block);
+    store(start + 8, 1);
+    let ask = || {
+        let _hold = Asking::hold(block, block + 1);
+        kernel_written(block, block + 1).expect("a write-watched reservation")
+    };
+    assert!(!ask().is_empty(), "the initial store was observed and its bit reset");
+    epoch::test_epoch(Some(1));
+    assert_eq!(epoch::source(block).unwrap().bytes[8], 1);
+
+    store(start + 8, 9);
+    assert_ne!(write_watch_parts(block) & 1, 0, "the second store set its write-watch bit");
+    assert!(ask().iter().any(|&(page, parts)| page == block && parts & 1 != 0));
+    let reset = write_watch_parts(block);
+    let refreshed = epoch::source(block).unwrap().bytes[8];
+    arch2_test_clear(block);
+    // SAFETY: this is the reservation base; no references to it survive.
+    assert_ne!(unsafe { VirtualFree(mem, 0, MEM_RELEASE) }, 0);
+    assert_eq!(reset, 0, "the second asking reset the write-watch bit");
+    assert_eq!(refreshed, 9, "a reported kernel write must retire the older staged bytes");
+}

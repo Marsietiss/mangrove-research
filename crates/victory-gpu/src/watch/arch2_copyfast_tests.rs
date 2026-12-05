@@ -119,3 +119,90 @@ fn arch2_copyfast_a_range_consumes_the_batched_snapshot() {
     drop(copy);
     crate::shadow::test_batch(None);
 }
+#[test]
+fn arch2_batch_canary_judges_both_arms_and_catches_a_stale_part() {
+    let rig = arch2_setup(10_000_000);
+    crate::arch2::test_verfast(Some(true));
+    crate::arch2::test_copyfast(Some(true));
+    crate::arch2::test_canary_rate(Some(1));
+    crate::shadow::test_batch(Some(true));
+    // Close both views of both blocks so dirty, freshly copied parts can
+    // become stable enough to judge.
+    let _ = writes(rig.one, rig.one + 2 * BLOCK, true);
+    let _ = writes(rig.two, rig.two + 2 * BLOCK, true);
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    let shadow_bytes = bytes.as_mut_ptr();
+    let copy = Shadow::unbacked(rig.two as u64, shadow_bytes, (2 * BLOCK) as u64, false);
+
+    assert_eq!(copy.update(rig.two, 2 * BLOCK), 2 * BLOCK);
+    assert!(crate::arch2::test_count("batch_carried") > 0);
+    assert_eq!(crate::arch2::test_count("batch_carried_control"), 2);
+    assert_eq!(copy.update(rig.two, 2 * BLOCK), 0);
+    assert!(crate::arch2::test_count("batch_clean") > 0);
+    assert_eq!(crate::arch2::test_count("batch_clean_control"), 2);
+    assert_eq!(crate::arch2::test_count("diverge"), 0);
+
+    // Check an actual stale mirror byte via a clean batch, beyond the
+    // production scratch control. Suppress VERFAST so it cannot hide BATCH.
+    crate::arch2::test_verfast(Some(false));
+    crate::arch2::test_copyfast(Some(false));
+    // SAFETY: this test owns the backing bytes, and no refresh is in flight.
+    unsafe { *shadow_bytes.add(KERNEL_PAGE + 3) ^= 1 };
+    copy.update(rig.two, 2 * BLOCK);
+    assert_eq!(crate::arch2::test_count("batch_clean_bad"), 1);
+    assert_eq!(crate::arch2::test_count("diverge"), 1);
+    crate::arch2::test_canary_rate(None);
+    crate::shadow::test_batch(None);
+}
+
+#[test]
+fn arch2_copyfast_rechecks_a_later_blocks_clean_snapshot_after_a_reported_write() {
+    let rig = arch2_setup(10_000_000);
+    crate::arch2::test_verfast(Some(true));
+    crate::arch2::test_copyfast(Some(true));
+    crate::arch2::test_canary_rate(Some(0));
+    crate::shadow::test_batch(Some(true));
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    let shadow = Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), (2 * BLOCK) as u64, false);
+    assert_eq!(shadow.update(rig.two, 2 * BLOCK), 2 * BLOCK);
+    // The dirty first block and clean second block are both VERFAST misses:
+    // the first batch held dirty snapshots and installed no clean hit.
+    let first = rig.one + 8;
+    let second = rig.one + BLOCK + 8;
+    // SAFETY: addresses belong to the two views of the rig.
+    unsafe { (first as *mut u8).write_volatile(1) };
+    crate::shadow::arch2_after_backing_take(Some(Box::new(move || {
+        // SAFETY: the rig outlives the refresh and this hook.
+        unsafe { (second as *mut u8).write_volatile(9) };
+        wrote(second, 1);
+    })));
+    shadow.update(rig.two, 2 * BLOCK);
+    assert_eq!(shadow.cpu_side(rig.two + BLOCK + 8, 1), [9], "earlier batch answers cannot hide a write to a later block");
+    assert_eq!(crate::arch2::test_count("batch_refresh"), 1, "the stale batch answer was replaced");
+    crate::arch2::test_canary_rate(None);
+    crate::shadow::test_batch(None);
+}
+
+#[test]
+fn arch2_copyfast_retries_when_a_carried_take_observes_a_new_generation() {
+    let rig = arch2_setup(10_000_000);
+    crate::arch2::test_verfast(Some(true));
+    crate::arch2::test_copyfast(Some(true));
+    crate::shadow::test_batch(Some(true));
+    let mut bytes = vec![0u8; 2 * BLOCK];
+    let shadow = Shadow::unbacked(rig.two as u64, bytes.as_mut_ptr(), (2 * BLOCK) as u64, false);
+    assert_eq!(shadow.update(rig.two, 2 * BLOCK), 2 * BLOCK);
+    let at = rig.one + 8;
+    // SAFETY: this test owns both views of the rig.
+    unsafe { (at as *mut u8).write_volatile(1) };
+    crate::shadow::arch2_after_backing_take(Some(Box::new(move || {
+        // SAFETY: the rig outlives the refresh and this hook.
+        unsafe { ((at + KERNEL_PAGE) as *mut u8).write_volatile(9) };
+        wrote(at + KERNEL_PAGE, 1);
+    })));
+    let before = crate::arch2::test_count("cf_snapshot");
+    shadow.update(rig.two, 2 * BLOCK);
+    assert!(crate::arch2::test_count("cf_snapshot") > before, "the refresh used a carried dirty mask");
+    assert_eq!(shadow.cpu_side(rig.two + KERNEL_PAGE + 8, 1), [9], "an observed new generation was owed before submission");
+    crate::shadow::test_batch(None);
+}

@@ -768,6 +768,11 @@ fn kernel_written_in(start: usize, end: usize) -> Option<Vec<(usize, u16)>> {
                 _ => pages.push((page, part)),
             }
         }
+        // The kernel has reset these bits. Retire any staged bytes before
+        // publishing the answer for this write to the journal.
+        if !pages.is_empty() {
+            epoch::invalidate(pages.iter().map(|&(block, _)| block));
+        }
         crate::wtaudit::watch_written(&pages);
         Some(pages)
     })
@@ -2784,6 +2789,23 @@ pub(crate) fn write_watch_parts(block: usize) -> u16 {
         return 0;
     }
     found[..count.min(16)].iter().filter(|&&a| a >= base && a < base + BLOCK).fold(0u16, |m, &a| m | 1 << ((a - base) / KERNEL_PAGE))
+}
+
+/// A different asking may already have reset the write-watch bits and
+/// published the write. Read the bit and journal under the asking permit
+/// (the same order used to reset and publish the bits).
+pub(crate) fn arch2_after_asking_parts(block: usize, now: u64) -> (u16, u16) {
+    let _asking = Asking::hold(block, block + 1);
+    let bits = write_watch_parts(block);
+    let j = journal();
+    let noted = if on_locked(&j) {
+        if EPOCHS.last(block) > now { EPOCHS.parts_since(block, now) } else { 0 }
+    } else if j.written.get(&block).is_some_and(|&last| last > now) {
+        j.parts_since(block, now)
+    } else {
+        0
+    };
+    (bits, noted)
 }
 
 pub(crate) fn arch2_live_parts(block: usize) -> u16 {
