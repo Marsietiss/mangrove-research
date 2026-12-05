@@ -217,3 +217,5 @@ VIctory source (see [refs/KEY-COMMITS.md](refs/KEY-COMMITS.md) and `refs/BRANCHE
 text; game binaries, saves, pipeline caches; credentials and `env.txt`; full run logs (cited by path); `ledger/runs.jsonl`,
 `runs.sqlite` and `launchsets.jsonl`; recordings and screenshots; third-party patches, gists and reference packages; scout
 drops and community chat exports; release notes and tester reports; the code and notes graphs; session transcripts.
+
+Code and builds: branch `code-and-builds` (exp/codex-full-arch b4ea9748c source + the 2026-12-05 exes, MANIFEST and settings) and branch `code/exp-codex-full-arch` (that branch's full history).
