@@ -62,12 +62,36 @@
 //!    the title's mappings into the private heap without mapping; writes of
 //!    ours to its physical pages are also made in the heap.
 //! 2. No page-mapping copy (MEM-A22) moves the heap's GPU mappings.
-//! 3. Every earlier host submission has run when the next one is synced:
-//!    true while each is waited for (the default; on is refused with
-//!    `VICTORY_LATE_WAIT`), so the CPU never writes twin bytes a list in
-//!    flight reads.
+//! 3. (Until FA-TWIN-SYNC-2: every earlier host submission has run when the
+//!    next one is synced, which `VICTORY_LATE_WAIT` broke and the relay's
+//!    default broke unseen.) With submissions sent ahead (`crate::host::late`)
+//!    the ordering is kept as section "Ordering under late submission" below
+//!    says, rule by rule; `VICTORY_TWIN_LATE=0` refuses the twin then.
 //! 4. The driver offers GPU upload heaps (a resizable BAR); without one no
 //!    twin is made and copies are made as for other private memory.
+//!
+//! Ordering under late submission (FA-TWIN-SYNC-2; the twin is one copy the
+//! card reads when it runs, as the console's memory is, LD-A1):
+//! - O1, a title write before its submit call is in the twin before the card
+//!   runs that submission (CP-A25 duty, WT-A19): a sync begins after the
+//!   title's call (the submission's own, or with `VICTORY_TWIN_AHEAD` one of
+//!   [`ahead`]'s whose asking began after the call, [`covered_by`]); a list
+//!   held by a title wait is never covered (its stamp is 0).
+//! - O2, the twin's bytes change while earlier submissions are on the card:
+//!   only to bytes the title wrote, which it may rewrite only once it knows
+//!   every reader ran (GX-A10, CP-A25 freedom), and it knows that only from
+//!   fences and bottom-of-pipe writes the host tells after the card ran the
+//!   work (`crate::host::late`: "never earlier"; CP-A2, GX-A12). No wait.
+//! - O3, a shader write through another host copy reaches title memory when
+//!   its flight lands, then the twin at a sync: a submission is sent only
+//!   after every flight whose declared writes touch the twin's spans landed,
+//!   and then synced (`crate::host`, [`served`], [`overlaps`]).
+//! - O4, steps of ours that write title memory the twin serves on the CPU
+//!   (a title buffer copy, a copy at its place, a step that runs code of
+//!   ours) write it before the card has run what went before (CP-A20, known
+//!   early): a submission with such a step is prepared only after every
+//!   flight landed, and its copies go into the twin too ([`wrote_through`]);
+//!   the next sync is never left out ([`ours`]).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
@@ -190,10 +214,23 @@ pub fn asked(base_null: bool, size: usize, kind: u32, flags: u64, protect: u32) 
     }
 }
 
-/// `VICTORY_LATE_WAIT` asked at launch: submissions not waited for, which
-/// the twin's sync does not allow for (assumption 3).
+/// `VICTORY_LATE_WAIT` asked at launch: submissions not waited for.
 fn late_asked() -> bool {
     std::env::var("VICTORY_LATE_WAIT").is_ok_and(|v| !matches!(v.trim(), "" | "0"))
+}
+
+victory_core::launch_var!(
+    "VICTORY_TWIN_LATE",
+    "1",
+    "The heap twin with submissions sent ahead (1: admitted, its ordering kept by the host's waits; 0: refused whenever submissions are sent ahead, the relay's default included)"
+);
+
+/// Whether the twin is refused because submissions are sent ahead:
+/// only with `VICTORY_TWIN_LATE=0`, then whenever they are (the explicit
+/// `VICTORY_LATE_WAIT` or the relay's default, `crate::host::late`; the
+/// check before FA-TWIN-SYNC-2 read the first alone).
+fn late_refused() -> bool {
+    std::env::var("VICTORY_TWIN_LATE").is_ok_and(|v| v.trim() == "0") && (late_asked() || crate::host::late())
 }
 
 /// The heap: `[start, end)`, end 0 for none yet; whether it is private.
@@ -214,9 +251,9 @@ fn wants_private_in(mode: Mode, base_null: bool, kind: u32, flags: u64) -> bool 
     if !mode.on() || !is_heap_request(base_null, kind, flags) {
         return false;
     }
-    if late_asked() {
+    if late_refused() {
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN is off with VICTORY_LATE_WAIT: its sync needs every submission waited for"));
+        SAID.call_once(|| tracing::warn!("VICTORY_HEAP_TWIN is off: submissions are sent ahead and VICTORY_TWIN_LATE=0"));
         return false;
     }
     !CLAIMED.swap(true, SeqCst)
@@ -363,6 +400,29 @@ enum C {
     SyncLeftOut,
     KernelAsksDescriptor,
     KernelAskDescriptorUs,
+    // FA-TWIN-SYNC-2 (the sync's timing and its ordering waits).
+    Covered,
+    CoveredAfterLock,
+    AheadSyncs,
+    AheadUs,
+    Askings,
+    WroteThrough,
+    WroteThroughBytes,
+    Ours,
+    WaitOurs,
+    WaitOursUs,
+    WaitWriters,
+    WaitWritersUs,
+    WritersSent,
+    SyncInAir,
+    CanaryLooked,
+    CanarySame,
+    CanaryAhead,
+    CanaryLost,
+    CanaryPreLooked,
+    CanaryPreDiffer,
+    CanaryInAir,
+    PlaceFilledBytes,
     N,
 }
 
@@ -373,11 +433,17 @@ fn add(c: C, n: u64) {
     STATS[c as usize].fetch_add(n, Relaxed);
 }
 
-/// The title submitted lists (`crate::queue`).
+/// The title submitted lists (`crate::queue`): with `VICTORY_TWIN_AHEAD`,
+/// [`ahead`] is woken to sync.
 #[inline]
 pub(crate) fn title_submitted() {
     if heap().is_some() {
         add(C::TitleSubmits, 1);
+        if ahead_on() && active() {
+            PUT.fetch_max(crate::descriptor::sync_clock(), SeqCst);
+            start_ahead();
+            AHEAD_WAKE.1.notify_one();
+        }
     }
 }
 
@@ -817,7 +883,21 @@ pub(crate) fn place(start: u64, len: u64, window: bool) -> Option<crate::inplace
     };
     // From now on the card reads these bytes: each sync keeps them.
     let (first, last) = chunk_span(t.start, t.used.len(), at, end - at);
+    let earlier = {
+        let mut earlier = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        joined(&mut earlier);
+        earlier
+    };
     t.cover(at, end, first, last);
+    // FA-TWIN-SYNC-2: what no earlier placement covered is filled from title
+    // memory now, before the lists that read it are sent (the sync that
+    // came before this submission's preparing did not have it; no older
+    // list reads these bytes of the twin). What an earlier one covers is
+    // kept: shaders may have written it there.
+    if fills_new() {
+        let n = fill_uncovered(t, at, end, &earlier);
+        add(C::PlaceFilledBytes, n as u64);
+    }
     add(C::Placed, 1);
     add(C::PlacedBytes, len);
     PLACED_TOTAL[0].fetch_add(1, Relaxed);
@@ -884,10 +964,507 @@ pub(crate) fn sync() {
     }
     let Some(t) = twin() else { return };
     let started = std::time::Instant::now();
-    let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    sync_twin(t, &mut |_| {});
-    add(C::Syncs, 1);
+    // (Taken whatever happens: a write of ours since the last sync makes
+    // this one, and it is then in the twin.)
+    let ours = OURS.swap(false, SeqCst);
+    let needed = NEEDS.with(std::cell::Cell::get);
+    if ahead_on() && covered_now(ours, needed) {
+        add(C::Covered, 1);
+    } else {
+        let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // ([`ahead`] may have made one meanwhile, under the lock.)
+        if ahead_on() && covered_now(ours, needed) {
+            add(C::CoveredAfterLock, 1);
+        } else {
+            sync_now(t);
+            add(C::Syncs, 1);
+        }
+    }
     add(C::SyncUs, started.elapsed().as_micros() as u64);
+    if canary_on() {
+        canary_check(t, true);
+    }
+}
+
+// --- FA-TWIN-SYNC-2: the sync's timing (Darner's), the ordering waits'
+// hooks, the canary. Adapted from Darner (GPL-3.0-or-later, tyr0nsur tree
+// e3dc83a, `crates/darner-gpu/src/heap_twin.rs` `title_submits`, `needed`,
+// `covered`, `sync`, `sync_all`, `ahead`, `sync_one`, `can_join`,
+// `wrote_through`, `ours`): the title's submissions are stamped, a thread of
+// ours syncs as the title submits, and a host submission whose stamp a
+// complete sync begun after it covers leaves its own sync out. What differs:
+// the stamp is the line's put time (`crate::queue::behind`, 0 for a list a
+// title wait held), and a sync covers only if no flight writing the twin's
+// spans was in the air when it began and none was sent since (O3; Darner
+// has no such flights: its twin holds the whole heap's buffer).
+
+victory_core::launch_var!(
+    "VICTORY_TWIN_AHEAD",
+    "0",
+    "The heap twin synced by a thread of ours as the title submits; a host submission whose title submit a sync began after leaves its own out (Darner's timing; 0: each host submission syncs, as before)"
+);
+victory_core::launch_var!(
+    "VICTORY_TWIN_JOIN",
+    "0",
+    "The heap twin's write-watch askings joined into one per run of used chunks when they stand at one asking, else made beside one another (0: one per 32 MiB, one after another)"
+);
+victory_core::launch_var!(
+    "VICTORY_TWIN_CANARY",
+    "0",
+    "Samples the heap twin against title memory at each host submission (GPU read-only parts); a difference no write since the sync explains is a lost write (1: on)"
+);
+
+fn switch(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v.trim() == "1")
+}
+
+/// `VICTORY_TWIN_AHEAD=1`.
+pub(crate) fn ahead_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("VICTORY_TWIN_AHEAD"))
+}
+
+/// `VICTORY_TWIN_JOIN=1`.
+fn join_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("VICTORY_TWIN_JOIN"))
+}
+
+/// `VICTORY_TWIN_CANARY=1`.
+pub(crate) fn canary_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch("VICTORY_TWIN_CANARY"))
+}
+
+/// Whether there is a twin the card reads (made, the heap private): the
+/// host's ordering waits are made for it (O3, O4).
+pub(crate) fn live() -> bool {
+    active() && PRIVATE.load(Relaxed) && heap().is_some()
+}
+
+/// The title memory the card reads through the twin (placed spans, in
+/// order, joined); empty without a twin.
+pub(crate) fn served() -> Vec<(usize, usize)> {
+    let Some(t) = TWIN.get().and_then(Option::as_ref) else { return Vec::new() };
+    if !PRIVATE.load(Relaxed) {
+        return Vec::new();
+    }
+    let mut spans = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    joined(&mut spans);
+    spans
+}
+
+/// `ranges` sorted and joined where they overlap or touch.
+fn joined(ranges: &mut Vec<(usize, usize)>) {
+    ranges.retain(|r| r.0 < r.1);
+    ranges.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for &(a, b) in ranges.iter() {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    *ranges = out;
+}
+
+/// Whether two lists of ranges, each in order and joined, share a byte.
+pub(crate) fn overlaps(a: &[(usize, usize)], b: &[(usize, usize)]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].1 <= b[j].0 {
+            i += 1;
+        } else if b[j].1 <= a[i].0 {
+            j += 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Flights sent whose declared writes touch the twin's spans (O3).
+static WRITERS: AtomicU64 = AtomicU64::new(0);
+
+/// A flight joined the host's line (after it did) with these declared
+/// writes (shader writes and texture read-backs into title memory): counted
+/// if they touch the twin's spans, so that no sync begun before it covers a
+/// later submission ([`covered_by`]).
+pub(crate) fn flight_sent(writes: impl Iterator<Item = (usize, usize)>) {
+    if !live() {
+        return;
+    }
+    let mut writes: Vec<(usize, usize)> = writes.collect();
+    joined(&mut writes);
+    if overlaps(&writes, &served()) {
+        WRITERS.fetch_add(1, SeqCst);
+        add(C::WritersSent, 1);
+    }
+}
+
+/// A step of ours wrote title memory the twin may serve, or where is not
+/// known (O4): the next sync is not left out.
+pub(crate) fn ours() {
+    if live() {
+        OURS.store(true, SeqCst);
+        add(C::Ours, 1);
+    }
+}
+
+/// Steps of ours wrote title memory since the last sync ([`ours`]).
+static OURS: AtomicBool = AtomicBool::new(false);
+
+/// [`ours`] if `[at, at + len)` touches the twin's spans.
+pub(crate) fn ours_at(at: usize, len: usize) {
+    if live() && len > 0 && overlaps(&[(at, at + len)], &served()) {
+        ours();
+    }
+}
+
+/// A step of ours copied `len` bytes into title memory at `at` (a title
+/// buffer copy done on the CPU): the bytes inside the twin's spans go into
+/// the twin now (Darner's `wrote_through`), and the next sync is not left
+/// out. The host waited for every flight first (O4).
+pub(crate) fn wrote_through(at: usize, len: usize) {
+    if !live() || len == 0 {
+        return;
+    }
+    let Some(t) = TWIN.get().and_then(Option::as_ref) else { return };
+    write_through(t, &served(), at, len);
+    ours();
+}
+
+/// [`wrote_through`]'s copy: `[at, at + len)` of title memory into `t`
+/// where it lies in `spans`.
+fn write_through(t: &Twin, spans: &[(usize, usize)], at: usize, len: usize) {
+    for &(a, b) in spans {
+        let (from, to) = (a.max(at).max(t.start), b.min(at + len).min(t.end));
+        if from < to {
+            // SAFETY: title memory just written and the twin at the same
+            // offset, inside `[t.start, t.end)`.
+            unsafe { std::ptr::copy_nonoverlapping(from as *const u8, (t.mapped + (from - t.start)) as *mut u8, to - from) };
+            add(C::WroteThrough, 1);
+            add(C::WroteThroughBytes, (to - from) as u64);
+        }
+    }
+}
+
+/// The host waited before a submission for the twin's ordering:
+/// `writers` (O3: flights whose writes touch the twin's spans landed) or
+/// not (O4: every flight landed, for steps of ours).
+pub(crate) fn waited(writers: bool, us: u64) {
+    if writers {
+        add(C::WaitWriters, 1);
+        add(C::WaitWritersUs, us);
+    } else {
+        add(C::WaitOurs, 1);
+        add(C::WaitOursUs, us);
+    }
+}
+
+thread_local! {
+    /// On the thread preparing a host submission: when the title put its
+    /// lists in the line ([`crate::descriptor::sync_clock`]); 0: not known,
+    /// or held by a title wait, and the submission syncs.
+    static NEEDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The line (`crate::queue::behind`) is about to prepare a submission the
+/// title put in it at `stamp` (0: not known or held by a wait; 0 again
+/// when done).
+pub(crate) fn preparing_needs(stamp: u64) {
+    NEEDS.with(|n| n.set(stamp));
+}
+
+/// The title's latest submit ([`crate::descriptor::sync_clock`]).
+static PUT: AtomicU64 = AtomicU64::new(0);
+
+/// The latest complete sync that covers: when its asking began, and
+/// [`WRITERS`] then (0, 0: none).
+static COVER: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+/// Whether a submission needing `needed` may leave its sync out: no step of
+/// ours wrote since the last sync, its stamp is known, a complete sync
+/// (`cover`: its asking's start, the writer flights sent then) began after
+/// it, with no flight writing the twin's spans in the air then, and none
+/// sent since (`writers_now`).
+fn covered_by(ours: bool, needed: u64, cover: (u64, u64), writers_now: u64) -> bool {
+    !ours && needed != 0 && cover.0 > needed && cover.1 == writers_now
+}
+
+fn covered_now(ours: bool, needed: u64) -> bool {
+    let cover = *COVER.lock().unwrap_or_else(|e| e.into_inner());
+    covered_by(ours, needed, cover, WRITERS.load(SeqCst))
+}
+
+/// A sync of `t` (joined and beside one another with `VICTORY_TWIN_JOIN`),
+/// noted as the cover if it is complete and no flight writing the twin's
+/// spans was in the air when it began. Under [`SYNC_LOCK`].
+fn sync_now(t: &Twin) -> bool {
+    // In this order: the writer count, then the line (a flight joins the
+    // line before it is counted, `crate::host`), then the clock.
+    let writers = WRITERS.load(SeqCst);
+    let spans = served();
+    let in_air = crate::host::writes_in_air(&spans);
+    if crate::host::anything_in_air() {
+        add(C::SyncInAir, 1);
+    }
+    let at = crate::descriptor::sync_clock();
+    let all = if join_on() { sync_joined(t) } else { sync_twin(t, &mut |_| {}) };
+    if all && !in_air {
+        let mut cover = COVER.lock().unwrap_or_else(|e| e.into_inner());
+        if at > cover.0 {
+            *cover = (at, writers);
+        }
+    }
+    all
+}
+
+/// Whether a new placement is filled at once ([`fill_uncovered`]): with
+/// any FA-TWIN-SYNC-2 switch, or submissions sent ahead (`crate::host::late`).
+fn fills_new() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| ahead_on() || join_on() || canary_on() || crate::host::late())
+}
+
+/// Copies `[at, end)` of title memory into `t` where none of `earlier`
+/// (placed spans, in order, joined) covers it; the bytes copied.
+fn fill_uncovered(t: &Twin, at: usize, end: usize, earlier: &[(usize, usize)]) -> usize {
+    let (mut from, end) = (at.max(t.start), end.min(t.end));
+    let mut copied = 0;
+    let mut fill = |a: usize, b: usize| {
+        if a < b {
+            // SAFETY: committed private memory of the heap and the twin at
+            // the same offset, inside `[t.start, t.end)`.
+            unsafe { std::ptr::copy_nonoverlapping(a as *const u8, (t.mapped + (a - t.start)) as *mut u8, b - a) };
+            copied += b - a;
+        }
+    };
+    for &(a, b) in earlier {
+        if b <= from {
+            continue;
+        }
+        if a >= end {
+            break;
+        }
+        fill(from, a.min(end));
+        from = from.max(b);
+        if from >= end {
+            break;
+        }
+    }
+    fill(from, end);
+    copied
+}
+
+/// Wakes [`ahead`].
+static AHEAD_WAKE: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+
+fn start_ahead() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let made = std::thread::Builder::new().name("victory-heap-twin".into()).spawn(ahead);
+        if let Err(e) = made {
+            tracing::warn!(error = %e, "VICTORY_TWIN_AHEAD: no thread to sync the twin ahead: each submission syncs");
+        } else {
+            tracing::info!("VICTORY_TWIN_AHEAD: the heap twin is synced by a thread of ours as the title submits");
+        }
+    });
+}
+
+/// A thread of ours syncing the twin as the title submits (Darner's
+/// `ahead`): host submissions, a dozen of the title's behind, find their
+/// stamp covered ([`covered_by`]) and leave their own sync out.
+fn ahead() {
+    crate::cores::keep_on_fast_cores("victory-heap-twin");
+    // The title's latest submit the last sync here began after.
+    let mut seen = 0;
+    loop {
+        {
+            let mut g = AHEAD_WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
+            while PUT.load(SeqCst) <= seen {
+                g = AHEAD_WAKE.1.wait_timeout(g, std::time::Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+        seen = PUT.load(SeqCst);
+        let Some(t) = TWIN.get().and_then(Option::as_ref).filter(|_| live()) else {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        };
+        let started = std::time::Instant::now();
+        let all = {
+            let _one = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            sync_now(t)
+        };
+        add(C::AheadSyncs, 1);
+        add(C::AheadUs, started.elapsed().as_micros() as u64);
+        // (Not complete: the submissions' own syncs ask meanwhile; not
+        // again at once.)
+        if !all {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+}
+
+/// Whether the used chunks' askings stand at one asking, so one asking per
+/// run of them is exact (Darner's `can_join`: mixed askings would copy a
+/// write the twin holds over what shaders wrote since).
+fn can_join(t: &Twin, after: &[u64]) -> bool {
+    let mut seen = None;
+    (0..after.len()).filter(|&c| t.used[c].load(SeqCst)).all(|c| *seen.get_or_insert(after[c]) == after[c])
+}
+
+/// [`sync_twin`] with `VICTORY_TWIN_JOIN`: one asking per run of used chunks
+/// where they stand at one asking, else the 32 MiB pieces beside one another
+/// (`crate::land::each_view`). False if some part had no answer.
+fn sync_joined(t: &Twin) -> bool {
+    let mut after = t.after.lock().unwrap_or_else(|e| e.into_inner());
+    let spans = t.spans.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let most = if can_join(t, &after) { usize::MAX } else { PIECE };
+    let pieces = pieces(t.used.len(), |c| t.used[c].load(SeqCst), most);
+    let done: Vec<AtomicU64> = pieces.iter().map(|_| AtomicU64::new(0)).collect();
+    let seen: &[u64] = &after;
+    let one = |k: usize| {
+        let (first, end) = pieces[k];
+        let since = seen[first..end].iter().copied().min().unwrap_or(0);
+        let (from, to) = (t.start + first * CHUNK, (t.start + end * CHUNK).min(t.end));
+        if let Some(now) = sync_run(t, from, to, since, &spans, &mut || {}) {
+            // (0 is "no answer"; an asking is never 0.)
+            done[k].store(now.max(1), SeqCst);
+        }
+    };
+    if pieces.len() > 1 && most != usize::MAX {
+        crate::land::each_view(false, pieces.len(), &one);
+    } else {
+        (0..pieces.len()).for_each(one);
+    }
+    let mut all = true;
+    for (&(first, end), d) in pieces.iter().zip(&done) {
+        match d.load(SeqCst) {
+            0 => {
+                add(C::Unanswered, 1);
+                all = false;
+            }
+            now => after[first..end].iter_mut().for_each(|a| *a = now),
+        }
+    }
+    all
+}
+
+/// A random number for the canary's samples (xorshift).
+fn sample(n: usize) -> usize {
+    static SEED: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+    let mut s = SEED.load(Relaxed);
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    SEED.store(s, Relaxed);
+    (s % n.max(1) as u64) as usize
+}
+
+/// What [`look`] found of a 4 KiB part.
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    /// The twin holds the title's bytes.
+    Same,
+    /// They differ, and the title (or we) wrote the part after the asking
+    /// the twin's chunk stands at: the next sync copies it (the title runs
+    /// ahead of the card, CP-A25 freedom).
+    Ahead,
+    /// They differ and nothing wrote the part since that asking: a write the
+    /// twin lost (O1 broken; the canary's alarm).
+    Lost,
+    /// Not looked at (no answer from the journal).
+    Unknown,
+}
+
+/// The twin's bytes of the 4 KiB part at `at` against title memory, for a
+/// chunk whose twin stands at asking `after`. A difference is asked of the
+/// journal (an asking of that page alone, which the journal keeps for every
+/// other asker): written after `after` or not.
+fn look(t: &Twin, at: usize, after: u64) -> Look {
+    let part = 4096;
+    let at = at & !(part - 1);
+    if at < t.start || at + part > t.end {
+        return Look::Unknown;
+    }
+    let mut title = [0u8; 4096];
+    let mut twin = [0u8; 4096];
+    // SAFETY: committed title memory of the heap, the twin's mapping at the
+    // same offset (read once, a 4 KiB copy each; the twin's is uncached).
+    unsafe {
+        std::ptr::copy_nonoverlapping(at as *const u8, title.as_mut_ptr(), part);
+        std::ptr::copy_nonoverlapping((t.mapped + (at - t.start)) as *const u8, twin.as_mut_ptr(), part);
+    }
+    if title == twin {
+        return Look::Same;
+    }
+    let page = crate::watch::PAGE;
+    let first = at & !(page - 1);
+    let Some((_, pages)) = crate::watch::writes_now(first, first + page) else { return Look::Unknown };
+    let written = pages.iter().any(|&(p, when)| p == first / page && when > after) && {
+        let parts = crate::watch::parts_written(&[(first / page, after)]);
+        parts.first().is_some_and(|m| m >> ((at - first) / part) & 1 != 0)
+    };
+    if written { Look::Ahead } else { Look::Lost }
+}
+
+/// Samples lost writes (`VICTORY_TWIN_CANARY`), at a host submission after
+/// its sync (or its cover): one 4 KiB part of a used chunk, inside a placed
+/// span, of a GPU read-only part when `ro_only` (shaders write the other
+/// classes in the twin and never back, so a difference there says nothing).
+fn canary_check(t: &Twin, ro_only: bool) {
+    let spans = served();
+    if spans.is_empty() {
+        return;
+    }
+    let total: usize = spans.iter().map(|(a, b)| b - a).sum();
+    let mut k = sample(total);
+    let Some(&(a, b)) = spans.iter().find(|&&(a, b)| {
+        if k < b - a {
+            true
+        } else {
+            k -= b - a;
+            false
+        }
+    }) else {
+        return;
+    };
+    let at = (a + k.min(b - a - 1)) & !4095;
+    if at < a || at + 4096 > b {
+        return;
+    }
+    if ro_only && !crate::memclass::pieces(at as u64, 4096).iter().all(|&(_, _, c)| c == crate::memclass::GPU_RO) {
+        return;
+    }
+    let after = {
+        let after = t.after.lock().unwrap_or_else(|e| e.into_inner());
+        after[(at - t.start) / CHUNK]
+    };
+    if after == 0 {
+        return;
+    }
+    if crate::host::anything_in_air() {
+        add(C::CanaryInAir, 1);
+    }
+    add(C::CanaryLooked, 1);
+    match look(t, at, after) {
+        Look::Same => add(C::CanarySame, 1),
+        Look::Ahead => add(C::CanaryAhead, 1),
+        Look::Lost => {
+            add(C::CanaryLost, 1);
+            static SAID: AtomicU64 = AtomicU64::new(0);
+            if SAID.fetch_add(1, Relaxed) < 16 {
+                tracing::warn!(
+                    at = format_args!("{at:#x}"),
+                    offset = format_args!("{:#x}", at - t.start),
+                    after,
+                    "VICTORY_TWIN_CANARY: the twin differs from title memory at a part no write since its sync explains (a lost write)"
+                );
+            }
+        }
+        Look::Unknown => {}
+    }
 }
 
 /// The runs of used chunks among `n` (`used(c)`), cut at `most` chunks each,
@@ -963,11 +1540,27 @@ fn sync_run(t: &Twin, from: usize, to: usize, since: u64, spans: &[(usize, usize
     let written: Vec<(usize, u64)> = pages.iter().filter(|&&(_, at)| at > since).map(|&(p, _)| (p, since)).collect();
     let parts = crate::watch::parts_written(&written);
     add(C::AskUs, asking.elapsed().as_micros() as u64);
+    add(C::Askings, 1);
     between();
     let pages: Vec<usize> = written.iter().map(|&(p, _)| p).collect();
     let mut copied = 0u64;
     let (runs, left_out) = clip(&copy_runs(&pages, &parts, from, to), spans);
     add(C::SyncLeftOut, left_out.div_ceil(4096) as u64);
+    // The canary's positive control (`VICTORY_TWIN_CANARY`): the first 4 KiB
+    // of one run in eight, the twin against title memory before the copy;
+    // that some differ shows the canary's compare sees a change the title
+    // made (a part the title rewrote with the same bytes reads the same).
+    if canary_on() && t.heap.is_some() && sample(8) == 0 {
+        if let Some(&(a, b)) = runs.first() {
+            let n = (b - a).min(4096);
+            // SAFETY: as the copy below.
+            let differ = unsafe {
+                std::slice::from_raw_parts(a as *const u8, n) != std::slice::from_raw_parts((t.mapped + (a - t.start)) as *const u8, n)
+            };
+            add(C::CanaryPreLooked, 1);
+            add(C::CanaryPreDiffer, u64::from(differ));
+        }
+    }
     for (a, b) in runs {
         // SAFETY: the title's committed private memory and the twin, mapped,
         // at the same offset; `[a, b)` lies in `[t.start, t.end)`.
@@ -1062,6 +1655,44 @@ pub(crate) fn line(frames: f64) {
         DESCRIPTOR_HEAPS[0].load(Relaxed),
         DESCRIPTOR_HEAPS[1].load(Relaxed) as f64 / (1 << 20) as f64,
     );
+    if mode.on() {
+        let n = |c: C| s[c as usize];
+        tracing::info!(
+            "heap twin sync per frame (FA-TWIN-SYNC-2; VICTORY_TWIN_AHEAD={}, VICTORY_TWIN_JOIN={}): host syncs made {:.1}, left out as covered {:.1} \
+             (+{:.1} after the lock), ahead {:.1} in {:.2} ms; write-watch askings {:.1}; syncs with flights in the air {:.1}; \
+             ordering waits: for flights writing the twin's spans (O3) {:.1} in {:.2} ms, for every flight before steps of ours (O4) {:.1} in {:.2} ms; \
+             writer flights sent {:.1}; steps of ours that wrote (next sync made) {:.1}, copies written through {:.1} ({:.3} MB); \
+             new placements filled {:.2} MB; \
+             canary (VICTORY_TWIN_CANARY={}): looked {:.1}, same {:.1}, title ahead {:.1}, LOST {:.2} (must be 0), with flights in the air {:.1}; \
+             positive control: before-copy compares {:.1}, differing {:.1} (must be > 0 while the title writes)",
+            u8::from(ahead_on()),
+            u8::from(join_on()),
+            n(C::Syncs),
+            n(C::Covered),
+            n(C::CoveredAfterLock),
+            n(C::AheadSyncs),
+            n(C::AheadUs) / 1000.0,
+            n(C::Askings),
+            n(C::SyncInAir),
+            n(C::WaitWriters),
+            n(C::WaitWritersUs) / 1000.0,
+            n(C::WaitOurs),
+            n(C::WaitOursUs) / 1000.0,
+            n(C::WritersSent),
+            n(C::Ours),
+            n(C::WroteThrough),
+            mb(C::WroteThroughBytes),
+            mb(C::PlaceFilledBytes),
+            u8::from(canary_on()),
+            n(C::CanaryLooked),
+            n(C::CanarySame),
+            n(C::CanaryAhead),
+            n(C::CanaryLost),
+            n(C::CanaryInAir),
+            n(C::CanaryPreLooked),
+            n(C::CanaryPreDiffer),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1463,5 +2094,125 @@ mod tests {
         assert!(wrote);
         assert!(sync_twin(&rig.twin, &mut |_| {}));
         assert!(rig.same(), "a write made during a sync was lost to the card");
+    }
+
+    // --- FA-TWIN-SYNC-2 ---
+
+    /// A new placement is filled where no earlier one covers it, and only
+    /// there (an earlier span's twin bytes may be shaders'). Must fail if the
+    /// fill skips the gap or overwrites a covered span.
+    #[test]
+    fn a_new_placement_is_filled_around_the_earlier_ones() {
+        let rig = Rig::new(1);
+        let m = rig.memory;
+        for k in 0..8 {
+            rig.write(k * 4096, 10 + k as u8);
+        }
+        let earlier = [(m + 4096, m + 2 * 4096), (m + 5 * 4096, m + 6 * 4096)];
+        let n = fill_uncovered(&rig.twin, m, m + 7 * 4096, &earlier);
+        assert_eq!(n, 5 * 4096);
+        for k in [0usize, 2, 3, 4, 6] {
+            assert_eq!(rig.card[k * 4096], 10 + k as u8, "uncovered part {k} filled");
+        }
+        for k in [1usize, 5, 7] {
+            assert_eq!(rig.card[k * 4096], 0, "part {k}: covered earlier, or outside the placement: kept");
+        }
+        assert_eq!(fill_uncovered(&rig.twin, m, m + 4096, &[(m, m + 8 * 4096)]), 0, "all covered: nothing");
+    }
+
+    /// O1 by the cover: a sync covers a submission only if it began after
+    /// the title put it in the line, no step of ours wrote since, the stamp
+    /// is known (not a list a title wait held), and no flight writing the
+    /// twin's spans was sent after it began. Each condition has its case
+    /// that must not be covered.
+    #[test]
+    fn a_sync_covers_only_what_the_title_put_in_before_it_began() {
+        let cover = (100, 7);
+        assert!(covered_by(false, 99, cover, 7), "the positive control");
+        assert!(!covered_by(false, 100, cover, 7), "put at the same time: not after");
+        assert!(!covered_by(false, 150, cover, 7), "put after the sync began");
+        assert!(!covered_by(true, 99, cover, 7), "a step of ours wrote since");
+        assert!(!covered_by(false, 0, cover, 7), "no stamp: held by a wait, or not known");
+        assert!(!covered_by(false, 99, cover, 8), "a writer flight was sent after it began");
+        assert!(!covered_by(false, 99, (0, 0), 0), "no sync yet");
+    }
+
+    #[test]
+    fn overlapping_ranges_are_found_and_beside_ones_are_not() {
+        assert!(overlaps(&[(0, 10), (20, 30)], &[(25, 26)]));
+        assert!(overlaps(&[(25, 26)], &[(0, 10), (20, 30)]));
+        assert!(!overlaps(&[(0, 10), (20, 30)], &[(10, 20), (30, 40)]), "touching is not sharing a byte");
+        assert!(!overlaps(&[], &[(0, 1)]));
+        let mut r = vec![(20, 30), (0, 10), (10, 15), (5, 6), (40, 40)];
+        joined(&mut r);
+        assert_eq!(r, vec![(0, 15), (20, 30)]);
+    }
+
+    /// The askings stand at one value for every used chunk: joined; one
+    /// chunk behind (it was placed since): not.
+    #[test]
+    fn askings_are_joined_only_where_they_stand_at_one() {
+        let rig = Rig::new(3);
+        assert!(can_join(&rig.twin, &[5, 5, 5]));
+        assert!(!can_join(&rig.twin, &[5, 0, 5]), "a chunk placed since stands at 0");
+        rig.twin.used[1].store(false, SeqCst);
+        assert!(can_join(&rig.twin, &[5, 0, 5]), "an unused chunk is not asked");
+    }
+
+    /// The joined sync copies what the per-piece one copies: a write in each
+    /// of two chunks reaches the card, and the next joined sync copies
+    /// nothing new. Must fail if the joined askings skip a chunk.
+    #[test]
+    fn the_joined_sync_loses_no_write() {
+        let rig = Rig::new(3);
+        rig.write(7, 1);
+        rig.write(2 * CHUNK + 4096 * 3 + 1, 2);
+        assert!(!rig.same(), "the control: the card does not have it yet");
+        assert!(sync_joined(&rig.twin));
+        assert!(rig.same(), "a write before the joined sync is on the card");
+        rig.write(CHUNK + 9, 3);
+        assert!(sync_joined(&rig.twin));
+        assert!(rig.same());
+    }
+
+    /// The canary: a part the sync copied reads the same; one the title wrote
+    /// after the sync reads "ahead" (not an alarm); one the twin lost (title
+    /// memory written, the chunk marked synced past that write without the
+    /// copy: the violator) reads "lost". Must fail if `look` takes every
+    /// difference as the title's (no alarm) or none.
+    #[test]
+    fn the_canary_tells_a_lost_write_from_a_later_one() {
+        let rig = Rig::new(1);
+        let after = || rig.twin.after.lock().unwrap()[0];
+        rig.write(4096 * 2 + 5, 9);
+        assert!(sync_twin(&rig.twin, &mut |_| {}));
+        assert_eq!(look(&rig.twin, rig.memory + 4096 * 2, after()), Look::Same, "copied: the same");
+        rig.write(4096 * 5 + 1, 4);
+        assert_eq!(look(&rig.twin, rig.memory + 4096 * 5, after()), Look::Ahead, "written after the sync: the next one copies it");
+        assert!(sync_twin(&rig.twin, &mut |_| {}));
+        assert_eq!(look(&rig.twin, rig.memory + 4096 * 5, after()), Look::Same);
+        // The violator: written, then an asking the twin's chunk is marked at
+        // (as a sync that took the bits and copied nothing would leave it).
+        rig.write(4096 * 7 + 3, 6);
+        let (now, _) = crate::watch::writes_now(rig.memory, rig.memory + rig.len).unwrap();
+        rig.twin.after.lock().unwrap()[0] = now;
+        assert_eq!(look(&rig.twin, rig.memory + 4096 * 7, after()), Look::Lost, "a write the twin lost is the alarm");
+    }
+
+    /// A copy of ours into title memory the twin serves goes into the twin at
+    /// once, outside the spans not (with the switch off, this process, the
+    /// hook returns at once). Must fail if the copy ignores the spans or
+    /// writes nothing.
+    #[test]
+    fn a_copy_of_ours_is_written_through_inside_the_spans_only() {
+        assert!(!live(), "off (this process): nothing is written through");
+        wrote_through(0x1000, 16);
+        let rig = Rig::new(1);
+        let spans = [(rig.memory + 4096, rig.memory + 2 * 4096)];
+        rig.write(4096 + 1, 5);
+        rig.write(3 * 4096, 6);
+        write_through(&rig.twin, &spans, rig.memory, 4 * 4096);
+        assert_eq!(rig.card[4096 + 1], 5, "inside a span: on the card now");
+        assert_eq!(rig.card[3 * 4096], 0, "outside every span: left");
     }
 }

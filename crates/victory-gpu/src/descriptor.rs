@@ -510,8 +510,9 @@ pub(crate) fn sync_heaps() {
         // made beside one another.
         let (left, take): (Vec<u32>, Vec<u32>) =
             before.iter().partition(|&&index| host.copied_tabled_in(index, frame, window));
-        crate::land::each_view(true, take.len().div_ceil(SYNC_AT_A_TIME), &|n| {
-            for &index in take.chunks(SYNC_AT_A_TIME).nth(n).unwrap_or_default() {
+        let (sync_pages, at_a_time) = sync_jobs();
+        crate::land::each_view(true, take.len().div_ceil(at_a_time), &|n| {
+            for &index in take.chunks(at_a_time).nth(n).unwrap_or_default() {
                 host.mirror(index, start + u64::from(index) * step, false);
             }
         });
@@ -561,19 +562,31 @@ pub(crate) fn sync_heaps() {
         let began = std::time::Instant::now();
         let copied = host.copied_begin(step as usize);
         let samplers = heap.samplers();
-        let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(SYNC_PAGES).map(|_| Default::default()).collect();
+        let found: Vec<std::sync::Mutex<SyncPart>> = parts.chunks(sync_pages).map(|_| Default::default()).collect();
         crate::land::each_view(true, found.len(), &|n| {
             let mut out = SyncPart::default();
             let mut page_bytes: Vec<u8> = Vec::new();
             let mut changed: Vec<u32> = Vec::new();
-            for &(from, to) in parts.chunks(SYNC_PAGES).nth(n).unwrap_or_default() {
+            for &(from, to) in parts.chunks(sync_pages).nth(n).unwrap_or_default() {
                 // The page's records are read through the kernel, into a
                 // copy: a page the title unmaps meanwhile fails the read
                 // where 2,048 reads in place would fault.
-                page_bytes.resize(to - from, 0);
-                if !crate::host::read_into(from as *const u8, &mut page_bytes) {
-                    continue;
-                }
+                // FA-TWIN-SYNC-2 (`VICTORY_SYNC_IN_PLACE`, Darner's): in the
+                // heap twin's private heap, whose pages the title's
+                // unmappings never unmap (xmem answers them), read where
+                // they are, without the copy.
+                let page: &[u8] = if sync_in_place() && crate::heap_twin::private_heap(from, to - from) {
+                    IN_PLACE_PAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    // SAFETY: committed private memory of the heap, `to -
+                    // from` bytes, kept while it is private.
+                    unsafe { std::slice::from_raw_parts(from as *const u8, to - from) }
+                } else {
+                    page_bytes.resize(to - from, 0);
+                    if !crate::host::read_into(from as *const u8, &mut page_bytes) {
+                        continue;
+                    }
+                    &page_bytes
+                };
                 out.pages += 1;
                 out.views += u64::from(crate::watch::guarded(from, to));
                 out.bytes += (to - from) as u64;
@@ -581,7 +594,7 @@ pub(crate) fn sync_heaps() {
                 // A record that straddles the range's ends is left
                 // to the range that holds its first byte.
                 let first = ((from - start as usize) as u64).div_ceil(step).max(slots.start);
-                let Some(records) = page_bytes.get((start + first * step) as usize - from..) else {
+                let Some(records) = page.get((start + first * step) as usize - from..) else {
                     continue;
                 };
                 let count = (records.len() as u64 / step).min(slots.end.saturating_sub(first));
@@ -663,8 +676,8 @@ pub(crate) fn sync_heaps() {
         }
         spent[1] += since(began);
         let began = std::time::Instant::now();
-        crate::land::each_view(true, make.len().div_ceil(SYNC_AT_A_TIME), &|n| {
-            for &index in make.chunks(SYNC_AT_A_TIME).nth(n).unwrap_or_default() {
+        crate::land::each_view(true, make.len().div_ceil(at_a_time), &|n| {
+            for &index in make.chunks(at_a_time).nth(n).unwrap_or_default() {
                 host.mirror(index, start + u64::from(index) * step, false);
             }
         });
@@ -718,6 +731,82 @@ const SYNC_PAGES: usize = 8;
 #[cfg(windows)]
 const SYNC_AT_A_TIME: usize = 256;
 
+/// With `VICTORY_SYNC_FINE=1`: pages and records [`sync_heaps`] gives a
+/// thread at a time.
+#[cfg(windows)]
+const SYNC_PAGES_FINE: usize = 2;
+#[cfg(windows)]
+const SYNC_AT_A_TIME_FINE: usize = 64;
+
+victory_core::launch_var!(
+    "VICTORY_SYNC_FINE",
+    "0",
+    "The heaps' records given to the sync's threads 2 pages and 64 records at a time (Darner's; 0: 8 and 256)"
+);
+victory_core::launch_var!(
+    "VICTORY_SYNC_IN_PLACE",
+    "0",
+    "The heaps' records in the heap twin's private heap read where they are, not copied through the kernel first (Darner's; 0: copied)"
+);
+victory_core::launch_var!(
+    "VICTORY_HEAP_SYNC_FIRST",
+    "0",
+    "A submission sent ahead begins its round of the heaps' records as it takes the submission lock, again after a wait for flights (Darner's; 0: after the waits and the heap twin's sync)"
+);
+
+/// Pages and records [`sync_heaps`] gives a thread at a time
+/// (`VICTORY_SYNC_FINE=1`: [`SYNC_PAGES_FINE`] and [`SYNC_AT_A_TIME_FINE`];
+/// else [`SYNC_PAGES`] and [`SYNC_AT_A_TIME`], as before). Ported from
+/// Darner (GPL-3.0-or-later, tyr0nsur tree e3dc83a, `descriptor.rs`
+/// `sync_jobs`; there from Belobug a284ca7): a round finds a dozen pages or
+/// so, which by eight a job were two jobs while the submission waited.
+#[cfg(windows)]
+fn sync_jobs() -> (usize, usize) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("VICTORY_SYNC_FINE").is_ok_and(|v| v.trim() == "1")) {
+        (SYNC_PAGES_FINE, SYNC_AT_A_TIME_FINE)
+    } else {
+        (SYNC_PAGES, SYNC_AT_A_TIME)
+    }
+}
+
+/// Whether [`sync_heaps`] reads a changed page of the heap twin's private
+/// heap in place (`VICTORY_SYNC_IN_PLACE=1`; Darner's `sync_in_place`, there
+/// for every page with a fault-safe read; here only where no unmapping can
+/// take the page away).
+#[cfg(windows)]
+fn sync_in_place() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_SYNC_IN_PLACE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Pages [`sync_heaps`] read in place, since the last frame line.
+#[cfg(windows)]
+static IN_PLACE_PAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a submission sent ahead begins its round of the heaps' records
+/// as soon as it holds the submission lock (`VICTORY_HEAP_SYNC_FIRST=1`;
+/// Darner's `heap_sync_first`): the round reads the heaps' pages beside the
+/// planning of steps done on the card, the look at flights and the heap
+/// twin's sync, instead of after them. A submission that waited for flights
+/// begins another round after the wait (their landings wrote title memory).
+#[cfg(windows)]
+pub(crate) fn sync_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_HEAP_SYNC_FIRST").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// With [`sync_first`], since the last frame line: rounds begun first and
+/// used, and those begun again after a wait for flights.
+#[cfg(windows)]
+static FIRST: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// A submission used its round begun first (`true`), or began another.
+#[cfg(windows)]
+pub(crate) fn first_used(used: bool) {
+    FIRST[usize::from(!used)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Since the last frame line, of [`sync_heaps`]: changed pages of placed
 /// shader-visible heaps looked at, slots on them, slots whose record was
 /// not the one last seen and was mirrored, the microseconds it took; then
@@ -745,6 +834,20 @@ pub(crate) fn sync_line(frames: f64) {
             moved as f64 / frames,
             lost as f64 / frames,
             skipped as f64 / frames
+        );
+    }
+    let first = [0, 1].map(|i| FIRST[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
+    let in_place = IN_PLACE_PAGES.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames;
+    if sync_first() || sync_in_place() || sync_jobs().0 != SYNC_PAGES {
+        tracing::info!(
+            "the heaps' records' timing per frame (FA-TWIN-SYNC-2; VICTORY_HEAP_SYNC_FIRST={}, VICTORY_SYNC_FINE={}, VICTORY_SYNC_IN_PLACE={}): \
+             rounds begun first and used {:.1}, begun again after a wait for flights {:.1}; pages read in place {:.1}",
+            u8::from(sync_first()),
+            u8::from(sync_jobs().0 != SYNC_PAGES),
+            u8::from(sync_in_place()),
+            first[0],
+            first[1],
+            in_place
         );
     }
     let tickets = [0, 1].map(|i| TICKETS[i].swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames);
