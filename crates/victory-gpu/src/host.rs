@@ -17495,6 +17495,10 @@ impl Host {
                 p.presents_tearing = false;
                 presented = p.swap_chain.Present(0, DXGI_PRESENT(0));
             }
+            if p.presents_tearing && presented.0 == 0 {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| tracing::info!(frame, "VICTORY_TEARING: DXGI accepted a present with the tearing flag"));
+            }
             // `VICTORY_WINDOW=background`: occluded presents counted (`background`).
             crate::background::presented(presented);
             crate::picture::swap_chain(p.width, p.height);
