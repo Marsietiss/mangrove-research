@@ -1650,6 +1650,16 @@ fn wait_for(resource: usize, handle: u64) {
 /// the thread that submits: a slot is read when a list runs.
 #[cfg(windows)]
 pub(crate) fn make_waiting() {
+    if crate::shadow::alias_extra::enabled() {
+        let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+        for &(_, _, at) in heaps.iter() {
+            // SAFETY: the title heap is alive while held in SHADER_HEAPS.
+            let heap = unsafe { &*(at as *const Heap) };
+            if !heap.samplers() && let Some(host) = heap.host.get().and_then(Option::as_ref) {
+                host.rebind_alias_slots();
+            }
+        }
+    }
     let made = std::mem::take(&mut *MADE_LATE.lock().unwrap_or_else(|e| e.into_inner()));
     for resource in made {
         let handles = WAITING

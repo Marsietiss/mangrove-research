@@ -304,6 +304,9 @@ pub(crate) struct HostHeap {
     /// waited for most (5.6 % of their time, profile waits-1: each descriptor
     /// made for a draw takes it, and lets go of what the slot held under it).
     kept: Box<[Mutex<Option<ID3D12Resource>>]>,
+    /// Structured descriptors whose backing can change without rewriting
+    /// the title descriptor. Only populated by the extra-buffer switch.
+    alias_slots: Mutex<std::collections::BTreeMap<u32, (View, crate::shadow::alias_extra::Epoch)>>,
     /// Where the search for free dynamic slots starts, and which are taken
     /// (by lists not yet reset).
     next: Mutex<(u32, DynamicBits)>,
@@ -1808,6 +1811,10 @@ fn view_bytes() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_BYTES").is_none_or(|v| v != "0"))
 }
 
+fn alias_stale(epoch: Option<crate::shadow::alias_extra::Epoch>) -> bool {
+    epoch.is_some_and(|epoch| epoch != crate::shadow::alias_extra::epoch())
+}
+
 /// The copy the buffer view of `[start, start + len)` is made on: `shadow`, the one
 /// its buffer has, or one of the view's own bytes ([`off_elements`]).
 fn view_home(
@@ -1815,18 +1822,27 @@ fn view_home(
     start: u64,
     len: u64,
     (stride, raw, format): (u32, bool, u32),
-) -> std::sync::Arc<crate::shadow::Shadow> {
+    read_only: bool,
+) -> (std::sync::Arc<crate::shadow::Shadow>, Option<crate::shadow::alias_extra::Epoch>) {
     let Some(offset) = shadow.offset_in(start).map(|_| shadow.offset(start)) else {
-        return shadow;
+        return (shadow, None);
     };
     if !view_bytes() {
-        return shadow;
+        return (shadow, None);
     }
     let element = crate::resource::element(format).map_or(0, |(bytes, _)| bytes);
     if !off_elements(offset, stride, raw, element) {
-        return shadow;
+        return (shadow, None);
     }
-    crate::shadow::exact(start, len).unwrap_or(shadow)
+    let mut epoch = None;
+    if read_only && !raw && format == 0 && stride != 0 {
+        let (alias, attempted) = crate::shadow::alias_extra::view(start, len, stride, victory_shader::emit::raw_views() != 0);
+        if let Some(alias) = alias {
+            return (alias, attempted);
+        }
+        epoch = attempted;
+    }
+    (crate::shadow::exact(start, len).unwrap_or(shadow), epoch)
 }
 
 /// For device-removed reports: what the slots of the title's view heap that
@@ -2206,6 +2222,7 @@ impl HostHeap {
             away: Mutex::default(),
             away_nonempty: std::sync::atomic::AtomicBool::new(false),
             kept: (0..count + extra).map(|_| Mutex::new(None)).collect(),
+            alias_slots: Mutex::default(),
             next: Mutex::new((0, DynamicBits::new(extra as usize))),
             free: std::sync::atomic::AtomicU32::new(extra),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
@@ -2841,9 +2858,11 @@ impl HostHeap {
             let Some(view) = view_at(key as u32, (key >> 32) as u32) else {
                 continue;
             };
-            if let Some(kept) = make(&view, self.at(slot)) {
+            let mut alias_epoch = None;
+            if let Some(kept) = make_twinned(&view, self.at(slot), None, &mut alias_epoch) {
                 self.put(slot);
                 self.keep(slot, kept);
+                self.note_alias_slot(slot, &view, alias_epoch);
                 remade += 1;
             }
         }
@@ -3140,12 +3159,14 @@ impl HostHeap {
                 return false;
             };
             let stale = self.note_buffer(index, Some(&view), true);
-            if let Some(kept) = make(&view, self.at(index)) {
+            let mut alias_epoch = None;
+            if let Some(kept) = make_twinned(&view, self.at(index), None, &mut alias_epoch) {
                 self.put(index);
                 self.quick_is(index, 0);
                 self.clear_twin(index);
                 self.made.set(index, key);
                 self.keep(index, kept);
+                self.note_alias_slot(index, &view, alias_epoch);
                 (true, stale)
             } else {
                 (false, stale)
@@ -3201,7 +3222,8 @@ impl HostHeap {
                     continue;
                 }
             }
-            if let Some(kept) = make(&view, self.at(f.index)) {
+            let mut alias_epoch = None;
+            if let Some(kept) = make_twinned(&view, self.at(f.index), None, &mut alias_epoch) {
                 #[cfg(feature = "diagnostics")]
                 note_before(f.index, shown, if f.late.is_some() { "shown after its upload" } else { "flip" });
                 self.put(f.index);
@@ -3210,6 +3232,7 @@ impl HostHeap {
                 self.quick_is(f.index, 0);
                 self.made.set(f.index, f.key);
                 self.keep(f.index, kept);
+                self.note_alias_slot(f.index, &view, alias_epoch);
                 #[cfg(feature = "diagnostics")]
                 if f.late.is_some() && was != 0 {
                     same_bytes(was, f.key);
@@ -3562,7 +3585,8 @@ impl HostHeap {
     /// Makes slot `index` (a dynamic one) from `view`; a null view if the
     /// host cannot.
     pub(crate) fn make_at(&self, index: u32, view: &View) {
-        let kept = make_twinned(view, self.at(index), self.twin(index));
+        let mut alias_epoch = None;
+        let kept = make_twinned(view, self.at(index), self.twin(index), &mut alias_epoch);
         let mut stand_in = None;
         if kept.is_none() {
             if neutral_unmake() {
@@ -3575,6 +3599,7 @@ impl HostHeap {
         self.twin_made(index, kept.is_some() && twinned(view));
         self.write_stride(index, if kept.is_some() { view_stride_word(view) } else { 0 });
         self.keep(index, kept.flatten().or(stand_in));
+        self.note_alias_slot(index, view, alias_epoch);
     }
 
     /// Makes slot `index` (a dynamic one) a null view of `view`'s kind and
@@ -3638,8 +3663,13 @@ impl HostHeap {
             // (VICTORY_SKIP_UNREAD_TWINS: an entry made without its twin, for a host
             // that had no raw views then, is made again if a heap that has twins asks
             // for it: its twin is the only reader.)
-            let stale = twins && views.made.get(&words).is_some_and(|m| m.twin && !m.twin_made);
+            let stale = views.made.get(&words).is_some_and(|m| {
+                twins && m.twin && !m.twin_made || alias_stale(m.alias_epoch)
+            });
             if stale || !views.made.contains_key(&words) {
+                if views.made.get(&words).is_some_and(|m| alias_stale(m.alias_epoch)) {
+                    copies.flush();
+                }
                 let view = super::view_at(words[1], words[2])?;
                 let at = views.made.get(&words).map_or(2 * views.made.len() as u32, |m| m.at);
                 // (A constant buffer's bytes are copied for each draw.)
@@ -3651,7 +3681,8 @@ impl HostHeap {
                 if skip {
                     TWINS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
-                let kept = make_twinned(&view, views.slot(at), (!skip).then(|| views.slot(at + 1)))?;
+                let mut alias_epoch = None;
+                let kept = make_twinned(&view, views.slot(at), (!skip).then(|| views.slot(at + 1)), &mut alias_epoch)?;
                 let stride_word = view_stride_word(&view);
                 let listed = Listed {
                     kind: crate::draw::view_kind(&view),
@@ -3659,7 +3690,7 @@ impl HostHeap {
                     ready: (0, 0, false),
                     tabled: None,
                 };
-                views.made.insert(words, ListView { view, at, twin, twin_made: !skip, stride_word, kept, listed });
+                views.made.insert(words, ListView { view, at, twin, twin_made: !skip, stride_word, kept, listed, alias_epoch });
             }
             let made = &views.made[&words];
             copies.copy(index, views.slot(made.at));
@@ -3674,6 +3705,7 @@ impl HostHeap {
             if let Some(old) = self.swap_kept(index, made.kept.as_ref()) {
                 copies.retire(old);
             }
+            self.note_alias_slot(index, &made.view, made.alias_epoch);
             Some(made.listed)
         })
     }
@@ -3765,6 +3797,9 @@ impl HostHeap {
 
     /// Slot `index` now views `resource` (or nothing of the host's).
     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
+        if crate::shadow::alias_extra::enabled() {
+            self.alias_slots.lock().unwrap_or_else(|e| e.into_inner()).remove(&index);
+        }
         let Some(slot) = self.kept.get(index as usize) else {
             return;
         };
@@ -3781,6 +3816,51 @@ impl HostHeap {
         // this slot.
         if let Some(old) = old {
             crate::host::retire_resource(old);
+        }
+    }
+
+    fn note_alias_slot(&self, index: u32, view: &View, epoch: Option<crate::shadow::alias_extra::Epoch>) {
+        if !crate::shadow::alias_extra::enabled() {
+            return;
+        }
+        let mut slots = self.alias_slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(epoch) = epoch {
+            slots.insert(index, (view.clone(), epoch));
+        } else {
+            slots.remove(&index);
+        }
+    }
+
+    fn alias_slot_stale(&self, index: u32) -> bool {
+        crate::shadow::alias_extra::enabled()
+            && self.alias_slots.lock().unwrap_or_else(|e| e.into_inner()).get(&index).is_some_and(|&(_, epoch)| alias_stale(Some(epoch)))
+    }
+
+    /// A valid title descriptor can outlive a view's backing. Refresh its
+    /// binding before sending the GPU work, including directly indexed slots
+    /// whose title record was never written again.
+    pub(crate) fn rebind_alias_slots(&self) {
+        if !crate::shadow::alias_extra::enabled() {
+            return;
+        }
+        let stale: Vec<_> = self.alias_slots.lock().unwrap_or_else(|e| e.into_inner())
+            .iter().filter(|&(_, (_, epoch))| alias_stale(Some(*epoch)))
+            .map(|(&slot, _)| slot).collect();
+        for index in stale {
+            let _slot = self.made.lock(index);
+            let current = self.alias_slots.lock().unwrap_or_else(|e| e.into_inner())
+                .get(&index).filter(|(_, epoch)| alias_stale(Some(*epoch))).map(|(view, _)| view.clone());
+            if let Some(view) = current {
+                self.make_at(index, &view);
+                // A previously direct view may now use its shared exact
+                // copy. Its preparation held the old resource instead.
+                if let Some((shadow, at, len)) = buffer_copy(&view) {
+                    shadow.update(at as usize, len as usize);
+                }
+                if index < self.count {
+                    self.changed.put(index);
+                }
+            }
         }
     }
 
@@ -4141,6 +4221,7 @@ impl HostHeap {
         // the opening, profile cpu-1).
         if tag == VIEW_TAG
             && quick_mirror()
+            && !self.alias_slot_stale(index)
             && self.quick.get(index as usize).is_some_and(|k| k.load(std::sync::atomic::Ordering::Acquire) == key)
             && let Some(view) = view_at(i, generation)
         {
@@ -4178,7 +4259,7 @@ impl HostHeap {
             }
             return None;
         };
-        if shown != key {
+        if shown != key || self.alias_slot_stale(index) {
             // Views of other textures in the memory this one describes
             // are stale: their host slots read nothing from here on, and
             // let go of the host copies they held.
@@ -4230,10 +4311,11 @@ impl HostHeap {
             }
             self.quick_is(index, 0);
             self.made.set(index, if later { 0 } else { key });
+            let mut alias_epoch = None;
             let kept = if later {
                 None
             } else {
-                make_twinned(&view, self.at(index), self.twin(index))
+                make_twinned(&view, self.at(index), self.twin(index), &mut alias_epoch)
             };
             let mut stand_in = None;
             if kept.is_none() && !self.sampler {
@@ -4248,6 +4330,7 @@ impl HostHeap {
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
             self.keep(index, kept.flatten().or(stand_in));
+            self.note_alias_slot(index, &view, alias_epoch);
             self.quick_is(index, if later { 0 } else { key });
             drop(held);
             self.unmake_stale(index, stale);
@@ -4545,6 +4628,7 @@ pub(crate) fn buffer_copy(view: &View) -> Option<(std::sync::Arc<crate::shadow::
     if len == 0 {
         return None;
     }
+    let read_only = matches!(view, View::Shader(..) | View::Placed(false, ..));
     if view_extent()
         && let Some((base, width)) = buffer_extent(view)
         // (The console is lax: a view may begin past its buffer's end.)
@@ -4552,10 +4636,10 @@ pub(crate) fn buffer_copy(view: &View) -> Option<(std::sync::Arc<crate::shadow::
         && address - base < width.max(1)
         && let Some(shadow) = crate::shadow::find(base, width)
     {
-        return Some((view_home(shadow, address, len, view_elements(view)?), address, len));
+        return Some((view_home(shadow, address, len, view_elements(view)?, read_only).0, address, len));
     }
     let shadow = crate::shadow::find(address, len)?;
-    Some((view_home(shadow, address, len, view_elements(view)?), address, len))
+    Some((view_home(shadow, address, len, view_elements(view)?, read_only).0, address, len))
 }
 
 /// [`buffer_range`] of an unordered access view of memory at `base`.
@@ -4800,6 +4884,7 @@ fn buffer_srv(
     mut desc: D3D12_SHADER_RESOURCE_VIEW_DESC,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
     twin: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
+    alias_epoch: &mut Option<crate::shadow::alias_extra::Epoch>,
 ) -> Option<Kept> {
     desc.Format = typed_view_format(desc.Format, false);
     let mut shadow = crate::shadow::find(address, len)?;
@@ -4809,10 +4894,13 @@ fn buffer_srv(
     let own = unsafe { &mut desc.Anonymous.Buffer };
     let start = address + own.FirstElement * unit;
     let kind = (own.StructureByteStride, own.Flags.0 & D3D12_BUFFER_SRV_FLAG_RAW.0 != 0, desc.Format.0 as u32);
-    let home = view_home(shadow.clone(), start, u64::from(own.NumElements) * unit, kind);
+    let (home, epoch) = view_home(shadow.clone(), start, u64::from(own.NumElements) * unit, kind, true);
+    let direct = epoch.is_some() && home.in_place();
     if !std::sync::Arc::ptr_eq(&home, &shadow) {
-        // Its own bytes: it begins where they do.
-        (shadow, offset) = (home, 0);
+        // An exact copy starts at byte zero. An extra buffer starts at its
+        // heap placement origin, before the first byte of this view.
+        offset = home.offset(start);
+        shadow = home;
         own.FirstElement = 0;
     }
     // A structured view as a raw view of the same bytes (see `raw_window`).
@@ -4894,6 +4982,10 @@ fn buffer_srv(
             null_buffer_view(twin);
         }
     }
+    if direct {
+        crate::shadow::alias_extra::bound();
+    }
+    *alias_epoch = epoch;
     Some(Some(shadow.buffer.clone()))
 }
 
@@ -4926,7 +5018,7 @@ fn buffer_uav(
     let own = unsafe { &mut desc.Anonymous.Buffer };
     let start = address + own.FirstElement * unit;
     let kind = (own.StructureByteStride, own.Flags.0 & D3D12_BUFFER_UAV_FLAG_RAW.0 != 0, desc.Format.0 as u32);
-    let home = view_home(shadow.clone(), start, u64::from(own.NumElements) * unit, kind);
+    let (home, _) = view_home(shadow.clone(), start, u64::from(own.NumElements) * unit, kind, false);
     let mut address = address;
     if !std::sync::Arc::ptr_eq(&home, &shadow) {
         // Its own bytes: it begins where they do.
@@ -5165,7 +5257,7 @@ fn constant_bytes(size: u32) -> u32 {
 /// Makes the host descriptor for `view` at `at`: the host resource it
 /// views, or `None` if it cannot.
 fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<Kept> {
-    make_twinned(view, at, None)
+    make_twinned(view, at, None, &mut None)
 }
 
 /// [`make`]; `twin`: where the raw twin of a buffer view goes
@@ -5175,6 +5267,7 @@ fn make_twinned(
     view: &View,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
     twin: Option<D3D12_CPU_DESCRIPTOR_HANDLE>,
+    alias_epoch: &mut Option<crate::shadow::alias_extra::Epoch>,
 ) -> Option<Kept> {
     let host = host()?;
     let device = &host.device;
@@ -5282,7 +5375,7 @@ fn make_twinned(
             } else if let (Some((data, len)), Some(desc)) =
                 (crate::resource::buffer_bytes(resource), desc)
             {
-                buffer_srv(data as u64, len, srv_desc(desc), at, twin)
+                buffer_srv(data as u64, len, srv_desc(desc), at, twin, alias_epoch)
             } else {
                 None
             }
@@ -5401,7 +5494,7 @@ fn make_twinned(
             if *unordered {
                 buffer_uav(address, len, uav_desc(words), at, twin)
             } else {
-                buffer_srv(address, len, srv_desc(words), at, twin)
+                buffer_srv(address, len, srv_desc(words), at, twin, alias_epoch)
             }
         }
     }
@@ -7558,6 +7651,7 @@ struct ListView {
     stride_word: u32,
     kept: Kept,
     listed: Listed,
+    alias_epoch: Option<crate::shadow::alias_extra::Epoch>,
 }
 
 /// The descriptors a thread made for one recording of a list, by the record

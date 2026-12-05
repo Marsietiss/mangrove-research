@@ -758,6 +758,34 @@ pub(crate) fn section_source(at: usize, len: usize) -> (Cover, Option<(u64, bool
     (cover, section)
 }
 
+/// A GPU-direct read can bypass a conventional copy only if none of the
+/// title views of those physical bytes permits a shader write. The caller
+/// holds the section remap read lock. Collect addresses before consulting
+/// memory classes, so the two registries are never locked together.
+pub(crate) fn section_gpu_read_only(section: usize, offset: u64, len: usize) -> bool {
+    let Some(end) = offset.checked_add(len as u64) else { return false };
+    if offset == end {
+        return false;
+    }
+    let page_bytes = K64 as u64;
+    let mut at = offset / page_bytes * page_bytes;
+    let mut mapped = Vec::new();
+    {
+        let current = views();
+        while at < end {
+            let Some(aliases) = current.pages.get(&(section, at)).filter(|aliases| !aliases.is_empty()) else { return false };
+            let next = at + page_bytes;
+            let first = offset.max(at);
+            let len = end.min(next) - first;
+            mapped.extend(aliases.iter().map(|&address| (address as u64 + first - at, len)));
+            at = next;
+        }
+    }
+    mapped.into_iter().all(|(address, len)| {
+        crate::memclass::pieces(address, len).into_iter().all(|(_, _, class)| class == crate::memclass::GPU_RO)
+    })
+}
+
 /// Commit every page of a reserved section so it can be opened as a GPU heap
 /// (ARCH-1 B1-LEASE: ONLY the section chosen for import is committed, lazily
 /// here, not the whole title pool up front). Maps a temporary whole view and

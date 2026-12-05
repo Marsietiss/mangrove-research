@@ -1559,6 +1559,7 @@ pub(crate) static L0_IN_LAYOUT: AtomicU64 = AtomicU64::new(0);
 /// scan is small.
 pub(crate) mod arch1_section;
 pub(crate) mod arch1_lease;
+pub(crate) mod alias_extra;
 
 struct L0HeapRegistry {
     private: Vec<L0HeapReg>,

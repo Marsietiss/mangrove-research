@@ -102,6 +102,7 @@ struct Heap {
     bytes: u64,
     used: BTreeMap<u64, u64>,
     retiring: bool,
+    extra: BTreeMap<u64, ID3D12Resource>,
 }
 
 impl Heap {
@@ -180,8 +181,56 @@ impl Cache {
             Refusal::Place
         })?;
         OPENED.fetch_add(1, Relaxed);
-        Ok(Heap { buffer, _heap: heap, _view: view, bytes: heap_bytes, used: BTreeMap::new(), retiring: false })
+        Ok(Heap { buffer, _heap: heap, _view: view, bytes: heap_bytes, used: BTreeMap::new(), retiring: false, extra: BTreeMap::new() })
     }
+}
+
+/// A structured view's element-aligned origin in the same section heap as
+/// its ordinary copy source. Hold the mapping read lock through admission
+/// and placement, so a descriptor cannot borrow a retiring import.
+pub(super) fn extra_buffer(
+    device: &ID3D12Device,
+    address: usize,
+    len: usize,
+    stride: u32,
+    require_raw: bool,
+) -> Option<(inplace::Placed, bool, super::alias_extra::Epoch)> {
+    let _mapping = REMAPPING.try_read().ok()?;
+    let (Cover::Run(handle, offset), Some((section_bytes, _))) = inplace::section_source(address, len) else {
+        return None;
+    };
+    let end = offset.checked_add(len as u64)?;
+    if end > section_bytes || !section_bytes.is_multiple_of(64 << 10) {
+        return None;
+    }
+    // A write to a conventional GPU shadow would become visible in the
+    // pool only at landing. A directly bound SRV must never bypass that
+    // dependency. Admit only bytes that no mapped alias may shader-write.
+    if !inplace::section_gpu_read_only(handle, offset, len) {
+        return None;
+    }
+    let (base, bias) = super::alias_extra::origin(offset, stride)?;
+    if require_raw && !bias.is_multiple_of(16) {
+        return None;
+    }
+    let mut heaps = L0_HEAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let heap = heaps.sections.heaps.entry(handle).or_insert_with(|| Cache::open(device, handle, section_bytes)).as_mut().ok()?;
+    if heap.retiring {
+        return None;
+    }
+    let (buffer, made) = if base == 0 {
+        (heap.buffer.clone(), false)
+    } else { match heap.extra.entry(base) {
+        std::collections::btree_map::Entry::Occupied(entry) => (entry.get().clone(), false),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let buffer = inplace::place(device, &heap._heap, base, section_bytes - base).ok()?;
+            (entry.insert(buffer).clone(), true)
+        }
+    }};
+    heap.note_use(offset, end);
+    // SAFETY: this live buffer covers the view and starts at `base`.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() } + bias;
+    Some((inplace::Placed { buffer, heap: heap._heap.clone(), gpu, bias }, made, super::alias_extra::epoch()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,12 +328,16 @@ fn resolve(device: &ID3D12Device, mode: Mode, at: usize, len: usize) -> Result<S
     Ok(Source { handle, offset })
 }
 
+pub(super) fn hold_mapping() -> std::sync::RwLockReadGuard<'static, ()> {
+    REMAPPING.read().unwrap_or_else(|e| e.into_inner())
+}
+
 fn begin_change() -> RwLockWriteGuard<'static, ()> {
     REMAPPING.write().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn remapping(ranges: impl IntoIterator<Item = (usize, usize)>) -> Result<Remapping, ()> {
-    if !enabled() {
+    if !enabled() && !super::alias_extra::enabled() {
         return Ok(Remapping(None));
     }
     let mapping = begin_change();
@@ -293,7 +346,7 @@ pub fn remapping(ranges: impl IntoIterator<Item = (usize, usize)>) -> Result<Rem
 }
 
 pub fn freeing(spans: impl IntoIterator<Item = (usize, u64, u64)>) -> Result<Remapping, ()> {
-    if !enabled() {
+    if !enabled() && !super::alias_extra::enabled() {
         return Ok(Remapping(None));
     }
     let mapping = begin_change();

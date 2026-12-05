@@ -12348,6 +12348,7 @@ impl Host {
             let _heaps = crate::prepsplit::sub(crate::prepsplit::sub::HEAPS_WAIT);
             drop(heaps_synced);
         }
+        let alias_mapping = crate::shadow::alias_extra::submitting();
         // The slots that waited for a texture's host copy, before the
         // lists that may read them run.
         {
@@ -12468,10 +12469,14 @@ impl Host {
                         working(false);
                         #[cfg(feature = "diagnostics")]
                         let _card = crate::timeline::card_wait(Some(*submitted));
-                        WaitForSingleObject(self.event, INFINITE);
+                        let complete = WaitForSingleObject(self.event, INFINITE);
+                        if alias_mapping.is_some() && (complete != windows::Win32::Foundation::WAIT_OBJECT_0 || self.fence.GetCompletedValue() < *submitted) {
+                            fail(format_args!("pool view submission did not reach fence {}", *submitted));
+                        }
                         stood(started);
                         working(true);
                     }
+                    Err(e) if alias_mapping.is_some() => fail(format_args!("pool view submission could not be waited for ({e})")),
                     Err(e) => tracing::warn!(error = %e, "host submission not waited for"),
                 }
             }
@@ -12503,6 +12508,7 @@ impl Host {
         // The waits above are done: every list recorded from the shared
         // allocator finished (a later submission may reset it).
         drop(shared_preludes);
+        drop(alias_mapping);
         // (A synchronous submission: its wait for the card with it.)
         lap.beside(crate::prepsplit::beside::SENDING);
         let _ = &firsts;
@@ -16748,6 +16754,7 @@ impl Meter {
             tracing::info!("{line}");
         }
         crate::heap_twin::line(frames);
+        crate::shadow::alias_extra::line(frames);
         if let Some(line) = crate::watch::submitwait::line(frames) {
             tracing::info!("{line}");
         }
