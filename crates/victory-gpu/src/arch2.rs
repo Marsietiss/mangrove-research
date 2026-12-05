@@ -426,8 +426,9 @@ fn cost_line(frame: u64) {
         tracing::info!(target: "victory_gpu::host", "ARCH2 verfast frame {frame}: fast-path hits {hits}, misses identity {identity} version {version} seqlock retry {seqlock} first sight {first}{observed}; canary re-checks 1 in {every}: checked {checked} verfast_stale {stale} raced {raced} judged {judged} (since start: verfast_stale {total_stale} among {} re-checks){verdict}", total_agree + total_stale);
     }
     let skipped = BATCH_SKIP.swap(0, Relaxed);
-    if skipped != 0 {
-        tracing::info!(target: "victory_gpu::host", "ARCH2 batch frame {frame}: clean shared blocks skipped after one batched snapshot {skipped}");
+    let [checked_clean, checked_dirty] = BATCH_CANARY.each_ref().map(|count| count.swap(0, Relaxed));
+    if skipped != 0 || saved[CF_SNAPSHOT] != 0 || checked_clean != 0 || checked_dirty != 0 {
+        tracing::info!(target: "victory_gpu::host", "ARCH2 batch frame {frame}: clean shared blocks skipped after one batched snapshot {skipped}; judged clean skips {checked_clean}, judged carried COPYFAST snapshots {checked_dirty}");
     }
     let [landed, dropped] = LAZY_RW.each_ref().map(|c| c.swap(0, Relaxed));
     // (Zero with VICTORY_LAZY_LAND unset is no observer, not safety; the
@@ -443,6 +444,11 @@ fn cost_line(frame: u64) {
 static LAZY_RW: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 static BATCH_SKIP: AtomicU64 = AtomicU64::new(0);
+static BATCH_CANARY: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+pub(crate) fn note_batch_canary(carried_dirty: bool) {
+    BATCH_CANARY[usize::from(carried_dirty)].fetch_add(1, Relaxed);
+}
 
 /// ARCH2-BATCH: a shared block found clean by the batched snapshot, skipped.
 pub(crate) fn note_batch_skip() {
