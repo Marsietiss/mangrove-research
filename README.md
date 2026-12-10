@@ -21,7 +21,11 @@ platform development-kit material**. The owner's earlier confidentiality rule wa
 **Update 2026-12-10**: everything researched from 12-05 evening to 12-10 is added: the move to a second runtime, Larp
 ([research/10-larp](research/10-larp/INDEX.md)), the native-GPU, memory, ray-tracing and picture work
 ([research/11-since-2026-12-05](research/11-since-2026-12-05/INDEX.md)), the task briefs
-([research/12-task-briefs](research/12-task-briefs/INDEX.md)) and the board. What was added and what was left out:
+([research/12-task-briefs](research/12-task-briefs/INDEX.md)) and the board. The kit-derived findings notes
+(what the console development kit documents, in our own words) are in [docs/gdkx-findings](docs/gdkx-findings/README.md):
+the consolidated 93-finding set of 11-30 and the early mining notes of 11-29 ([early/](docs/gdkx-findings/early/README.md)).
+They carry no kit text, files or paths; kit citations are markers that resolve against your own copy of the kit
+([REDACTIONS.md](REDACTIONS.md)). What was added and what was left out:
 [SYNC-2026-12-10.md](SYNC-2026-12-10.md). The topic summaries below describe the state of 12-03 to 12-05 and have **not**
 been rewritten; where they disagree with a later note or board line, the later one wins.
 

@@ -56,6 +56,31 @@ Markers new in this pass: `[game folder]` (the local path of the game dump) and
 The git history of the code branch that is published was rewritten with the same redactor, executables were removed from
 it, and author and committer identities were replaced by public handles with no-reply addresses.
 
+## 2026-12-10 kit-derived findings addition
+
+The kit-derived findings notes the owner's decision of 12-10 asked for were added as `docs/gdkx-findings/`:
+the consolidated 93-finding set (10 files, from the collaborator branch `friend/max-gdkx-findings` of the code
+repository, written 11-29/11-30) and the 16 early mining notes of 11-29 (`docs/gdkx-findings/early/`, from the
+workspace's old-root archive). Same redactor as the public pass above, plus a citation pre-pass: the findings'
+shorthand kit citations (`docs/`, `inc/`, `gamekit/`, `ref/`, `ds/`, `cd/`, ellipsis and brace forms) were resolved
+against the kit file index (read only) and replaced by the same `[kit-ref:]` / `[kit-dir:]` markers, so every
+marker resolves exactly like the archive's existing ones.
+
+| what | count |
+|---|---|
+| kit citations resolved to `[kit-ref:]` / `[kit-dir:]` markers (findings set) | 208 |
+| kit paths redacted (`[kit-ref:]`, `[kit-dir:]`, `[kit-dir]`; both sets) | 283 |
+| kit text (`[REDACTED: kit text]`, 8+ word runs) | 3 |
+| kit quotes (`[REDACTED: kit quote]`) | 1 |
+| personal identifiers / user folder | 1 |
+| kit file-list clauses and path keys rewritten in own words (manual) | 25 |
+
+`docs/gdkx-findings/README.md`'s path key (it spelled out kit directories) was replaced by an explanation of the
+marker scheme. **GDKX-INDEX.md is excluded**: it is an index of the kit's own files and directories (a kit file
+listing), which the standing rule keeps out of anything published; the early notes' mentions of it refer to that
+excluded file. After the pass, an independent 8-word-run scan of all 26 added files against the kit found 0
+non-public matches. Per-file counts: MANIFEST.tsv (`gdkx-findings-pass-2026-12-10`).
+
 ## Withheld
 By the owner's decision of 2026-12-10, removed from the files and from the whole git history:
 
@@ -96,7 +121,9 @@ Also left out: other people's documents, and correspondence with a contributor t
   `AGENTS.md`).
 
 ## Missing materials worth fetching later
-- A collaborator branch's set of kit findings (`friend/max-gdkx-findings`, `docs/gdkx-findings`): kit-derived, not copied.
+- ~~A collaborator branch's set of kit findings (`friend/max-gdkx-findings`, `docs/gdkx-findings`)~~: added
+  2026-12-10 as `docs/gdkx-findings/` (see the addition section above); the early GDKX-* notes of 11-29 are in
+  `docs/gdkx-findings/early/`. GDKX-INDEX.md stays out (kit file listing).
 - `docs/zero-copy/findings/` on the published branch (duplicates of workspace notes).
 - lxcky77's stage design documents (referenced by commit).
 - Third-party patch sets, gists and reference packages, and the local reference clones.

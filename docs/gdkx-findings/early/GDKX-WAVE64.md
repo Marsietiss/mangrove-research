@@ -1,0 +1,56 @@
+# GDKX-WAVE64: wave64 on a 32-lane host, for the six refused computes (2026-11-29)
+
+Kit: GDKX **10.0.26100.9661** (October 2026), `complete\[kit-dir]`, read with `python -I` zipfile, CRC-checked extracts in [kit-dir:e4f23495] (see GDKX-INDEX.md "complete\ ZIPs"). Our own words only; kit paths cited. Nothing from the kit was run or copied into code.
+Branch: **exp/wave64-tests** (worktree work\build-exp-wave64, from exp/refused-2 190a4b261), tests only, no fix.
+
+## Sources read (inner docs ZIP [kit-dir] unless a header)
+- `[kit-ref:adc5a007]` (cross lane, wave, LDS, GDS, Series wave permute)
+- `[kit-ref:6f009a3a]` (wave32 define), `[kit-ref:2b61b6cb]` (SM feature table), `[kit-ref:3a855339]` (shader stats)
+- `[kit-ref:3d926824]` (WGP, LDS, GDS, DPP, VGPR lanes)
+- `[kit-ref:6e64594d]` (how a wave64 issues), `[kit-ref:af318c51]` (wave64 vs wave32 advice), `[kit-ref:8de7445a]`
+- `[kit-ref:0c2e264b]` (group size limits, CU/WGP LDS modes), `[kit-ref:14cc3f06]` (W32 dispatch flag), `[kit-ref:5773bb9b]` (empty, "TBD")
+- Headers `[kit-ref:bde48fb1]` (compute PSO wave32 bit, dispatch packet wave32 bit, scratch stride flag), `[kit-ref:0a63da15]` (stats: wave size, LDS bytes). No samples exist in the kit ZIPs (only a link to the online sample site).
+
+## What the kit says (paraphrased)
+1. **Lane layout.** A Series wave64 is executed as two 32-lane halves: every vector instruction is issued once for lanes 0-31 and once for lanes 32-63; a half whose EXEC bits are all zero is not issued; scalar instructions run once per wave (PIX shader explorer talk). VGPRs are 32 lanes wide physically (gpu-overview). So console lane L lives in half L/32, and the program sees one scalar state for both halves.
+2. **Wave size choice.** wave64 is the compiler default; wave32 is a compile define, and the dispatch must carry a matching W32 flag (dispatch flags doc, [kit-ref:bde48fb1]: the PSO holds a wave32 bit that is copied into the dispatch packet). The SM 6.6 `WaveSize` attribute is listed as **not supported** on Series ([kit-ref:2b61b6cb] table). So the title never asks for a wave size in HLSL; our `WaveSize(64)` is our own way to keep console semantics.
+3. **Cross-lane ops over 64 lanes:** the ballot intrinsic returns a 64-bit mask; the bit-count-below-lane intrinsic counts over 64 bits; read-lane takes a wave-uniform lane index (else it is made uniform via first-lane read); read-last-lane picks lane 63 minus leading zeros of EXEC in wave64; first-lane read takes the lowest active lane id, which may be a helper lane; write-lane writes one lane with a scalar value and lane (EXEC does not guard it); the standard SM 6.0 wave ops are all supported on Series and cover all live lanes.
+4. **Ops that stay inside a half:** `ds_permute`/`ds_bpermute` in wave64 act as two independent wave32 (indices 0-31 per half); the lane-swizzle intrinsic is defined over groups within 32 lanes; DPP works on groups of 8 (arbitrary) or 16 (fixed patterns) lanes. None of these needs a fold.
+5. **LDS:** 128 KB per WGP; default CU mode (a group's waves on one CU, 64 KB half), WGP mode optional; a group may allocate at most 64 KB (launch-params doc). Max group size is 32 waves: 2048 threads at wave64, 1024 at wave32. D3D12 on the host allows 32 KiB groupshared, so a console group above 32 KiB has no direct host form.
+6. **GDS:** 64 KB on chip, exposed to titles only as ordered append (`ds_ordered_count`, compute only, add only, at most 4 per shader, executed in wave launch order chip-wide). None of our six uses GDS.
+7. **Barriers:** `s_barrier` syncs the waves of a group (GroupMemoryBarrierWithGroupSync); a barrier resource exists only for groups of several waves (gpu-overview).
+8. **Not answered by the kit:** the order in which the lanes of one LDS atomic receive their old values; which lane wins when lanes of one `ds_write` hit the same dword; whether a single-wave group may rely on LDS program order without barriers (implied by 1, never stated for DS instructions); forward progress between waves of a group. `IsWave32` doc is empty.
+
+## Per family: what a correct 32-lane emulation needs
+**A. GpuParticleEmit `CS_Emit_Dynamic_Model*` (407eca66, 5e3dd99e, 57f1b81d, ae0deeaf)**: 64 threads = one console wave per group, no `s_barrier`, no GDS, no ballot/mbcnt/DPP/permute. Ops (from the dumps): ds_write/write2/write2st64/read/read2, ds_add_rtn_u32 (slot allocation at LDS 20; a claim loop with -1 on per-cell counters at 1692+4c), ds_add_u32, ds_min_u32, v_readfirstlane of wave-uniform values only, masks as data (`s_cselect_b64 s, exec, 0`, `s_and_b64 vcc, exec, s`), saveexec/cmpx lane branches; 57f1b81d/ae0deeaf also keep 26 scalars in lanes 0-25 of v72 (writelane/readlane with constant lanes, never read as a vector).
+Needs: (a) a group meeting between an LDS write by one half and a read by the other (lane 0 writes the header at LDS 0-24 that every lane reads; slot data written by one lane is read by others), so meetings must stand in group-uniform flow = the wave-wide branches; (b) "any lane" tests (EXEC-zero skips, VCC from masks) taken over both halves (OR of the two 32-bit halves); (c) the spilled scalars visible to both halves even when only one half is in the branch that wrote them; (d) atomics need nothing (groupshared is shared), but which lane gets which slot may differ from the console: the kit gives no order, so only the set can be proven. Lane 0-only header code was checked: the plain `ds_write ... offset:12` at 0x1744 runs for lane 0 alone (s[0:1] = lane 0), so no same-dword race there.
+**B. vfx_triangleClip DefragHeap (02384a60)**: 128 threads = two console waves, 5 `s_barrier`, mbcnt lo/hi, `s_bcnt1_i32_b64`, readlane, ds_cmpst_rtn, ds_add_rtn. Needs mbcnt over 64 (low-half popcount added in the high half), 64-bit bcnt (sum of halves), readlane >= 32 from the high half, AND barrier pairing for four host waves whose loops run different pass counts between barriers. The kit gives no rule that would let barriers be paired differently.
+**C. vfx_triangleClip CollectTriangles_Meshlets (6b82bc7d)**: 1024 threads = 16 console waves, 3 `s_barrier`, mbcnt, `s_bcnt1_i32_b32/b64`, `s_ff1_i32_b64`, ds_or/add/max/add_rtn. Needs a full fold of ballot-prefix compaction (mbcnt64, ff1 over 64: low half first then 32 + high), 64-bit bcnt, in a group of 32 host waves; `widen()` only takes groups of 64 threads, and the paired form exceeds 32 KiB LDS with its counter.
+
+## Verdict per hash
+| hash | program | verdict |
+|---|---|---|
+| 407eca66 | AttachMesh | **test-ready**: idioms covered by the two new lane tests (header + slots; plan T3-T5 for the claim loop) |
+| 5e3dd99e | AttachMesh_Skinned | **test-ready**: same LDS idioms as 407eca66 |
+| 57f1b81d | EdgeHashGrid | **test-ready**: as 407eca66 plus the lane spill (test 2; outside-lane gap open, see Results) |
+| ae0deeaf | Skinned | **test-ready**: as 57f1b81d |
+| 6b82bc7d | CollectTriangles_Meshlets | **needs-fold** (mbcnt/ff1/bcnt over 64 in a 16-wave group; host LDS limit) |
+| 02384a60 | DefragHeap_ComputeRelocations | **no-safe-fix** now (unequal barrier counts between the two console waves; see REFUSED-2) |
+"test-ready" means: what equality to wave64 means is defined from the kit facts above and our tests can check it lane by lane; it does not mean the wide form passes them (see Results).
+
+## Lane test plan (victory-shader, our own tests; `src/emit/wave64_lane_tests.rs`)
+All tests: hand-assembled GFX10 program, one console wave64 per group, lowered for a 32-lane host through the same widening loop as `widen()` (VICTORY_WAVE_WIDE unset), DXIL-validated, run on the RTX 5080, every lane compared with a Rust model of one 64-lane wave; each case dispatched several times to catch races.
+- **T1 (written)** `lds_slots_and_a_lane_0_header_on_two_host_waves_match_one_wave_of_64`: lane 0 writes header + zero counter; lanes t < n take slots with ds_add_rtn and read the header in the same branch. Check: header in every active lane, slots = 0..n-1 once each, inactive lanes untouched; n in 64, 40, 33, 32, 31, 5, 1, 0; 8 runs each. Reports (not asserts) whether the low half took the low slots.
+- **T2 (written)** `a_scalar_spilled_to_a_low_lane_by_the_high_half_alone_reaches_every_lane`: writelane lane 5 inside "t >= s0", readlane 5 after; s0 in 0, 5, 31, 32, 40, 63; every lane must read the value.
+- T3: claim loop (ds_add_rtn -1 on per-cell counters until one is non-negative, lanes leaving at different passes, as 0x1900-0x1994): no lane claims twice, claims per cell = min(capacity, demand), both halves leave the loop (dispatch must finish).
+- T4: mask as data: `s_cselect_b64 s, exec, 0` inside a half-only branch, then `s_and_b64 vcc, exec, s` + vccnz: the branch is taken by both halves iff any of the 64 lanes is active.
+- T5: ds_min_u32 / ds_add_u32 (no return) from both halves, then an all-lane read: min / sum over the active lanes.
+- T6: readfirstlane of a lane-varying value with lanes 0..k inactive (k across 32): either refused or the value of lane k+1 in every lane.
+- T7 (families B, C, once a fold exists): mbcnt64 compaction with EXEC patterns {3, 31, 32, 63}, `s_ff1_i32_b64` with only high bits, `s_bcnt1_i32_b64`, readlane 40; plus barriers in groups of 2 and 16 console waves.
+- T8 (the lds_meetings shortcut "two writes in one region do not hit the same dword from both halves"): half A writes LDS 0 = 1, then half B writes LDS 0 = 2 in one region; the console gives 2. A failure would show the shortcut is unsafe; the particle programs were checked not to do this at 0x1744.
+
+## Results (16:5x, RTX 5080, no game running, BUILD-HOLD taken and removed; only the 2 new tests run)
+Commit **5a5d3e517** on exp/wave64-tests (not pushed). Command: `cargo test -p victory-shader --lib -j 4 -- wave64_tests::lane --test-threads 1` with CARGO_TARGET_DIR = build-exp-refused2	arget. 2 passed.
+- T1 `lds_slots_and_a_lane_0_header_on_two_host_waves_match_one_wave_of_64`: the widening loop took **2 branches wave-wide**, host waves of 32, DXIL valid; 64 dispatches, header and slot set exact in every lane. Slot order: the low half took the low slots in 40 of 64 (all 24 with n <= 32 trivially, so for n > 32 the order is mixed): **lane -> slot differs from what a low-half-first console would give**; the kit does not state the console's order, so only the set is proven.
+- T2 `a_scalar_spilled_to_a_low_lane_by_the_high_half_alone_reaches_its_lanes` (renamed): `ir::unspill` turns the lane spill into a scalar (no wave size needed, 0 branches wide). Every lane **in** the branch reads the value (also with only the high half in it). Lanes **outside** the branch keep the old value (940 of 940 counted), where the console's lane write would reach them: a real difference from wave64 semantics, not specific to 32 lanes (it is the per-lane parked scalar), and visible only if compiled code reads, outside a branch, a spill written only inside it. Not asserted; open: check 57f1b81d/ae0deeaf v72 writes that sit in lane branches with reads after the join (e.g. lanes 16-25 written at 0x1cd8.., 0x3d40.., 0x3fb4..).
+- Not done: T3-T8 (no code), no fix, no full suite, no game run. Next: T3 (claim loop) and T4 (mask as data) are the remaining particle idioms; then a 4-hash WAVE_WIDE_ONLY game run can be judged against these.
