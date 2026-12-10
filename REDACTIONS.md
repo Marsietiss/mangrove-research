@@ -32,12 +32,43 @@ benign: a board line describing a leak scan (history/board/WORKBOARD.md), a scru
 (research/09-other-notes/COORD-ISSUE-DESIGN-1.md) and made-up fixture paths in a review
 (research/09-other-notes/REL-045-EXP-REVIEW.md).
 
+## 2026-12-10 public pass
+
+Before publication every file was passed through one redactor again: the notes added by this sync, and the files that
+were already here (the first build had missed kit paths in short forms, the game folder path, and some real names).
+
+| what | in the files added 12-10 | in the files already here |
+|---|---|---|
+| kit paths (`[kit-ref:]`, `[kit-dir:]`, `[kit-dir]`) | 64 | 100 |
+| kit text (`[REDACTED: kit text]`, 8+ word runs) | 3 | 0 |
+| kit quotes (`[REDACTED: kit quote]`) | 19 | 0 |
+| kit section headings (`[section redacted]`) | 8 | 0 |
+| lock gate tokens and other secrets (`[secret redacted]`) | 1 | 0 |
+| local paths of the workspace (`W`, `[workspace]`) | 45 | 0 |
+| personal names, user folder, game folder (`%USERPROFILE%`, `[game folder]`, `[personal id redacted]`, public handle in place of a real name) | 65 | 105 |
+| title, company and character names, headings and top-level documents only | 0 | 2 |
+| lines carrying a contributor's unpublished results (`[withheld: ...]`) | 1 | 22 |
+| "private / confidential" banners and header tags removed | 380 | 39 |
+
+Markers new in this pass: `[game folder]` (the local path of the game dump) and
+`[withheld: a contributor's unpublished results]`.
+
+The git history of the code branch that is published was rewritten with the same redactor, executables were removed from
+it, and author and committer identities were replaced by public handles with no-reply addresses.
+
+## Withheld
+Four notes, and the lines elsewhere that repeated their figures, are not published: they report a contributor's own
+results, shared with this project on the condition that they not be published. They come back if the contributor agrees.
+Also left out: other people's documents, and correspondence with a contributor that includes unsent drafts.
+
 ## Limits (do not read this as "clean")
 - Verbatim kit fragments shorter than 8 words and not quoted may remain.
 - Paraphrases of the kit, API identifiers, bare header file names and the contracts' rule structure are kept.
-- Notes name the game, the platform, public handles and other people's work. These were **not** removed.
+- Notes name the game, the platform, public handles and other people's work. These were **not** removed (game and
+  company names are neutralised only in headings and top-level documents added or touched on 12-10).
 - Third-party posts quoted or relayed in notes are kept (PROVENANCE.md).
-- The scan is pattern-based. Review before widening access.
+- The scan is pattern-based. It can miss things; report anything that should not be here.
+- Screenshots, recordings and images are not in the archive, so links to them in notes lead nowhere.
 
 ## Excluded on purpose
 - Platform SDK / kit files and header mirrors.
@@ -58,7 +89,7 @@ benign: a board line describing a leak scan (history/board/WORKBOARD.md), a scru
 - Scout drops and community chat exports.
 - The Verus tool binaries and build outputs; one shader source dump; code and notes graphs.
 - Session transcripts, assistant memory, drafts in the Downloads folder, documents in online editors.
-- `c7a5bb0` and the other public-branch heads exist in the private remote's archive refs, not necessarily locally.
+- `c7a5bb0` and the other earlier public-branch heads are not part of this published repository.
 - The ALIAS extra-buffer A/B run id, commit, branch and switch name (user-relayed board line 01:1x 12-04; the
   parallel session has not handed back). ALIAS-EXTRABUF-AB-1.md carries the relayed figures meanwhile.
 - `CODEX-VERFAST-2.md` was never written (the agent hit its usage limit before committing); the second VERFAST

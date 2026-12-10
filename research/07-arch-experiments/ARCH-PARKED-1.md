@@ -431,3 +431,99 @@ removed constraint on the zero-copy direction itself.
   why it is not in the allocated top 3.
 - Every class above is I_Lim (2/4) or U_Lim (3). Nothing here is H_Lim; no item is declared hardware-
   impossible, and no parked design is declared dead as a direction.
+## MEASURED NEGATIVE RESULTS 2026-12-06 (MAX; exe 77e94c73a / 641e4078a, shop spot, follow camera, late submission unless said)
+Read this before proposing fine-grained dirty tracking, a second-copy removal, or "turn the whole architecture on". Each row is a cost verdict under the
+current implementation (reason 4, unfavourable economics = I_Lim), NOT a statement that the objective is wrong.
+
+### ARCH-2 as IMPLEMENTED (4 KiB guard parts + BATCH + VERFAST + COPYFAST): about +5 ms/frame NET LOSS. This IMPLEMENTATION is parked for cost.
+User, 12-06: "park the implementation, not the concept". The concept (refresh only what the title really changed, at a granularity finer than a whole
+copy) stays OPEN. What is parked is this way of doing it: per-4-KiB protection faults + a version check on every lookup + part-by-part copies.
+- Runs (same exe 36279595, same switch file fa-all-3, observers off: ARCH2_CANARY=0, TWIN_CANARY=0, L0_PROMPT_CANARY=0, PREP_SPLIT=0):
+  archlate 074657 (ARCH-2 on): medians 35.6 / 36.2 ms, copies 15.1 ms for 26.5 MB, prep 27.3 ms @ 6247 draws.
+  archlate-noarch2 075255 (every ARCH2_* removed): medians 30.75 / 31.2 ms, copies 9.1 ms for 38.7 MB, prep 21.8 ms @ 6111 draws.
+- What it buys: ~12 MB/frame less copied (642.8 MB/s "no longer copied"). What that is worth: a straight copy runs ~4 MB/ms here, so ~3 ms at most.
+- What it costs per frame (counts MEASURED in 074657; ms per item NOT split, GUESS): ~33,400 verfast version checks, ~400 blocks copied by part (~800 part
+  copies) instead of whole, 69 batched snapshots over ~150 blocks, ~150 write faults (4116/s) each = exception + protection change, ~115 re-arms.
+  Copy time went UP 6 ms while bytes went DOWN 12 MB.
+- THE LESSON (do not rediscover the same implementation): THIS strategy (fault per 4 KiB part, check per lookup, copy per part) costs more than the bytes
+  it saves, because the bytes are cheap (sequential memcpy ~4 MB/ms) and its bookkeeping is paid per item on the hot path. Any design whose saving is "copy fewer bytes of the same
+  ranges" is bounded by ~8-9 ms for ALL 35-40 MB and must spend well under ~0.2 us per tracked item to win. That is the budget a new implementation of the concept has to
+  meet (e.g. dirty information that is free at copy time: write-watch bits already asked, title events, ownership / final ranges, coarser parts).
+- To reopen the CONCEPT with a new implementation: first one arm with PREP_SPLIT=2 to split checks vs part copies vs faults; then a design that (a) checks per 64 KiB block or coarser,
+  (b) does not fault per 4 KiB part, (c) shows its per-frame item count x cost budget on paper first.
+- Also seen: with synchronous submission (LATE_WAIT=0, run 074104) the same stack is 53-58 ms (15.6 ms GPU wait; that run's workload was spoiled by freecam
+  flight). ARCH-2 does run under late submission (first time, no crash); its correctness there is NOT OBSERVED (canary off).
+
+### Direct no mirror (DNM) on the FAST stack: removes 1.95 MB/frame. PARKED for FAST.
+- Run fast-dnm1 073541 (exe 3ae57370, FAST + DIRECT_NO_MIRROR=1): medians 32.0 / 32.9 ms; CPU copy removed 1.95 MB/frame net; refused: 19.13 MB/frame
+  "not a two-copy card copy (the mirror is what the card reads)", 4.09 MB/frame mirror diffed. Prep 20.67 ms = copies 8.09 + rest 12.57.
+- THE LESSON: on FAST the cost is the FIRST copy (title -> the mapped copy the card reads), not a redundant second copy. A mechanism that removes second
+  copies has nothing to remove. (On the plain COPY config DNM removed 24 MB/frame, run 190507: different copy topology.)
+
+### ARCH-1 direct reads in the integrated recipe: carry ~0. Not a verdict on ARCH-1, a verdict on the recipe.
+- UMAPOS_RO_ONLY=1 admits only read-only-classed memory: 0.375 MiB/frame (12-05 runs), 0.066 (074104). Without it: 9.5-10.4 MiB/frame (12-04) at +14.9 ms
+  of lease protection. Under LATE submission: direct_MiB/frame 0.000, gpu_reads_issued 0 (074657, 075255). Open work: ARCH1-LEASE-COST-1.
+
+### Net of the day
+FAST (twin + alias + LAND_CHANGED + late 256, UNIFIED_BACK=1) is still the fastest config: ~30.3 ms @ 5.7-6.0k draws (064336). The architecture stack minus
+ARCH-2 equals it (30.75). Nothing measured beat it.
+
+### CORRECTION 2026-12-06 ~14:5x (ARCH2-V2-1 stage A; user: "enough to invalidate a clean attribution")
+The "+5 ms net loss" of ARCH-2 above (runs 074657 ON vs 075255 OFF, exe 77e94c73a) is CONFOUNDED and NOT ESTABLISHED: that exe
+timed the preparing stages in every frame, and the ON arm made ~26.2k clock reads per frame against ~8.3k in the OFF arm (3.16x).
+How much of the 5 ms is instrumentation is unknown. The per-item ARCH-2 costs listed above rest on the same runs: GUESS.
+What stands: the two frame-time medians as measured, and that the "copies" figures are one clock (host::PREPARING[0]).
+Decides it: the controlled A/B on one exe at the pinned pose (ON/OFF without instrumentation; ON/OFF with VICTORY_COST_COUNT=1;
+COST_COUNT on/off as the observer's own overhead): `tools-ab\make_arch2_ab.py`, results on the WORKBOARD. The ARCH-2 redesign
+(stage B) and any re-parking wait for it.
+
+### ARCH-3 backing rotation, first implementation: PARKED FOR COST 2026-12-06 (ARCH3-1; concept open)
+Standalone bench `apps/arch3-bench` (max/arch3 bd0c8bd84), one run, busy machine (MEASURED, noisy): rotating a 4 KiB-paged section
+view under a fixed address costs 11-16 us per rotation per view plus a soft fault per page at first touch (~0.6 us/page,
+~150 us/MiB; PrefetchVirtualMemory does not remove it): 64 KiB 21 us, 1 MiB 162 us, 16 MiB 3.3 ms against a plain copy of
+0.5 us / 14 us / 0.4-0.6 ms. Card side WORKS: a buffer placed in a heap opened once per backing keeps its version for a list
+executed after the address was rotated and rewritten, at zero cost per submission; UpdateTileMappings into imported heaps removes
+the device. Contract: the console's Map has no discard / no-overwrite flag (KIT), so a discard boundary must come from ARCH-4.
+Break-even: rotation beats a WHOLE-buffer copy only for buffers >= ~512 KiB, one view, < ~15 % of pages touched, true discard
+known ahead; never against a copy that knows the written extent; never when found reactively.
+Reopen lever (U_Lim, being measured as stage 2b): remove the per-page fault (large-page sections, AWE physical pages, a
+round-robin pool of already-touched backings, all backings permanently mapped). Details and the pasteable route row:
+`notes\current\ARCH3-1.md`.
+
+### ARCH-2 controlled A/B 2026-12-06 (MEASURED; replaces "confounded, not established")
+One exe (integration 5806fb068, sha 2492b7ad), pinned fly pose, late submission, 4 launches x 2 phases of 60 s; runs 092141 / 092842 / 093656 / 094335.
+| arm | phase medians ms |
+|---|---|
+| ARCH-2 off, no counter | 33.05 / 33.0 |
+| ARCH-2 on, no counter | 36.45 (4 samples, user clicked the camera) / 38.8 |
+| ARCH-2 on, COST_COUNT | 38.9 / 37.2 |
+| ARCH-2 off, COST_COUNT | 30.6 / 30.3 |
+- ARCH-2 ON is slower by 5-8 ms: ESTABLISHED for this implementation (I_Lim). Launch-to-launch noise: the two OFF launches differ by 2.6 ms.
+- Counter overhead: not resolvable (on: +0.1 / -1.6 ms; off: -2.6 ms); below launch noise.
+- NOT clean: `preparing split` printed prep_split=1 in every arm although VICTORY_PREP_SPLIT=0 (MOD_MENU=1, needed by the fly hook, forces it). Equal in all arms, so the difference stands; the absolute numbers carry the split's timers.
+- Activity per frame (medians of the 1 s COST COUNT lines), ON vs OFF: bytes copied 53.0 vs 40.1 MB (ARCH-2 copies 13 MB MORE); copy ops 16.3k vs 15.5k; version checks 37.9k vs none; snapshots 733 vs none; updates 2167 (19.3 MB) vs 879 (30.2 MB); protection calls 375 vs 554, pages 1.2k vs 8.9k; write faults 179 vs 270; process CPU 465 vs 407 ms/frame over all threads (+58: title threads +15, wide workers +17, other named +15). Split: copies 13.9 vs 8.9 ms, all of it in `front` (+11.7 vs +6.8).
+So the mechanism does save protection work and update bytes, and loses more in extra copying on the front stage plus the checks. Reopen lever: find what the extra 13 MB/frame of front copies are (snapshots: 733/frame) and remove them; then re-measure with this same four-arm set.
+
+## ARCH-2 funding test, HELIPAD pose, 2026-12-06 (exe integration ca38679d9; one gate; 2x60 s each; no counters; PREP_SPLIT_MENU=0)
+| arm | phase 1 median | phase 2 median | us/draw |
+|---|---|---|---|
+| plain FAST (fasthelipad; the reference) | 30.5 ms | 30.2 ms | 5.86-5.93 |
+| ARCH reproduction profile, ARCH-2 OFF (arch2offplain) | 33.1 ms | 32.4 ms | 6.28-6.39 |
+| same, ARCH-2 ON (4 KiB parts, batch, verfast, copyfast) + VICTORY_ARCH2_EPOCH_AFTER=2 (arch2epoch2plain) | 36.05 ms | 36.1 ms | 7.07-7.30 |
+VERDICT (user's funding rule, CONDUCTOR.md): hurdle 1 (beat its own stack with ARCH-2 off by > 2.6 ms) FAILED: ON is 3.0-3.7 ms SLOWER
+than OFF, beyond the launch noise, with the deferred whole-block reads in (which did remove ~91% of those reads and ~20 MB/frame of copies
+in the counter run 110853: the bytes were not the cost). Hurdle 2 (a route to beating FAST): the stack itself is 2-3 ms slower than FAST
+with ARCH-2 off, and 5.6-5.9 ms slower with it on. PARKED: this IMPLEMENTATION of ARCH-2 (per-part tracking with shared per-part state),
+class I_Lim (cost: bookkeeping exceeds the copies it saves; +3 ms). The concept (economical dirty tracking) is not parked: reopen budget =
+a design whose tracking cost per frame is measured below the copies it removes BEFORE any tuning (well under 0.2 us per tracked item,
+PROJECT.md), most plausibly on top of the shared physical-backing record (PHYS-RECORD-1) rather than per-view parts. No agent time on its
+remaining levers (helper-lock contention, per-part version checks, granularity) until then.
+
+## SHADER-XLATE-1 legacy-multiply lowering: HELD (12-06, I_Lim: priority and one cold shader cache)
+Measured: static counts only (v_mul_legacy_f32 50% of host ALU in 24 hot programs; cheaper exact lowering -26.7% host ALU; patch `notes\current\SHADER-XLATE-1.legacy-mul.patch`, branch max/shader-xlate 68716466f). Card ms never measured (GUESS 0.2-0.5 ms). Held because the helipad frame is bound by the submitting thread (card busy 19.1 of 33.4 ms), so card savings do not reach the frame, and a merge changes the shader-cache key. Reopen: card idle under ~3 ms a frame, or any other cache-key bump. Test then: VICTORY_LEGACY_MUL_FAST off/on with CARD_TIMES=1 at the helipad; park if the named programs' sum moves < 0.1 ms. The concept (cheaper exact translation) is not parked.
+
+## DESC_BY_CONTENT=1 (content-keyed store of made descriptors): PARKED FOR COST (12-06, I_Lim; concept open)
+Implementation: max/desc-dedup 2363d68f4 (in integration 7d817252e; VICTORY_DESC_BY_CONTENT=0|count|1, default 0). Measured with =count, run 20261206-142523, downtown pose, PREP_SPLIT=1: 4020 records a frame (unaccounted 0); texture views already served from the existing store 212.9 of 212.9 offered; null views made 2013; summed thread time in the making jobs 17.82 ms = lock 0.65 + making (the driver calls a content store could replace) 0.37 + bookkeeping 16.80. The store can remove at most ~0.3-0.4 ms of summed thread time, nothing on the frame. Parked: this implementation (replace descriptor creation by a copy from a content-keyed store). Not parked: descriptor deduplication as a goal. The measured prize is the 16.8 ms of bookkeeping around each record (4.2 us a record; wall bound on the submitting thread = heaps_wait 2.75 ms): DESC-BOOK-1 works on it. Reopen =1 if a pose or driver shows making above 2 ms summed, or a view hit rate under 100 % (one =count run answers it).
+
+## TWIN_HOME=title (whole graphics heap read in place): PARKED FOR COST, 2026-12-06 16:40
+MEASURED (run 20261206-163348, exe f07c947d4, FAST + TWIN_HOME=title + TREE_CULL_WIDE=1, pose-shop, frame lines before the window, one launch): 68.9-75.0 ms/frame vs 29.2-31.0 ms for fastref (run 162856); engaged 21.0/21.0 syncs left out in place, unaccounted 0; preparing 16.8-21.3 vs 19.2-21.3 ms. Class: I_Lim (one route for the whole 185 MB heap) + U_Lim (which ranges cost the GPU time; TREE_CULL_WIDE was on too: its share is unmeasured, earlier runs showed no such cost). NOT H_Lim. Reopen: per-range placement (CONDUCTOR.md "Hybrid placement", task HYBRID-PLACE-1); budget one count run + one prototype arm.

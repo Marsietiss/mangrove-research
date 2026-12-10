@@ -1,9 +1,20 @@
 # mangrove-research
 
-Private archive of research on a runtime that translates a console title's memory and GPU model onto a PC
+Research on a runtime that translates a console title's memory and GPU model onto a PC
 (Rust, Direct3D 12, built on the GPL-3.0 project VIctory). The thread running through it: the title's memory and the
 card's copies of it are several representations kept coherent by copying. The research asks which of those copies,
 and the machinery around them, can be removed, and what contract must then hold.
+
+This repository holds notes, measurements, models and code history. It ships **no game files, no executables and no
+platform development-kit material**. The owner's earlier confidentiality rule was lifted on 2026-12-10
+([CONFIDENTIALITY.md](CONFIDENTIALITY.md)); the terms that apply to the text are in [LICENSE](LICENSE).
+
+**Update 2026-12-10**: everything researched from 12-05 evening to 12-10 is added: the move to a second runtime, Larp
+([research/10-larp](research/10-larp/INDEX.md)), the native-GPU, memory, ray-tracing and picture work
+([research/11-since-2026-12-05](research/11-since-2026-12-05/INDEX.md)), the task briefs
+([research/12-task-briefs](research/12-task-briefs/INDEX.md)) and the board. What was added and what was left out:
+[SYNC-2026-12-10.md](SYNC-2026-12-10.md). The topic summaries below describe the state of 12-03 to 12-05 and have **not**
+been rewritten; where they disagree with a later note or board line, the later one wins.
 
 Snapshot: 2026-12-03, late evening (PC clock about 22:25; some board lines carry later approximate times). The work was still moving when it was taken; sources were copied, never
 moved. `MANIFEST.tsv` gives each file's source, source time, source SHA-256 and redaction counts.
@@ -207,15 +218,19 @@ about this research), [history/board](history/board/INDEX.md) (WORKBOARD and CON
 | `history/` | board, conductor, handoffs, older notes, published repo documents |
 | `hypothesis/` | forward-looking note |
 
-## Access, redactions, runs
-[ACCESS-REGISTER.md](ACCESS-REGISTER.md) (who can see what, and the earlier public exposure),
-[REDACTIONS.md](REDACTIONS.md) (what was removed, limits, missing material), [TIMELINE.md](TIMELINE.md),
-[evidence/runs/RUNS.md](evidence/runs/RUNS.md).
+## Redactions, provenance, runs
+[REDACTIONS.md](REDACTIONS.md) (what was removed or withheld, limits, missing material), [PROVENANCE.md](PROVENANCE.md)
+(whose work is whose), [ACCESS-REGISTER.md](ACCESS-REGISTER.md) (historical: who saw what while it was private),
+[TIMELINE.md](TIMELINE.md), [evidence/runs/RUNS.md](evidence/runs/RUNS.md).
+
+Commit ids quoted in notes refer to the project's working repositories. The code history published here was rewritten to
+remove personal data, so ids on its branches differ from the ids in the notes.
 
 ## Not in this archive
-VIctory source (see [refs/KEY-COMMITS.md](refs/KEY-COMMITS.md) and `refs/BRANCHES.tsv`); platform SDK or kit files and
-text; game binaries, saves, pipeline caches; credentials and `env.txt`; full run logs (cited by path); `ledger/runs.jsonl`,
-`runs.sqlite` and `launchsets.jsonl`; recordings and screenshots; third-party patches, gists and reference packages; scout
-drops and community chat exports; release notes and tester reports; the code and notes graphs; session transcripts.
+Platform SDK or kit files and text; game binaries, saves, shader and pipeline caches, extracted game data; executables;
+credentials and `env.txt`; full run logs (cited by path); `ledger/runs.jsonl`, `runs.sqlite` and `launchsets.jsonl`;
+recordings and screenshots; other people's documents, patches, gists and reference packages; scout drops and community
+chat exports; release notes and tester reports; the code and notes graphs; session transcripts.
 
-Code and builds: branch `code-and-builds` (exp/codex-full-arch b4ea9748c source + the 2026-12-05 exes, MANIFEST and settings) and branch `code/exp-codex-full-arch` (that branch's full history).
+Code: branch `code/exp-codex-full-arch` holds the source history of the VIctory-derived line as of 2026-12-05
+(`exp/codex-full-arch`), under the GPL. Later code is cited by commit id in the notes and is not in this repository.

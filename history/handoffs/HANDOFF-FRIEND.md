@@ -152,7 +152,7 @@ For a **Codex** instance with a large budget, working in this folder on the same
 5. P2: fence-correct versioning for the merge-under-open-flights buffers (counters first, FETCH_CHECK as the meter), then lane work onto the list threads.
 6. Keep going on your own: each step ends in a fix or in dropping the idea, logged.
 
-## CONFIDENTIALITY (user, 2026-12-03 ~22:3x, standing, overrides earlier publishing habits)
+## (WITHDRAWN 2026-12-10, kept as history) CONFIDENTIALITY (user, 2026-12-03 ~22:3x, standing, overrides earlier publishing habits)
 All architectural research is STRICTLY PRIVATE until the user explicitly clears a named item for publication.
 Private = zero copy / L0 direct reads / read leases / ARCH-1 canonical backing / ARCH-2 parts / physical-backing coherence and write generations / ring work / copy-back elimination / BAR / formal contracts and Lean models / benchmark results / WORKBOARD, CONDUCTOR, MAX-*, HANDOFF-*, CODEX-*, agent notes / run logs.
 - No push of research branches or docs to ANY public place (GitHub Marsietiss/Mangrove and its forks, the CodeFloe Mangrove mirror, releases, gists). Public Mangrove gets only user-cleared GPL feature/fix lines.

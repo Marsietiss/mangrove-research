@@ -91,7 +91,7 @@ Prototypes: hypothesis -> implementation -> experiment -> verdict. Four steps, n
 - Keep the correctness canary. Failed experiment = one board line, then the next executable experiment; no automatic new investigation.
 - Agents: no polling loops; blocked agents hand back their work.
 
-## CONFIDENTIALITY (user, 2026-12-03 ~22:3x, standing, overrides earlier publishing habits)
+## (WITHDRAWN 2026-12-10, kept as history) CONFIDENTIALITY (user, 2026-12-03 ~22:3x, standing, overrides earlier publishing habits)
 All architectural research is STRICTLY PRIVATE until the user explicitly clears a named item for publication.
 Private = zero copy / L0 direct reads / read leases / ARCH-1 canonical backing / ARCH-2 parts / physical-backing coherence and write generations / ring work / copy-back elimination / BAR / formal contracts and Lean models / benchmark results / WORKBOARD, CONDUCTOR, MAX-*, HANDOFF-*, CODEX-*, agent notes / run logs.
 - No push of research branches or docs to ANY public place (GitHub Marsietiss/Mangrove and its forks, the CodeFloe Mangrove mirror, releases, gists). Public Mangrove gets only user-cleared GPL feature/fix lines.

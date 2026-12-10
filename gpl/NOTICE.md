@@ -17,5 +17,4 @@ Source files carry an `SPDX-License-Identifier: GPL-3.0-or-later` line added whe
 source is referenced by commit in [../refs/KEY-COMMITS.md](../refs/KEY-COMMITS.md); it is not copied here. Notes outside
 this folder may quote short VIctory code excerpts; those excerpts are GPL-3.0-or-later too.
 
-Confidentiality: this archive is kept private. That does not limit anyone's GPL rights in code they already received
-under the GPL.
+Nothing else in this archive, including the repository's other licence file, limits anyone's GPL rights in this code.

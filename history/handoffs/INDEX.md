@@ -11,3 +11,5 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [HANDOFF-FRIEND.md](HANDOFF-FRIEND.md) | 2026-12-03 21:41 | HANDOFF-FRIEND (for Codex): GDKX-level rewrites of the biggest problems (2026-11-29, ~21:50 PC clock) | personal=4 |
 | [HANDOFF-ZEROCOPY.md](HANDOFF-ZEROCOPY.md) | 2026-11-30 14:27 | HANDOFF-ZEROCOPY: parallel dev track (MAX session, 30 Nov ~13:15) | - |
 | [MAX-MORNING.md](MAX-MORNING.md) | 2026-12-02 13:14 | HANDOFF 13:1x 2026-12-02 (work-68; newest first) | secret=1 |
+| [MAX-MORNING-2026-12-08.md](MAX-MORNING-2026-12-08.md) | 2026-12-08 10:47 | HANDOFF 04:25 2026-12-08 (MAX; overnight on the user's word 04:22 "have that ready by morning"; newest first) | secret=1 withheld-line=1 |
+| [OVERNIGHT-2026-12-06.md](OVERNIGHT-2026-12-06.md) | 2026-12-06 04:06 | OVERNIGHT 2026-12-06 (user away; autonomous loop). | banner=1 |

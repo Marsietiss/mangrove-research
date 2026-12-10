@@ -1,0 +1,20 @@
+# LIVE-SWITCH-1 (Sonnet): change resolution and the base's mechanisms in a running game, no restart (MAX, 2026-12-06 21:05)
+
+Task name: LIVE-SWITCH-1. One task, one hand-back, no background loops. You never launch the game. Cargo only through `tools\lock`, in the background (a game may be up: builds wait; expected).
+
+W = `W`. Your own worktree: `W\build-live-switch` on branch `max/live-switch` (`git -C W\ext\VIctory worktree add W\build-live-switch -b max/live-switch integration`). Read first: `W\notes\process\WHIPLASH-PORTS-BRIEF.md` (the parts above the task sections: sources, rules for the code, hand-back), `W\notes\current\SETTINGS-SCREEN-1.md` (the F4 screen: rows marked now / frame reset / restart), `QOL-1.md`, `GAME-SETTINGS-PORT-1.md`, the live-switch table the control port's `set_switch` / `list_switches` use (find it by graph: `graphify explain` on the control port's switch verbs), and search the notes for "live switch", "set_switch", "PERFBIG", "live perf switches".
+
+## The user's words (2026-12-06 20:30, verbatim)
+> is there a way we can change resolution and other options **without** a restart?
+and 20:29: "goal is *one merged base build* not 20 different [...] implementations of mechanisms which complement each other". A second use, MAX's: an A/B inside ONE launch (phase 1 switch off, phase 2 on) removes the ~2.6 ms launch-to-launch noise that hides small wins.
+
+## Do
+1. Inventory (table in your note): every option a player would want to change and every mechanism switch of the base profile (`W\rel045-dev2-check\cause-b1-rev\play-coolfox\profile-best.txt`: read the switch lines; NEVER a run folder's env.txt), each with: live today (F4 row / F8 / `set_switch`) or launch-only, and for launch-only WHY (read once into a static; sizes a resource at creation; changes the shader / pipeline key; changes what the title was told at start), labelled I_Lim / H_Lim / U_Lim (default I_Lim), and what making it live would take.
+   Must cover: render resolution (DLSS mode is live per SETTINGS-SCREEN-1: verify in code what it changes and when; the title's own render-target size, console mode Series S / X, output / window size), upscaler choice, frame generation, vsync / frame cap, host RT on / off (`VICTORY_HOST_RT`, `VICTORY_RT_SITES`), the game's own graphics rows, and these mechanisms: `VICTORY_TWIN_SYNC_EXACT`, `VICTORY_STALE_SCAN` (+ `_PAUSE`), `VICTORY_MIP_FOOTPRINT`, `VICTORY_READBACK_POOL`, `VICTORY_TEXBACK_MARK`, `VICTORY_HOST_RT_WAVES`, `VICTORY_DLSS_CALLS_NARROW`, `VICTORY_FREECAM_PLAYER_FOLLOW`, `VICTORY_HEAP_TWIN` family.
+2. Build, behind nothing new where a switch is merely read once: make LIVE (through the existing live-switch table, so F4 / F8 / `set_switch` and ab.py phases all reach it) every switch from that list that can change safely between frames: the cached read becomes an atomic the table writes; the change takes effect at a frame boundary; state built under the old value is torn down or left valid (say which, per switch; a pool is drained, a scan cursor reset, ...). Anything whose flip needs more than that: do NOT force it; list it with the reason.
+   Each newly live switch: launch value unchanged in meaning, default behaviour byte for byte the same when never flipped (test), a test that a flip takes effect and one that must fail (the old cached read would not see the flip), and its line / counter says which value was in force for the window.
+3. F4 screen: add the newly live ones as rows (`now`), in a "Mechanisms" section; keep the existing rows.
+4. Contract: host-only for our mechanisms; a change of what the title was told (console mode, title render size) is title-visible: name the rule or SILENT, and do not make those live.
+
+## Hand-back
+Branch queued on the merge train (`--owner LIVE-SWITCH-1 --switch "live: <the list>" --worktree W\build-live-switch`), `W\notes\current\LIVE-SWITCH-1.md` (the inventory table; how to flip each from F4, from `set_switch` and in an ab.py phase; what stays launch-only and why), one WORKBOARD line (shell `>>` only), final message in plain words, target dir deleted.

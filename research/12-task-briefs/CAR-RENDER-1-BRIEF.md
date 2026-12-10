@@ -1,0 +1,20 @@
+# CAR-RENDER-1 (Sonnet): the car rendering bug that other forks have fixed: find their fix, name our cause, port it behind a switch (MAX, 2026-12-06 20:25)
+
+Task name: CAR-RENDER-1. One task, one hand-back, no background loops. You never launch the game. A game the user plays is up: cargo only through `tools\lock`, in the background (it waits; expected).
+
+W = `W`. Your own worktree: `W\build-car-render` on branch `max/car-render` (`git -C W\ext\VIctory worktree add W\build-car-render -b max/car-render integration`; integration is at 729103f48). Read first: `W\notes\process\WHIPLASH-PORTS-BRIEF.md` (the parts above the task sections: sources to use first, licence notes, rules for the code, hand-back).
+
+## The user's words (2026-12-06 20:15, verbatim)
+> another problem others have fixed: the car rendering, take a few frames now
+
+## Evidence
+Three game-window frames taken at that moment: `W\logs\car-shots\car-0.png`, `car-1.png`, `car-2.png` (run 20261206-201010, exe 729103f48, Series X + host RT shadow + RT_SITES=host, DLSS balanced, driver 621.47; the log is `W\rel045-dev2-check\cause-b1-rev\bvh-runs\20261206-201010-mangrove-series-x-play\victory.log`; never read that folder's env.txt raw). What MAX sees in them (a reading, not the user's description: the user did not say which defect they mean): the player's pickup truck has a flat black body with no paint reflection or highlight, and its cab reads as see-through / skeletal (door panels and glass do not look drawn as a surface), while traffic cars farther away (red van, silver saloon) look normally lit. Say what YOU see, and list every candidate defect (paint / clear coat reflection, glass, interior, damage deformation, dirt layer, wheels, shadows under the car).
+
+## Do
+1. Find what others fixed, with the commit or file and the mechanism, in this order: the scout drops (`W\scout-applied\`, newest first; `SCOUT-INTEL*`), the reference clones under `W\ref\` (`whiplash-v2.0-20261206` UNTRUSTED read only: its Whiplash-AMD source is GPL-3.0 and portable with credit; `cnf-20261205`; `foxhound`; `revictory-clone`; `lobomfz-xmem`; `grapejuice-controls-20261205`), `W\xcl` (only post-relicense code qualifies; see `W\notes\upstream\XCL-AUDIT-1.md`), upstream Marvisak/VIctory history in `W\ext\VIctory` remotes already fetched (no network fetch needed first; Exa only for what none holds: search words only, never our names). Search terms: car, vehicle, paint, clearcoat, reflection, cubemap, envmap, glass, windshield, interior, stencil, the vehicle shaders' names. projectleonida/mandy: ideas only, re-implement, no credit, never merge.
+2. Name our cause in our code (graph first: `graphify explain ... --graph W\docs\graph\src-current\graphify-out\graph.json`; then the worktree). Note that with host RT on, the ambient stand-in is held off (`memclass::held_off` under host rays) and `reflection.rs` has a known same-gap item: check whether the car's reflection input is one of the things held off or never filled on this configuration (the user's frames are RT on). Say whether the defect is expected with RT off too (CODE reasoning; MAX will check by run).
+3. Port the fix behind ONE launch switch, default off = today's path byte for byte, with credit in the commit message where the licence asks for it. If it is a shader-translation fix, add the module's test with a case that must fail without it. Contract map: the rule kept or broken, or SILENT.
+4. The ONE run arm: switches, where to stand (a car, daylight), and what to look at in a frame grab to say fixed / not fixed; plus the RT-off variant if the cause depends on RT.
+
+## Hand-back
+Branch queued on the merge train (`python -I W\tools\merge_train.py add max/car-render --owner CAR-RENDER-1 --switch "..." --worktree W\build-car-render`), `W\notes\current\CAR-RENDER-1.md` (candidates found per source with commit ids, our cause, what is ported, what is not verified), one WORKBOARD line (shell `>>` only; not UTF-8), final message in plain words, target dir deleted. If no source has a fix for what the frames show, say so plainly and hand back the cause analysis only.

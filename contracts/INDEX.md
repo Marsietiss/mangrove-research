@@ -16,3 +16,5 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [WT.md](WT.md) | 2026-12-01 23:20 | WT: write tracking and guards (contract, draft 1) | kit-text=1,kit-path=19,kit-heading=19 |
 | [zero-copy.repo-4e2ba3e.md](zero-copy.repo-4e2ba3e.md) | 2026-12-02 21:45 | Zero-copy contract (ZC / PB-1..22) | - |
 | [zero-copy.workspace-copy.md](zero-copy.workspace-copy.md) | 2026-12-02 20:02 | Zero-copy contract (ZC / PB-1..22) | - |
+| [FPS.md](FPS.md) | 2026-12-06 11:26 | FPS: performance guarantee (user, 2026-12-06). Our own rule, not a console contract: stricter than anything the kit states. | - |
+| [RT.md](RT.md) | 2026-12-06 01:05 | RT: ray-tracing structures, their representation and ownership (contract draft 2, 2026-12-06) | banner=1 kit-heading=5 kit-path=7 |

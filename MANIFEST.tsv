@@ -4,11 +4,11 @@ research/05-leases-sync-lifetime/ALLOC-VERSION-WAIT-DESIGN-1.md	ALLOC-VERSION-WA
 research/09-other-notes/API-NOTES-AUDIT-1.md	API-NOTES-AUDIT-1.md	2026-12-01 18:19	35034	90786eed2c1e5c8ecee5973182df5a63c042749a946cb91fa7fae81e28a2ef1f	personal=1
 research/07-arch-experiments/ARCH-1.md	ARCH-1.md	2026-12-03 19:19	31302	b2514fa1c35f8c8311067adb3d6407bcacbe2bc6514755ce1c267ebf67432f5b	-
 research/07-arch-experiments/ARCH-2.md	ARCH-2.md	2026-12-03 19:28	19417	a394ab9f859921d3b5d14a477f9ac1d0beadcd608285bc80876150a7dee57438	-
-research/07-arch-experiments/ARCH-PARKED-1.md	ARCH-PARKED-1.md	2026-12-03 18:06	36003	1e385eea1bb29c73520473741374bf489f276b33bd6dd36b9205d35037d049d8	-
-research/07-arch-experiments/ARCH1-FIX-3-REVIEW.md	ARCH1-FIX-3-REVIEW.md	2026-12-03 20:58	7996	87b29e51083d77664b52a1b27d912048ab041fff1e36df7e1b9435ac7647a600	-
-research/07-arch-experiments/ARCH1-FIX-4-REVIEW.md	ARCH1-FIX-4-REVIEW.md	2026-12-03 21:48	8380	d816c8c1571112b6ce54ded63898c082bccb1668bee39b978119583559f68084	-
-research/07-arch-experiments/ARCH2-EXPLODE-REVIEW.md	ARCH2-EXPLODE-REVIEW.md	2026-12-03 21:46	9570	892771f721f79b5d6e787608d017fe9aacaa23fd78273057834c9aa47a6bcac6	-
-research/07-arch-experiments/ARCH2-FIX-2-REVIEW.md	ARCH2-FIX-2-REVIEW.md	2026-12-03 21:04	9088	43d6d8862624d63d17fd6ad931bfde4479caea78a83b4072db715b4154158034	-
+research/07-arch-experiments/ARCH-PARKED-1.md	W/notes/current/ARCH-PARKED-1.md	2026-12-06 16:43	48326	d0b9175d4a137f29ad4388f77d75e43cfa9ff3333e450f49a9e5a6535425cc51	-
+research/07-arch-experiments/ARCH1-FIX-3-REVIEW.md	ARCH1-FIX-3-REVIEW.md	2026-12-03 20:58	7996	87b29e51083d77664b52a1b27d912048ab041fff1e36df7e1b9435ac7647a600	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH1-FIX-4-REVIEW.md	ARCH1-FIX-4-REVIEW.md	2026-12-03 21:48	8380	d816c8c1571112b6ce54ded63898c082bccb1668bee39b978119583559f68084	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH2-EXPLODE-REVIEW.md	ARCH2-EXPLODE-REVIEW.md	2026-12-03 21:46	9570	892771f721f79b5d6e787608d017fe9aacaa23fd78273057834c9aa47a6bcac6	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH2-FIX-2-REVIEW.md	ARCH2-FIX-2-REVIEW.md	2026-12-03 21:04	9088	43d6d8862624d63d17fd6ad931bfde4479caea78a83b4072db715b4154158034	public-pass-2026-12-10: banner=1
 research/02-backing-aliasing-allocation/ARENA-HOLE-1.md	ARENA-HOLE-1.md	2026-12-01 11:34	12675	aae6a8c94bcbec92d4b4f6b8793adf543085bbcadf6c5b482b315ed11ead3e3b	-
 research/09-other-notes/ASKP-REVIEW-A.md	ASKP-REVIEW-A.md	2026-12-01 14:12	7986	f9acdfaed4a92fdeb5e87ce18f5f57baae36c185eed21d6ea57ae7b956a531e4	-
 research/09-other-notes/ASKP-REVIEW-B.md	ASKP-REVIEW-B.md	2026-12-01 14:11	16807	0478adf9122a661c071c0df1a4f1b469f1ec1920ce567a7c548501d970217d13	-
@@ -27,8 +27,8 @@ research/08-benchmarks-measurement/CAMFIX-1.md	CAMFIX-1.md	2026-12-03 16:05	1073
 research/08-benchmarks-measurement/CAMFIX-REVIEW-1.md	CAMFIX-REVIEW-1.md	2026-12-03 15:47	14603	25440c6075b6096f8315520ad5f361020f1e6e8295003a86235c158e7c4f23bb	-
 research/03-zero-copy/CARD-CANARY-1.md	CARD-CANARY-1.md	2026-12-02 07:43	8989	131d3d76d8dc8b6b81d8fb947cebb2b92e766163a131e9a46232cff25557b4ef	-
 research/09-other-notes/CENSUS-THREADLOCAL-SWEEP-1.md	CENSUS-THREADLOCAL-SWEEP-1.md	2026-12-03 05:12	12535	473e459c59d298a26ffeb0b0f1df70e1de30a112f2e7136bf1e85eecbac586f4	-
-research/07-arch-experiments/CODEX-ARCH2-EXPLODE-1.md	CODEX-ARCH2-EXPLODE-1.md	2026-12-03 21:30	4429	7ce6d45f0878244737496c4588b940c6a752f3bee3fcdd0f6c80b3aad3430464	-
-research/07-arch-experiments/CODEX-ARCH2-EXPLODE-2.md	CODEX-ARCH2-EXPLODE-2.md	2026-12-03 22:09	2622	0bc597eda5f25644a80923fb445e7cafc67a31453ba4fba9a960062a9ff98497	-
+research/07-arch-experiments/CODEX-ARCH2-EXPLODE-1.md	CODEX-ARCH2-EXPLODE-1.md	2026-12-03 21:30	4429	7ce6d45f0878244737496c4588b940c6a752f3bee3fcdd0f6c80b3aad3430464	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/CODEX-ARCH2-EXPLODE-2.md	CODEX-ARCH2-EXPLODE-2.md	2026-12-03 22:09	2622	0bc597eda5f25644a80923fb445e7cafc67a31453ba4fba9a960062a9ff98497	public-pass-2026-12-10: banner=1
 research/09-other-notes/CODEX-CULL-READBACK-1.md	CODEX-CULL-READBACK-1.md	2026-12-01 20:19	1299	9a0ca28f7a4d96481959143d38c29621c9cf92fdef3a43f6248d6606d8f35a82	-
 research/09-other-notes/CODEX-FREEZEBATCH-1.md	CODEX-FREEZEBATCH-1.md	2026-12-01 19:27	2048	441aa53e5dd0308d14b31a81dca938d930e6debd23451ac5c55b71ca092c0f7f	-
 research/09-other-notes/CODEX-TREE-SWEEP-1.md	CODEX-TREE-SWEEP-1.md	2026-12-01 19:50	1473	df1580ae6bc416699858e8b07c0b369c3d1106e8a25729f2df1850fb854d4182	-
@@ -59,8 +59,6 @@ research/01-virtual-unified-memory/COPYBACK-SRE-REFUTE-A.md	COPYBACK-SRE-REFUTE-
 research/01-virtual-unified-memory/COPYBACK-SRE-REFUTE-B.md	COPYBACK-SRE-REFUTE-B.md	2026-12-03 16:54	20434	2c119134c30750ab6fddce620a30fddfc6dc38ba475fd69e9bcd558eff09b471	-
 research/08-benchmarks-measurement/COPYBACK-WHY-1.md	COPYBACK-WHY-1.md	2026-12-03 16:40	20347	96bc346b2f111e9d86ee14542445a82a163d2b05c8b39957737b51a3681e6b41	-
 research/03-zero-copy/COPYUP-COUNT-1.md	COPYUP-COUNT-1.md	2026-12-02 02:12	9127	46c3fbefab2a238ba9d2e0fbd427fb91b66651a70377fe7153bb6e87cb2efda8	-
-research/03-zero-copy/COPYUP-PULL-1.md	COPYUP-PULL-1.md	2026-12-01 10:38	24212	5d65ad6b04b489e34e83da1b4a4d655418d860fb4fd00ebbf359285ace1a1b79	-
-research/03-zero-copy/COPYUP-READ-1.md	COPYUP-READ-1.md	2026-12-01 06:54	22340	33616230e670760ff93cac326064b78931d65c1a298d7154b82e08a9c592fb6d	-
 research/02-backing-aliasing-allocation/COPYUP-SECTION-1.md	COPYUP-SECTION-1.md	2026-12-01 08:50	25560	f278e0caa3ba3b1a1d6b0975927a7fee53fd63b9caf4e66108518159bc331d1e	-
 research/02-backing-aliasing-allocation/COPYUP-SECTION-REFUTE-1.md	COPYUP-SECTION-REFUTE-1.md	2026-12-01 09:08	2654	e2797cc589ef42c68ca5969da8777dd8916efcd630cb460567481af1ff8d8f58	-
 research/03-zero-copy/COPYUP-SENDGAP-1.md	COPYUP-SENDGAP-1.md	2026-12-01 07:28	21705	becaec6d36d8df6bbfa14ba30a24511707dbf94cebf60553ca660d6b33b1dd70	-
@@ -86,13 +84,13 @@ research/09-other-notes/CULL-READBACK-2.md	CULL-READBACK-2.md	2026-12-01 22:33	9
 research/09-other-notes/CULL-READBACK-REVIEW-1.md	CULL-READBACK-REVIEW-1.md	2026-12-01 19:07	14594	c1a69bce6b42616d0936e56e1f9b2483906f980e328e98b9b3a402215c9da8e6	kit-quote=1,kit-path=1
 research/05-leases-sync-lifetime/D1-APPLY-DESIGN.md	D1-APPLY-DESIGN.md	2026-12-02 02:21	45679	c22f50fb84e547c697f11c5bb2feeefcbcde7eabd154848c041237a9a7f99d66	-
 research/05-leases-sync-lifetime/D1-APPLY-REFUTE-COST.md	D1-APPLY-REFUTE-COST.md	2026-12-02 02:32	18047	fc8521d2e0ef35638c5f8193a81709911c02d74bf493039cfbe1bbb1475a9ca8	-
-research/05-leases-sync-lifetime/D1-DESIGN-1.md	D1-DESIGN-1.md	2026-12-02 00:02	31143	831b83ca1e6e46c5fc9492ff71f94997202ece5d804526f845df3932f0c6fd14	kit-path=1,kit-heading=1,personal=1
+research/05-leases-sync-lifetime/D1-DESIGN-1.md	D1-DESIGN-1.md	2026-12-02 00:02	31143	831b83ca1e6e46c5fc9492ff71f94997202ece5d804526f845df3932f0c6fd14	kit-path=1,kit-heading=1,personal=1; public-pass-2026-12-10: kit-path=1
 research/05-leases-sync-lifetime/D1-DESIGN-2.md	D1-DESIGN-2.md	2026-12-02 01:31	32739	4c8ee045e057d9dda50dc76ae8f32d4e3800ef3ff6c6491f5c4e992bf45c771d	-
 research/05-leases-sync-lifetime/D1-LOG-1.md	D1-LOG-1.md	2026-12-02 00:58	8685	ec1e4d645f2efaf90c4c4c7c5d8f3796ec6aebe7b386eb341e8cb47f6e221cde	-
 research/05-leases-sync-lifetime/D1-REFUTE-CONTRACT.md	D1-REFUTE-CONTRACT.md	2026-12-02 00:15	24945	81710d0d5ae8c644c98d9035e6838ce510ef7e66be0ef42296d2ceb0b89ff95f	kit-path=1,kit-heading=1
 research/05-leases-sync-lifetime/D1-REFUTE-COST.md	D1-REFUTE-COST.md	2026-12-02 00:10	20699	f6488e7187e13a9c11de61ba4d04b6b00f921c4b0011234780c6cb58346beae8	-
 research/05-leases-sync-lifetime/D1-S0.md	D1-S0.md	2026-12-02 01:48	6204	f3e70a97e1904562b5e5f1e6e03e7a3b2e16dbbec8594169be0e376543938e0e	-
-research/05-leases-sync-lifetime/D1-V2-REFUTE-CONTRACT.md	D1-V2-REFUTE-CONTRACT.md	2026-12-02 01:21	27221	06380fabd57319c3509342450647c6ba0f743c2554a31807dd25e10b78a11e9e	personal=1
+research/05-leases-sync-lifetime/D1-V2-REFUTE-CONTRACT.md	D1-V2-REFUTE-CONTRACT.md	2026-12-02 01:21	27221	06380fabd57319c3509342450647c6ba0f743c2554a31807dd25e10b78a11e9e	personal=1; public-pass-2026-12-10: kit-path=1
 research/05-leases-sync-lifetime/D1-V2-REFUTE-COST.md	D1-V2-REFUTE-COST.md	2026-12-02 01:19	25862	f4f409e1087601eab4d840eb09fc23628f028afae3407bc84cf6fac368f5b5ec	-
 research/05-leases-sync-lifetime/D1-VERDICT.md	D1-VERDICT.md	2026-12-02 00:16	3364	32af75bf926eccb2159b7c1c3c3cd9b95db6778a93a235792e4d77c8e53a57f8	-
 research/09-other-notes/DARK-MAGIC-1.md	DARK-MAGIC-1.md	2026-12-01 23:19	28810	1a2e3dbe72e2540fed9e56f987ccaf27d6898063d7be7753d9d1f21799bc77fc	-
@@ -110,15 +108,15 @@ research/05-leases-sync-lifetime/DONE-LADDER-REFUTE-B.md	DONE-LADDER-REFUTE-B.md
 research/05-leases-sync-lifetime/DONE-LADDER-REVIEW-1.md	DONE-LADDER-REVIEW-1.md	2026-12-02 23:19	6294	9304c81f89f77085e3623518edf97e2c68292446defd77a272506738925653ef	-
 research/05-leases-sync-lifetime/DONE-LADDER-REVIEW-2.md	DONE-LADDER-REVIEW-2.md	2026-12-02 23:53	5056	abc78c17732514efa14f44247d1ba9245f1de3f29e3c63e9166f398dd9ae5f60	-
 research/09-other-notes/DS-TX-CONTRACT-REFUTE.md	DS-TX-CONTRACT-REFUTE.md	2026-12-01 23:30	19699	3ce851abf3ba027bb55694af6ee0902840dacba2c097a684ede518eacd117279	kit-quote=2,kit-heading=11
-research/08-benchmarks-measurement/DSTORAGE-CENSUS-1.md	DSTORAGE-CENSUS-1.md	2026-12-03 17:50	39901	abc57a89452fc461192686a380908a73b040cc2b253aeccc33615b5380463e48	kit-path=1,personal=1
+research/08-benchmarks-measurement/DSTORAGE-CENSUS-1.md	DSTORAGE-CENSUS-1.md	2026-12-03 17:50	39901	abc57a89452fc461192686a380908a73b040cc2b253aeccc33615b5380463e48	kit-path=1,personal=1; public-pass-2026-12-10: kit-path=1
 research/08-benchmarks-measurement/DSTORAGE-CENSUS-REFUTE-A.md	DSTORAGE-CENSUS-REFUTE-A.md	2026-12-03 17:59	23185	64e8bbf9ab63db3a9a12e8fd6c305af8e225a6cc17b1e108d450496731106ba4	-
 research/08-benchmarks-measurement/DSTORAGE-CENSUS-REFUTE-B.md	DSTORAGE-CENSUS-REFUTE-B.md	2026-12-03 17:57	22010	91712fd085a7349682fea4c9e6017b06305376bcd555943ef3f4a425721a9391	-
-research/05-leases-sync-lifetime/DSTORE-ORDER-1.md	DSTORE-ORDER-1.md	2026-12-01 22:41	31180	37379c99506c7d69ceae11307b0f1185ef588666257ead88fd8597efe75fa7f1	kit-quote=1,personal=2
+research/05-leases-sync-lifetime/DSTORE-ORDER-1.md	DSTORE-ORDER-1.md	2026-12-01 22:41	31180	37379c99506c7d69ceae11307b0f1185ef588666257ead88fd8597efe75fa7f1	kit-quote=1,personal=2; public-pass-2026-12-10: kit-path=3
 research/05-leases-sync-lifetime/DSTORE-ORDER-REFUTE-CONTRACT.md	DSTORE-ORDER-REFUTE-CONTRACT.md	2026-12-01 22:48	21125	1c5e52ce4f3533b8e1d0db5ee0cae3c7c3182ec2f6e4c8a439acfbabf461f574	kit-text=1
 research/05-leases-sync-lifetime/DSTORE-ORDER-REFUTE-COST.md	DSTORE-ORDER-REFUTE-COST.md	2026-12-01 22:50	21842	1b61bbe79d76f121f0d2d90832cb0bbc0ee0bb0dda118a848f04f84d6d76f2c3	personal=1
 research/05-leases-sync-lifetime/DSTORE-ORDER-VERDICT.md	DSTORE-ORDER-VERDICT.md	2026-12-01 22:51	2514	db1d60507c8b1ec1d5d2df83a599f80da6334986d778dcddbb32e28e5de1986f	-
 research/05-leases-sync-lifetime/EPOCH-1-REFUTE-A.md	EPOCH-1-REFUTE-A.md	2026-12-02 07:52	18055	6ca6bfb1bbd45926fbf4845839160df085d4c7410a34f212d58c76bcef978c15	-
-research/05-leases-sync-lifetime/EPOCH-1-REFUTE-B.md	EPOCH-1-REFUTE-B.md	2026-12-02 07:55	17837	63c4959aa969ba3dd9bf708337dbb0ec59a9992f481fa429ee14d7870d8c2afb	-
+research/05-leases-sync-lifetime/EPOCH-1-REFUTE-B.md	EPOCH-1-REFUTE-B.md	2026-12-02 07:55	17837	63c4959aa969ba3dd9bf708337dbb0ec59a9992f481fa429ee14d7870d8c2afb	public-pass-2026-12-10: personal=4
 research/05-leases-sync-lifetime/EPOCH-COUNT-1.md	EPOCH-COUNT-1.md	2026-12-02 08:28	7045	06caeb3ae81a17fd31afc16e0dc754aaee10f3cf2bf9085dbfd8bcddea3d0a54	-
 research/05-leases-sync-lifetime/EPOCH-COUNT-REVIEW-1.md	EPOCH-COUNT-REVIEW-1.md	2026-12-02 08:39	10226	6911ffc3bf5e2621266f9d59607467f9b28d0bafea9f4759cbae7e22d865cc85	-
 research/05-leases-sync-lifetime/EPOCH-COUNT-REVIEW-2.md	EPOCH-COUNT-REVIEW-2.md	2026-12-02 08:38	17423	089a85bb2012f326799a3bdbc1406cec02fcb56275acc9630d3c8fe51efb4b6b	-
@@ -149,11 +147,11 @@ research/05-leases-sync-lifetime/GX21-REFUTE-A.md	GX21-REFUTE-A.md	2026-12-02 09
 research/05-leases-sync-lifetime/GX21-REFUTE-B.md	GX21-REFUTE-B.md	2026-12-02 09:45	7909	fe625be3e824a9b9eca6265cc44e579ce4b7ee577fca025b98562c6c7ee62128	-
 research/09-other-notes/HACKS1-REFUTE-REPLAN.md	HACKS1-REFUTE-REPLAN.md	2026-12-01 10:22	15525	67e3df39749e328cf9101215084ac1dfcbf88f870ad117c6a7a985a11d61d6d1	kit-quote=1
 research/01-virtual-unified-memory/HAND-BACK-NATIVE-ARCH.md	HAND-BACK-NATIVE-ARCH.md	2026-12-02 01:26	4477	767a60dc946e8bb7f33cde924ffc6a272e182291dc33cf846421ecf82c7b9d95	-
-research/03-zero-copy/HAND-NICK-ZEROCOPY.md	HAND-NICK-ZEROCOPY.md	2026-12-02 04:16	5701	ccf0af318999faff14f17b8636bcd598be4a2ef258b80cd7d8e511e79ce150b1	-
+research/03-zero-copy/HAND-NICK-ZEROCOPY.md	HAND-NICK-ZEROCOPY.md	2026-12-02 04:16	5701	ccf0af318999faff14f17b8636bcd598be4a2ef258b80cd7d8e511e79ce150b1	public-pass-2026-12-10: personal=2
 history/handoffs/HANDOFF-F.md	HANDOFF-F.md	2026-11-30 01:28	8917	b929a73102015822904e48554cc67a33b6fb001ac9e6934ec8974c8bbd0583e3	-
 history/handoffs/HANDOFF-FRIEND-2.md	HANDOFF-FRIEND-2.md	2026-11-30 01:30	8852	e335fec7f0547c88b0c014d9df87b40afdec3d66afa78f1023351b14f17ee843	-
 history/handoffs/HANDOFF-FRIEND-3.md	HANDOFF-FRIEND-3.md	2026-11-30 12:38	6138	123cbc277bb250b26a2a87be25bbe03097dec78dac234333cefa82d0a3ef2212	-
-history/handoffs/HANDOFF-FRIEND.md	HANDOFF-FRIEND.md	2026-12-03 21:41	15990	76b2f353006718b6726c64206707d345ce95ad9856bb3492e45679694ce5d0ac	personal=4
+history/handoffs/HANDOFF-FRIEND.md	HANDOFF-FRIEND.md	2026-12-03 21:41	15990	76b2f353006718b6726c64206707d345ce95ad9856bb3492e45679694ce5d0ac	personal=4; public-pass-2026-12-10: kit-path=2 personal=1
 history/handoffs/HANDOFF-ZEROCOPY.md	HANDOFF-ZEROCOPY.md	2026-11-30 14:27	6321	c4ce3fc9dfadf5ff352d498f4548fefdccb73ea385528df94f76b2e9c5290c9f	-
 research/02-backing-aliasing-allocation/HEAP-PROBE-BUILD-1.md	HEAP-PROBE-BUILD-1.md	2026-12-03 04:24	16123	32e9006041b9ba0244a9fb7774b7485c8d36a8034a80826fc73b410ed007e61e	-
 research/02-backing-aliasing-allocation/HEAP-PROBE-FIX-1.md	HEAP-PROBE-FIX-1.md	2026-12-03 04:24	21185	a1d60b12ab457a5a24baf6f688d67243ae27790cc488393168bdd51ec9f720b2	-
@@ -190,14 +188,13 @@ research/06-formal-verification/LEAN-SWARM-1.md	LEAN-SWARM-1.md	2026-12-02 21:23
 research/06-formal-verification/LEAN-VERIFICATION-LEVELS-1.md	LEAN-VERIFICATION-LEVELS-1.md	2026-12-02 21:28	5607	fb595c6d6805fd252c34ce3391a4d433b061b67165f66de67c358c3101da9de7	-
 research/09-other-notes/LOCK-FREE-PORT-DESIGN-1.md	LOCK-FREE-PORT-DESIGN-1.md	2026-12-03 02:01	88806	a5f7b825642277cb4bb7d106355bab52bd94f6f5e1a91827675c0d2183bd0e19	-
 research/09-other-notes/LOCK-FREE-PORT-REFUTE-1.md	LOCK-FREE-PORT-REFUTE-1.md	2026-12-03 01:48	36186	9e4b70db2ae4d61afcc500e50ab91681bccd9cc76dea6f9b6ca5b67f5f7db62d	-
-research/09-other-notes/LXCKY-TEST-PLAN.md	LXCKY-TEST-PLAN.md	2026-12-01 11:34	2065	d7bc299ed36f283989af43c50b3a2ac70f6aeae1a5da523f3630a9a993347067	-
-research/08-benchmarks-measurement/MAX-ABHARNESS-1.md	MAX-ABHARNESS-1.md	2026-11-30 17:00	32450	09359b6cabb091b07b045292f3f43a9d73f3afbf7585ac6d14e610af5782bd1e	personal=1
-research/02-backing-aliasing-allocation/MAX-ALIASCARD-1.md	MAX-ALIASCARD-1.md	2026-11-30 06:21	42239	745e91ae78f605d32f836fe8536db4cf2f4a9e33f70e183f25c10b1fd24b38c5	kit-path=10,personal=1
-research/02-backing-aliasing-allocation/MAX-ALIASCARD-2.md	MAX-ALIASCARD-2.md	2026-11-30 08:21	40172	2bf2778d9fcd53f82b2e31d351900ce937fac280620d5c8d570b69c098794801	kit-path=5,personal=1
-research/04-coherence-generations/MAX-ALIASFAULT-1.md	MAX-ALIASFAULT-1.md	2026-11-30 09:03	27768	514cb6e02a51c2207d69ea8d27e72dd07641c5b6617f35475f8553f3d4585fe4	kit-path=6,personal=1
-research/04-coherence-generations/MAX-ALIASPROTECT-1.md	MAX-ALIASPROTECT-1.md	2026-11-30 09:40	19569	44547d16b759facce00ee734b47fcd6ed0af9ddc69c2b0531a14970915004f11	kit-path=3,personal=1
-research/09-other-notes/MAX-BATCH10.md	MAX-BATCH10.md	2026-11-30 15:12	12446	b95d196a9d6810ab75f35bb1f7ada5d665a2a5a1d1a986a7127e5d4657135cbe	personal=1
-research/09-other-notes/MAX-BATCH11.md	MAX-BATCH11.md	2026-11-30 16:16	17741	c3fc942f6bbb899348c653f25f8ea5c327a760e83e67c8b57b3d0876076fad69	-
+research/08-benchmarks-measurement/MAX-ABHARNESS-1.md	MAX-ABHARNESS-1.md	2026-11-30 17:00	32450	09359b6cabb091b07b045292f3f43a9d73f3afbf7585ac6d14e610af5782bd1e	personal=1; public-pass-2026-12-10: kit-path=1
+research/02-backing-aliasing-allocation/MAX-ALIASCARD-1.md	MAX-ALIASCARD-1.md	2026-11-30 06:21	42239	745e91ae78f605d32f836fe8536db4cf2f4a9e33f70e183f25c10b1fd24b38c5	kit-path=10,personal=1; public-pass-2026-12-10: kit-path=1
+research/02-backing-aliasing-allocation/MAX-ALIASCARD-2.md	MAX-ALIASCARD-2.md	2026-11-30 08:21	40172	2bf2778d9fcd53f82b2e31d351900ce937fac280620d5c8d570b69c098794801	kit-path=5,personal=1; public-pass-2026-12-10: kit-path=1
+research/04-coherence-generations/MAX-ALIASFAULT-1.md	MAX-ALIASFAULT-1.md	2026-11-30 09:03	27768	514cb6e02a51c2207d69ea8d27e72dd07641c5b6617f35475f8553f3d4585fe4	kit-path=6,personal=1; public-pass-2026-12-10: kit-path=1
+research/04-coherence-generations/MAX-ALIASPROTECT-1.md	MAX-ALIASPROTECT-1.md	2026-11-30 09:40	19569	44547d16b759facce00ee734b47fcd6ed0af9ddc69c2b0531a14970915004f11	kit-path=3,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-BATCH10.md	MAX-BATCH10.md	2026-11-30 15:12	12446	b95d196a9d6810ab75f35bb1f7ada5d665a2a5a1d1a986a7127e5d4657135cbe	personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-BATCH11.md	MAX-BATCH11.md	2026-11-30 16:16	17741	c3fc942f6bbb899348c653f25f8ea5c327a760e83e67c8b57b3d0876076fad69	public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-BATCH2.md	MAX-BATCH2.md	2026-11-30 00:40	3048	5f054e7b984f05b53ceae4b315c2de7f237b79a093e73003402b9a4c142c88da	-
 research/09-other-notes/MAX-BATCH3.md	MAX-BATCH3.md	2026-11-30 01:36	3809	ec7ffb1678d5d18fe81e316daabae1ca610fdc38a797c2f6b040101e8f8c6a0a	-
 research/09-other-notes/MAX-BATCH4.md	MAX-BATCH4.md	2026-11-30 02:53	2813	bada3992550be092b80603fad7652925d7760828438845f158a1e4473969ff21	-
@@ -206,97 +203,97 @@ research/09-other-notes/MAX-BATCH6.md	MAX-BATCH6.md	2026-11-30 04:31	5090	f7fe13
 research/09-other-notes/MAX-BATCH7.md	MAX-BATCH7.md	2026-11-30 05:39	4258	161bf3c1de6c9eb02c12dac31885c70844f62c56c5e8c581795eedbd15553065	kit-path=2
 research/09-other-notes/MAX-BATCH7PORTS-1.md	MAX-BATCH7PORTS-1.md	2026-11-30 05:27	12585	ae6267451ea6769ef94b854bfe18dfe498d0a9b6acf0ab3dcde415efcd0a2e8c	kit-path=8
 research/09-other-notes/MAX-BATCH8.md	MAX-BATCH8.md	2026-11-30 08:29	8601	def72b1bade6509e54a11e6080b5d82bb3d5822923b9c903a9a3b2ab875b88f7	-
-research/09-other-notes/MAX-BATCH9-INTEGRATE.md	MAX-BATCH9-INTEGRATE.md	2026-11-30 11:13	25545	4a3d9c8f95f2b9ffa37026ab52cc603b4d54863b4de5b358e8c39034dd7c6a54	kit-path=7,email=1,personal=2
-research/09-other-notes/MAX-BATCH9.md	MAX-BATCH9.md	2026-11-30 11:24	9929	9b0bb1faacc343f3cb0989659e88db0902c46b0ffd49653c4ca4abb87c2153e1	personal=1
-research/09-other-notes/MAX-BATCH9B.md	MAX-BATCH9B.md	2026-11-30 11:56	6608	e1ec43e522c632eaa18350a58f00d6beaa6ab948497d277b5a44091394fecc82	personal=1
-research/09-other-notes/MAX-BATCH9D.md	MAX-BATCH9D.md	2026-11-30 12:41	4781	fcc63ac1a59fb0d3fc2764ebd8fdfc78fbb76f8f1e5bc70c7d445d53b39b1e42	personal=1
+research/09-other-notes/MAX-BATCH9-INTEGRATE.md	MAX-BATCH9-INTEGRATE.md	2026-11-30 11:13	25545	4a3d9c8f95f2b9ffa37026ab52cc603b4d54863b4de5b358e8c39034dd7c6a54	kit-path=7,email=1,personal=2; public-pass-2026-12-10: kit-path=2
+research/09-other-notes/MAX-BATCH9.md	MAX-BATCH9.md	2026-11-30 11:24	9929	9b0bb1faacc343f3cb0989659e88db0902c46b0ffd49653c4ca4abb87c2153e1	personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-BATCH9B.md	MAX-BATCH9B.md	2026-11-30 11:56	6608	e1ec43e522c632eaa18350a58f00d6beaa6ab948497d277b5a44091394fecc82	personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-BATCH9D.md	MAX-BATCH9D.md	2026-11-30 12:41	4781	fcc63ac1a59fb0d3fc2764ebd8fdfc78fbb76f8f1e5bc70c7d445d53b39b1e42	personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-BURYASIDE-1.md	MAX-BURYASIDE-1.md	2026-11-30 15:33	24648	fdf9bb3efbf36d06f0bab1fdb23af10146b1670f7aab96ba05772da309319931	-
-research/09-other-notes/MAX-CHEAPPREP-1.md	MAX-CHEAPPREP-1.md	2026-11-30 14:24	13986	4cfe5620e0612ed6434d623acd5fc373dd17d7b84671162b99162c16ca757fd2	personal=1
-research/09-other-notes/MAX-CONTRACT-1.md	MAX-CONTRACT-1.md	2026-11-30 03:35	15152	6e458e37ca1052be2cffbf704ac88ab81ad095e2b8c81ea82b67b2f5500291ee	kit-path=10,personal=1
-research/09-other-notes/MAX-CRASH8-1.md	MAX-CRASH8-1.md	2026-11-30 08:58	10011	2373fc6470bfed754fed5edcabe676451d18ce76b40b83f884e266d2c9a989a4	kit-path=1,personal=1
-research/09-other-notes/MAX-DLSS-1.md	MAX-DLSS-1.md	2026-11-30 02:18	19474	ce06b2ed410f39a0fbea6f58eb138ce610a6c93366e1352c0ce8d9053186422c	kit-path=10,personal=1
+research/09-other-notes/MAX-CHEAPPREP-1.md	MAX-CHEAPPREP-1.md	2026-11-30 14:24	13986	4cfe5620e0612ed6434d623acd5fc373dd17d7b84671162b99162c16ca757fd2	personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-CONTRACT-1.md	MAX-CONTRACT-1.md	2026-11-30 03:35	15152	6e458e37ca1052be2cffbf704ac88ab81ad095e2b8c81ea82b67b2f5500291ee	kit-path=10,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-CRASH8-1.md	MAX-CRASH8-1.md	2026-11-30 08:58	10011	2373fc6470bfed754fed5edcabe676451d18ce76b40b83f884e266d2c9a989a4	kit-path=1,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-DLSS-1.md	MAX-DLSS-1.md	2026-11-30 02:18	19474	ce06b2ed410f39a0fbea6f58eb138ce610a6c93366e1352c0ce8d9053186422c	kit-path=10,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-DLSS-2.md	MAX-DLSS-2.md	2026-11-30 02:21	4546	0e4387ef0cdf0ffe102aaba315b1e150e889d82e11451cb63edad2ba5298cd31	-
-research/09-other-notes/MAX-DLSS-3.md	MAX-DLSS-3.md	2026-11-30 03:39	16111	f90ee241a1477d01505a21e10d08c04378304af05ea28e5d8687bd81417516a4	kit-path=15,personal=1
-research/05-leases-sync-lifetime/MAX-DRAIN-1.md	MAX-DRAIN-1.md	2026-11-30 04:24	20592	7f695c10129b43ff96a62f72f578b6e66aadc3d71b20a17f5179395930e1dbff	kit-text=1,kit-path=9,personal=1
+research/09-other-notes/MAX-DLSS-3.md	MAX-DLSS-3.md	2026-11-30 03:39	16111	f90ee241a1477d01505a21e10d08c04378304af05ea28e5d8687bd81417516a4	kit-path=15,personal=1; public-pass-2026-12-10: kit-path=1
+research/05-leases-sync-lifetime/MAX-DRAIN-1.md	MAX-DRAIN-1.md	2026-11-30 04:24	20592	7f695c10129b43ff96a62f72f578b6e66aadc3d71b20a17f5179395930e1dbff	kit-text=1,kit-path=9,personal=1; public-pass-2026-12-10: kit-path=2
 research/09-other-notes/MAX-ENTRY-1.md	MAX-ENTRY-1.md	2026-11-29 23:23	11445	826bcebe36dcee994985518834dddf0f25a331d6d217f8500e6f75df9bb59f59	-
 research/04-coherence-generations/MAX-EPOCHS-1.md	MAX-EPOCHS-1.md	2026-11-30 14:38	14030	f7a0f1b6494aa5acb6a70f91b89d7332fcbb630c554adc539b33b3c584b30703	kit-path=3
-research/09-other-notes/MAX-FASTALLOC-1.md	MAX-FASTALLOC-1.md	2026-11-30 12:52	4020	712b643e3893fc608c0f72b22c333bfc0b83120bd5cfeb14ca80b6fa05084874	personal=1
+research/09-other-notes/MAX-FASTALLOC-1.md	MAX-FASTALLOC-1.md	2026-11-30 12:52	4020	712b643e3893fc608c0f72b22c333bfc0b83120bd5cfeb14ca80b6fa05084874	personal=1; public-pass-2026-12-10: kit-path=1
 research/05-leases-sync-lifetime/MAX-FENCE-1.md	MAX-FENCE-1.md	2026-11-29 22:24	14085	a9c1ca1f1e7f571ce6878a7af7ab180369acb313295c574e10a92510a86a516a	kit-quote=1,kit-path=7
-research/09-other-notes/MAX-FLIGHT-1.md	MAX-FLIGHT-1.md	2026-11-30 03:39	9828	b9a75ae966c33bb5c0e80bde56f0c0b96548cf73113ff82b370fa65990b0b2d4	kit-path=7,personal=1
+research/09-other-notes/MAX-FLIGHT-1.md	MAX-FLIGHT-1.md	2026-11-30 03:39	9828	b9a75ae966c33bb5c0e80bde56f0c0b96548cf73113ff82b370fa65990b0b2d4	kit-path=7,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-FORKNOTES-1.md	MAX-FORKNOTES-1.md	2026-11-29 22:14	5389	a959e8957945ea6db945f31c2a0b747f1234c31dfa4fe58d4cb3bf5285e72dbe	-
 research/09-other-notes/MAX-FREEZE-2.md	MAX-FREEZE-2.md	2026-11-29 22:54	11294	0e807598d9e18ed8c929c4d696b5a185f59fd106ba2a8db1bb3c6a8ff5a65783	-
-research/09-other-notes/MAX-FREEZE-LOCK-1.md	MAX-FREEZE-LOCK-1.md	2026-11-29 22:28	19453	3dc1f2da27cf917a404b52e607d43e6a003debf51c986cad4d88a4bb2080380d	kit-text=1,kit-path=9,personal=1
+research/09-other-notes/MAX-FREEZE-LOCK-1.md	MAX-FREEZE-LOCK-1.md	2026-11-29 22:28	19453	3dc1f2da27cf917a404b52e607d43e6a003debf51c986cad4d88a4bb2080380d	kit-text=1,kit-path=9,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-GATE-1.md	MAX-GATE-1.md	2026-11-30 01:20	12760	52c967728d1793fb5dad882ec1c9e37c0c97f044d2103971764c85aad092442b	kit-path=4
 research/09-other-notes/MAX-GATE3-1.md	MAX-GATE3-1.md	2026-11-30 02:32	15370	8156ca37ddc96dbed76e5574ca6ce5b3f8a25d7a149b50981107f428d10f312f	kit-quote=1,kit-path=15
-research/09-other-notes/MAX-GATE3-2.md	MAX-GATE3-2.md	2026-11-30 03:38	10075	4f6e93790e6d5840af4c5938a434348425a68a6f931edd7ec731aab7c8cad6ac	kit-path=1,personal=1
-research/09-other-notes/MAX-GDKX-BADSTATE-1.md	MAX-GDKX-BADSTATE-1.md	2026-11-30 02:06	17557	0404cd8e636e58b7c923b066ec461346edf62c50e5f34e25b8d79310f77caf19	kit-path=8,personal=1
+research/09-other-notes/MAX-GATE3-2.md	MAX-GATE3-2.md	2026-11-30 03:38	10075	4f6e93790e6d5840af4c5938a434348425a68a6f931edd7ec731aab7c8cad6ac	kit-path=1,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-GDKX-BADSTATE-1.md	MAX-GDKX-BADSTATE-1.md	2026-11-30 02:06	17557	0404cd8e636e58b7c923b066ec461346edf62c50e5f34e25b8d79310f77caf19	kit-path=8,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-GDKX-PLAN-1.md	MAX-GDKX-PLAN-1.md	2026-11-30 00:01	5128	31c02e71f04fdf0f18dc6464f2cc81464686b31e2b561d0bd105e8f06e3eaa6e	kit-path=4
-research/09-other-notes/MAX-GDKX-THREADS-1.md	MAX-GDKX-THREADS-1.md	2026-11-29 23:59	23954	daec26b6cb96ab006684a99877a1d82ff45d881ea2a8f6a5e3e73f33d9e76cb6	kit-text=1,kit-quote=2,kit-path=21,personal=2
-research/04-coherence-generations/MAX-GDKX-TRACKING-1.md	MAX-GDKX-TRACKING-1.md	2026-11-30 00:00	28484	45f6ea338d050aa755e0e6ed987ff44194106ed97862ee1be959d19f053bc6a8	kit-quote=1,kit-path=30,personal=2
+research/09-other-notes/MAX-GDKX-THREADS-1.md	MAX-GDKX-THREADS-1.md	2026-11-29 23:59	23954	daec26b6cb96ab006684a99877a1d82ff45d881ea2a8f6a5e3e73f33d9e76cb6	kit-text=1,kit-quote=2,kit-path=21,personal=2; public-pass-2026-12-10: kit-path=4 personal=1
+research/04-coherence-generations/MAX-GDKX-TRACKING-1.md	MAX-GDKX-TRACKING-1.md	2026-11-30 00:00	28484	45f6ea338d050aa755e0e6ed987ff44194106ed97862ee1be959d19f053bc6a8	kit-quote=1,kit-path=30,personal=2; public-pass-2026-12-10: kit-path=1 personal=1
 research/09-other-notes/MAX-GREEN-1.md	MAX-GREEN-1.md	2026-11-29 23:11	807	da05258ef3ff3872774a2da3f5a53e34050f6b65c3cbb50390837226afe01bb9	-
 research/09-other-notes/MAX-HOLDER-1.md	MAX-HOLDER-1.md	2026-11-29 22:56	22967	821df1eccdca7be094deb8e2fcb3206d74d05f7884c701b891d233168b02884a	-
 research/09-other-notes/MAX-HOLDER-2.md	MAX-HOLDER-2.md	2026-11-29 23:22	20756	dd4e6fff12a3b718af45146c053f92b0dd8dac2b64126d21a0511f85c8a3e41e	-
-research/09-other-notes/MAX-KITCHECK-1.md	MAX-KITCHECK-1.md	2026-11-30 03:14	23354	26888df70009925a5be8c45a5b5c6f74008959d7c191657d40d24316ae9be43d	kit-quote=1,kit-path=63,personal=1
+research/09-other-notes/MAX-KITCHECK-1.md	MAX-KITCHECK-1.md	2026-11-30 03:14	23354	26888df70009925a5be8c45a5b5c6f74008959d7c191657d40d24316ae9be43d	kit-quote=1,kit-path=63,personal=1; public-pass-2026-12-10: kit-path=3
 research/09-other-notes/MAX-LANDFREE-1.md	MAX-LANDFREE-1.md	2026-11-30 08:21	14076	88eb5076bbc87740dbb1165bff30b2a7da404707bf5f0f525b15fc84ce4ac858	kit-path=5
 research/09-other-notes/MAX-LEAN-1.md	MAX-LEAN-1.md	2026-11-30 00:14	16303	89c282dba24f268e560565e21853a94347151d1255b87f01c85f0b4df028c1fc	-
 research/09-other-notes/MAX-LEONIDA-1.md	MAX-LEONIDA-1.md	2026-11-30 05:35	30046	be74bd9cbfbbc1d036e30b4445db390ff9153997ef349522c2783ae826e732f1	kit-quote=1,kit-path=10
 research/09-other-notes/MAX-LEVEL3-1.md	MAX-LEVEL3-1.md	2026-11-30 00:29	9101	181ee8fdd9f4351326b8c2d7d6fe714361b27db667446d055d11d13f795c061c	-
 research/09-other-notes/MAX-LIBRARY-1.md	MAX-LIBRARY-1.md	2026-11-30 02:01	9261	912a0167f06fe328f679d26ebc657c2413ab5f38b4b4f3dd02467f9584e4dafe	-
-research/02-backing-aliasing-allocation/MAX-LOWPRIVATE-1.md	MAX-LOWPRIVATE-1.md	2026-11-30 14:28	23901	e35cfd83803292c44b5de4f5373a5a46f577d5f0f4e97c007efc1dc779041601	kit-path=5,personal=1
+research/02-backing-aliasing-allocation/MAX-LOWPRIVATE-1.md	MAX-LOWPRIVATE-1.md	2026-11-30 14:28	23901	e35cfd83803292c44b5de4f5373a5a46f577d5f0f4e97c007efc1dc779041601	kit-path=5,personal=1; public-pass-2026-12-10: kit-path=1
 research/02-backing-aliasing-allocation/MAX-MEMORY-1.md	MAX-MEMORY-1.md	2026-11-30 02:00	29084	ea54131a2317e13c6a8ba09d81b4f49b37807909fc9801c72a1813b96dbd35cd	kit-text=1,kit-path=4
-research/09-other-notes/MAX-MODMENU-1.md	MAX-MODMENU-1.md	2026-11-30 15:10	40336	7035fb693e5d7888ef0fa1dcbc8db9c999e1591e9def7e07fc26dffa1805171e	kit-path=6,personal=1
-history/handoffs/MAX-MORNING.md	MAX-MORNING.md	2026-12-02 13:14	29252	657a97e5e90964dbfb05f3a016bd557323668236e51dcab4c3fa01da6734e55c	secret=1
-research/09-other-notes/MAX-OPENUNLOCKED-1.md	MAX-OPENUNLOCKED-1.md	2026-11-30 08:16	19519	82c8f0caae1a4d76f137514e08ea9ab26927e2b3ed18bb9120cf2799a169baac	kit-quote=1,kit-path=8,personal=1
-research/09-other-notes/MAX-OWNCPUS-1.md	MAX-OWNCPUS-1.md	2026-11-30 11:24	14880	69cd4120de24127629079ea091665b2f6452c31843b38d68ad05a2e7c9d72b61	kit-path=5,personal=1
-research/09-other-notes/MAX-PARBACK-1.md	MAX-PARBACK-1.md	2026-11-30 12:27	12956	421a4c69c5708145e947bea36b21a1eca34b868f5c073a3b92959a9cf73ed2af	kit-path=2,personal=1
-research/09-other-notes/MAX-PASSFRAME-1.md	MAX-PASSFRAME-1.md	2026-11-30 11:47	15815	5bbb9c9a72eb25994e0b47c316c139ba62fc666897c55561060872c576cf499f	kit-text=1,kit-path=9,personal=1
+research/09-other-notes/MAX-MODMENU-1.md	MAX-MODMENU-1.md	2026-11-30 15:10	40336	7035fb693e5d7888ef0fa1dcbc8db9c999e1591e9def7e07fc26dffa1805171e	kit-path=6,personal=1; public-pass-2026-12-10: kit-path=1
+history/handoffs/MAX-MORNING.md	MAX-MORNING.md	2026-12-02 13:14	29252	657a97e5e90964dbfb05f3a016bd557323668236e51dcab4c3fa01da6734e55c	secret=1; public-pass-2026-12-10: withheld-line=1
+research/09-other-notes/MAX-OPENUNLOCKED-1.md	MAX-OPENUNLOCKED-1.md	2026-11-30 08:16	19519	82c8f0caae1a4d76f137514e08ea9ab26927e2b3ed18bb9120cf2799a169baac	kit-quote=1,kit-path=8,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-OWNCPUS-1.md	MAX-OWNCPUS-1.md	2026-11-30 11:24	14880	69cd4120de24127629079ea091665b2f6452c31843b38d68ad05a2e7c9d72b61	kit-path=5,personal=1; public-pass-2026-12-10: kit-path=2
+research/09-other-notes/MAX-PARBACK-1.md	MAX-PARBACK-1.md	2026-11-30 12:27	12956	421a4c69c5708145e947bea36b21a1eca34b868f5c073a3b92959a9cf73ed2af	kit-path=2,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-PASSFRAME-1.md	MAX-PASSFRAME-1.md	2026-11-30 11:47	15815	5bbb9c9a72eb25994e0b47c316c139ba62fc666897c55561060872c576cf499f	kit-text=1,kit-path=9,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-PERF3500-1.md	MAX-PERF3500-1.md	2026-11-30 03:35	13143	9521e9bdd88a53949759238898a7b2dc01eaeb8ded005da247d8edb88a4699c1	kit-path=11
-research/09-other-notes/MAX-PORTGUARD-1.md	MAX-PORTGUARD-1.md	2026-11-30 14:39	17211	8ca245f35200b72a69f5c314e404ff69c9c2f265bc3435a9ca9c2ac5be26ef77	personal=1
+research/09-other-notes/MAX-PORTGUARD-1.md	MAX-PORTGUARD-1.md	2026-11-30 14:39	17211	8ca245f35200b72a69f5c314e404ff69c9c2f265bc3435a9ca9c2ac5be26ef77	personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-PORTS-1.md	MAX-PORTS-1.md	2026-11-30 00:00	5742	01b84d0b7a2895c217f1f04f9cb3d8a8f6793122bfbe0fc7c40f3120054179fd	-
-research/01-virtual-unified-memory/MAX-PREPREWRITE-A.md	MAX-PREPREWRITE-A.md	2026-11-30 14:24	46261	782bdc1cea3a5fc81eb31fbb0cd56f2b602406a4be435db6b4f85e246a172a45	kit-path=7,personal=1
-research/01-virtual-unified-memory/MAX-PREPREWRITE-B.md	MAX-PREPREWRITE-B.md	2026-11-30 14:23	39261	87a8809f1374e54ea30c6f3e275b7f743f84272bb2a1e4ea2ae5d8d4faf399f7	personal=1
-research/01-virtual-unified-memory/MAX-PREPREWRITE-MAP.md	MAX-PREPREWRITE-MAP.md	2026-11-30 14:09	32510	d084713dad81fb42a1218eca3f77ab542287cd51b53f31cddbddad88e9559c88	personal=1
-research/01-virtual-unified-memory/MAX-PREPREWRITE-PLAN.md	MAX-PREPREWRITE-PLAN.md	2026-11-30 14:39	34234	6774fa4235f25133e25afc0b5b3c399a3d8a3a0313ff26fb6c9817e5ca95bd14	personal=1
+research/01-virtual-unified-memory/MAX-PREPREWRITE-A.md	MAX-PREPREWRITE-A.md	2026-11-30 14:24	46261	782bdc1cea3a5fc81eb31fbb0cd56f2b602406a4be435db6b4f85e246a172a45	kit-path=7,personal=1; public-pass-2026-12-10: kit-path=1
+research/01-virtual-unified-memory/MAX-PREPREWRITE-B.md	MAX-PREPREWRITE-B.md	2026-11-30 14:23	39261	87a8809f1374e54ea30c6f3e275b7f743f84272bb2a1e4ea2ae5d8d4faf399f7	personal=1; public-pass-2026-12-10: kit-path=1
+research/01-virtual-unified-memory/MAX-PREPREWRITE-MAP.md	MAX-PREPREWRITE-MAP.md	2026-11-30 14:09	32510	d084713dad81fb42a1218eca3f77ab542287cd51b53f31cddbddad88e9559c88	personal=1; public-pass-2026-12-10: kit-path=1
+research/01-virtual-unified-memory/MAX-PREPREWRITE-PLAN.md	MAX-PREPREWRITE-PLAN.md	2026-11-30 14:39	34234	6774fa4235f25133e25afc0b5b3c399a3d8a3a0313ff26fb6c9817e5ca95bd14	personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-PREPSPLIT-1.md	MAX-PREPSPLIT-1.md	2026-11-30 14:23	14750	7ff3bf298cea10814a231e85dbe0fcd4b412dfae968347687a0a1c21e62ae9ef	-
 research/09-other-notes/MAX-PREPSPLIT-RUN.md	MAX-PREPSPLIT-RUN.md	2026-11-30 14:27	2368	93fb70e2d0c6869b5cfc57e9f38942a61cc6b0711141dcc033f3c4ea3254ca05	-
-research/09-other-notes/MAX-PREPWINS-REVIEW.md	MAX-PREPWINS-REVIEW.md	2026-11-30 14:51	16313	2911f6f48fddd2c1880679da2096bbbf27118e6295ac037e9eacd57b0a3aac5f	personal=1
-research/09-other-notes/MAX-RANGEMEMO-1.md	MAX-RANGEMEMO-1.md	2026-11-30 12:02	15177	ea337b703009db917dda49322248c7c238079c1ef9c7a99887ce2c4306ae37e8	kit-quote=1,kit-path=7,personal=1
+research/09-other-notes/MAX-PREPWINS-REVIEW.md	MAX-PREPWINS-REVIEW.md	2026-11-30 14:51	16313	2911f6f48fddd2c1880679da2096bbbf27118e6295ac037e9eacd57b0a3aac5f	personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-RANGEMEMO-1.md	MAX-RANGEMEMO-1.md	2026-11-30 12:02	15177	ea337b703009db917dda49322248c7c238079c1ef9c7a99887ce2c4306ae37e8	kit-quote=1,kit-path=7,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-RECORDING-1.md	MAX-RECORDING-1.md	2026-11-30 15:34	21011	582c4c4793d81fe81585d863878864856e83edade4f2d06aa8eb1fa521072ba1	personal=4
-research/09-other-notes/MAX-RESENDFIX-1.md	MAX-RESENDFIX-1.md	2026-11-30 16:06	37090	6ebe61d2203aba93c8a8972a76bfe0636cc877112e304023e57b7433c029b94e	kit-path=2,personal=1
-research/09-other-notes/MAX-SAMPLER-1.md	MAX-SAMPLER-1.md	2026-11-30 02:38	14942	3f5536a7f98cfaf73c9229afbb099579bf7b1fc9a4150142e7fa45e6ba133092	kit-path=7,personal=1
-research/09-other-notes/MAX-SKYSCOPE-1.md	MAX-SKYSCOPE-1.md	2026-11-30 01:25	19423	70594a6c48b5350571f7e0bb748c0a5d109101bfeeab04ced9912d0858d254b7	kit-path=11,personal=1
+research/09-other-notes/MAX-RESENDFIX-1.md	MAX-RESENDFIX-1.md	2026-11-30 16:06	37090	6ebe61d2203aba93c8a8972a76bfe0636cc877112e304023e57b7433c029b94e	kit-path=2,personal=1; public-pass-2026-12-10: kit-path=1
+research/09-other-notes/MAX-SAMPLER-1.md	MAX-SAMPLER-1.md	2026-11-30 02:38	14942	3f5536a7f98cfaf73c9229afbb099579bf7b1fc9a4150142e7fa45e6ba133092	kit-path=7,personal=1; public-pass-2026-12-10: kit-path=2
+research/09-other-notes/MAX-SKYSCOPE-1.md	MAX-SKYSCOPE-1.md	2026-11-30 01:25	19423	70594a6c48b5350571f7e0bb748c0a5d109101bfeeab04ced9912d0858d254b7	kit-path=11,personal=1; public-pass-2026-12-10: kit-path=2
 research/09-other-notes/MAX-STAIRCASE-1.md	MAX-STAIRCASE-1.md	2026-11-30 00:39	4956	c6a61ca5940270e3f2b88e9d2e478dbb4ba51c746b34403f67c52052c24b36d5	-
 research/09-other-notes/MAX-STREAM-1.md	MAX-STREAM-1.md	2026-11-30 03:33	19546	69fcc96d200150427c62d273b59f0aa045ab1a016852d6c1e697a5eb292f3b37	kit-path=6
 research/09-other-notes/MAX-STREAMFIX-1.md	MAX-STREAMFIX-1.md	2026-11-30 04:24	13254	602a1363e3e7199b12edb7c50b11b55a83eaca8205e9eadc4ba57a9a46939086	kit-path=6
 research/09-other-notes/MAX-STREAMPORT-1.md	MAX-STREAMPORT-1.md	2026-11-30 04:22	5749	c48e723197095370a6149e90fe6641c4186928ce6b530e7e5d4ac2582839f49c	kit-path=4
-research/09-other-notes/MAX-STRETCH-1.md	MAX-STRETCH-1.md	2026-11-30 05:13	29204	f43721abb9d10b01b56af7d07c705a2fc9e85a79c35fe06deb0b50ff20e9d934	kit-path=13,personal=1
-research/09-other-notes/MAX-STRETCH-ATTRIB-1.md	MAX-STRETCH-ATTRIB-1.md	2026-11-30 14:07	24416	6d6b645a77a7e7b3805ef237abefb1f41dc684f1451569fc0c81565ca59d1b93	personal=1
+research/09-other-notes/MAX-STRETCH-1.md	MAX-STRETCH-1.md	2026-11-30 05:13	29204	f43721abb9d10b01b56af7d07c705a2fc9e85a79c35fe06deb0b50ff20e9d934	kit-path=13,personal=1; public-pass-2026-12-10: kit-path=2
+research/09-other-notes/MAX-STRETCH-ATTRIB-1.md	MAX-STRETCH-ATTRIB-1.md	2026-11-30 14:07	24416	6d6b645a77a7e7b3805ef237abefb1f41dc684f1451569fc0c81565ca59d1b93	personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/MAX-STRETCHROUTE-1.md	MAX-STRETCHROUTE-1.md	2026-11-30 14:51	11130	53d4a4612f8b2246f9ca8fe6f688291b863870c1d02fd78b293a9026ff2f91af	-
 research/09-other-notes/MAX-SUBMITSPLIT-1.md	MAX-SUBMITSPLIT-1.md	2026-11-30 10:42	9050	99e66c6887842099c9e1153bd58d87c3a023c6b8b5bc90ebf7d74454b896e48e	kit-quote=1,kit-path=4
 research/09-other-notes/MAX-TEXBACK-1.md	MAX-TEXBACK-1.md	2026-11-30 12:25	9508	394d9b687ab14b89a42992d94b3f12a1db45b296af7dbaea8a9e480af9e1277b	kit-path=1
 research/09-other-notes/MAX-THREADS-1.md	MAX-THREADS-1.md	2026-11-30 01:27	14341	b5332e7fc40c5e5758a507c7ec6fde904b505fb8ac629e256fee06b082447ab5	kit-path=4
-research/05-leases-sync-lifetime/MAX-THROTTLE-1.md	MAX-THROTTLE-1.md	2026-11-30 11:19	28437	25c308224242aee510763a93a6bbc76cddcd5d26e5d6e81f6344c47b4988e7c1	kit-path=13,personal=2
-research/05-leases-sync-lifetime/MAX-THROTTLE-2.md	MAX-THROTTLE-2.md	2026-11-30 12:37	16616	7827e88b6dee52695cf686810ba51bc8efd87c4eb4d83463c03a1c6bc5f726a7	kit-path=8,personal=1
-research/09-other-notes/MAX-TITLEWINS-1.md	MAX-TITLEWINS-1.md	2026-11-30 14:46	44628	3723fcf66d680aad25e8616b89ef273680b40dd6abb29b40a17fad2411353bf9	kit-path=6,personal=1
-research/01-virtual-unified-memory/MAX-UNIFIEDBACK-1.md	MAX-UNIFIEDBACK-1.md	2026-11-30 15:46	32577	bf25282d19467be747a4c37d8379dede960215be3945a0c0283e37daed04815d	kit-path=4,personal=1
+research/05-leases-sync-lifetime/MAX-THROTTLE-1.md	MAX-THROTTLE-1.md	2026-11-30 11:19	28437	25c308224242aee510763a93a6bbc76cddcd5d26e5d6e81f6344c47b4988e7c1	kit-path=13,personal=2; public-pass-2026-12-10: kit-path=2
+research/05-leases-sync-lifetime/MAX-THROTTLE-2.md	MAX-THROTTLE-2.md	2026-11-30 12:37	16616	7827e88b6dee52695cf686810ba51bc8efd87c4eb4d83463c03a1c6bc5f726a7	kit-path=8,personal=1; public-pass-2026-12-10: kit-path=2
+research/09-other-notes/MAX-TITLEWINS-1.md	MAX-TITLEWINS-1.md	2026-11-30 14:46	44628	3723fcf66d680aad25e8616b89ef273680b40dd6abb29b40a17fad2411353bf9	kit-path=6,personal=1; public-pass-2026-12-10: kit-path=1
+research/01-virtual-unified-memory/MAX-UNIFIEDBACK-1.md	MAX-UNIFIEDBACK-1.md	2026-11-30 15:46	32577	bf25282d19467be747a4c37d8379dede960215be3945a0c0283e37daed04815d	kit-path=4,personal=1; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/MAX-WAVE1-CHECK.md	MAX-WAVE1-CHECK.md	2026-11-30 16:04	25893	6e05d3cb4ed497fd9b0c2b5385f75f7a34fc4c58f22f79261d73a757ba13b49c	-
 research/09-other-notes/MAX-WAVE64-1.md	MAX-WAVE64-1.md	2026-11-29 22:17	4138	2ee723472c30c58cb1a499ce6261f8651283f8b38ccccfca08ce3185bdfee0a0	-
-research/09-other-notes/MAX-WAVEIDS-1.md	MAX-WAVEIDS-1.md	2026-11-30 15:33	9461	12ff587f8786874f2edb6627fe193facf9d102db738e8477c4d072447ef08582	kit-path=5,personal=1
-research/03-zero-copy/MAX-WCNOBACK-1.md	MAX-WCNOBACK-1.md	2026-11-30 06:34	14340	4a90eaf03bc8aa014f928e9364ed7b1a4d73b12959bf02536ec6ec6812ffc053	kit-path=11,personal=1
-research/03-zero-copy/MAX-ZEROCOPY-1.md	MAX-ZEROCOPY-1.md	2026-11-30 13:05	22401	353636af106a547ccdc91225caaecccffc7fb6a410db20e620f7f01670940fb7	kit-path=5,personal=1
+research/09-other-notes/MAX-WAVEIDS-1.md	MAX-WAVEIDS-1.md	2026-11-30 15:33	9461	12ff587f8786874f2edb6627fe193facf9d102db738e8477c4d072447ef08582	kit-path=5,personal=1; public-pass-2026-12-10: kit-path=1
+research/03-zero-copy/MAX-WCNOBACK-1.md	MAX-WCNOBACK-1.md	2026-11-30 06:34	14340	4a90eaf03bc8aa014f928e9364ed7b1a4d73b12959bf02536ec6ec6812ffc053	kit-path=11,personal=1; public-pass-2026-12-10: kit-path=1
+research/03-zero-copy/MAX-ZEROCOPY-1.md	MAX-ZEROCOPY-1.md	2026-11-30 13:05	22401	353636af106a547ccdc91225caaecccffc7fb6a410db20e620f7f01670940fb7	kit-path=5,personal=1; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/MAX-ZEROCOPY-STATUS.md	MAX-ZEROCOPY-STATUS.md	2026-12-02 17:32	6337	4aed0c066fe47b4d434d483b05001fd0c2dcf9ee2568173e063fabe1c2db72c2	-
-research/03-zero-copy/MAX-ZEROCOPY0.md	MAX-ZEROCOPY0.md	2026-11-30 14:01	15630	9f439ed853434b7cf93c77b0ad2891a103f182ab4f2ba12d9382400d7c2dafd6	kit-path=2,personal=1
-research/02-backing-aliasing-allocation/MEM-REDUCE-1.md	MEM-REDUCE-1.md	2026-12-03 15:07	21617	5a44ac1ada180e08c36f93fbc76bbf10e8e4d3da0c34149fd7e0f5576ebbd4fb	-
+research/03-zero-copy/MAX-ZEROCOPY0.md	MAX-ZEROCOPY0.md	2026-11-30 14:01	15630	9f439ed853434b7cf93c77b0ad2891a103f182ab4f2ba12d9382400d7c2dafd6	kit-path=2,personal=1; public-pass-2026-12-10: kit-path=1
+research/02-backing-aliasing-allocation/MEM-REDUCE-1.md	MEM-REDUCE-1.md	2026-12-03 15:07	21617	5a44ac1ada180e08c36f93fbc76bbf10e8e4d3da0c34149fd7e0f5576ebbd4fb	public-pass-2026-12-10: withheld-line=1
 research/02-backing-aliasing-allocation/MEMFAULTS-1.md	MEMFAULTS-1.md	2026-12-01 11:46	22631	95bec84a027f9237286d7e19cf71db8bc57a8ba6dfffc28db7a999e99e887a8e	-
 research/09-other-notes/MODMENU-REVIEW-3.md	MODMENU-REVIEW-3.md	2026-12-01 06:30	6952	89d46aabba01242f2a402ea7173740f6f796b8c7a7984892196da8017ca1a1e6	-
 research/09-other-notes/MODMENU-REVIEW-4.md	MODMENU-REVIEW-4.md	2026-12-01 06:53	4822	ed3ea44b78fe481557c4c626e9e28a74a97f059b5fc09bf180cb63e0de12af83	-
-research/09-other-notes/MODMENU-REVIEW-5.md	MODMENU-REVIEW-5.md	2026-12-01 08:16	7895	c3371e952875290a44607e3f8b3cddbe3416442d1a9fa61d5fe72f6308431a6f	-
+research/09-other-notes/MODMENU-REVIEW-5.md	MODMENU-REVIEW-5.md	2026-12-01 08:16	7895	c3371e952875290a44607e3f8b3cddbe3416442d1a9fa61d5fe72f6308431a6f	public-pass-2026-12-10: kit-path=1
 research/01-virtual-unified-memory/NATIVE-ARCH-LESSONS.md	NATIVE-ARCH-LESSONS.md	2026-12-02 01:24	3634	d9a6e1f28b3bfa80389ef27c7b58b16b770a01749658a81bb618864cda4808be	-
 research/01-virtual-unified-memory/NATIVE-ARCH-SHARE.md	NATIVE-ARCH-SHARE.md	2026-12-02 01:24	28917	c9ba81efeb4f4c6850ba77c378266ea3fdb86b5947cd1e4234494c04ca82f240	-
 research/09-other-notes/NEXT-VERSION-REFUTE-1.md	NEXT-VERSION-REFUTE-1.md	2026-12-02 23:53	34099	75f3d370ad9caffcfdd355f2bf60175fffca4d4183921f6dc97017f0f19e86c8	-
-research/03-zero-copy/NICK-413-REPLY.md	NICK-413-REPLY.md	2026-12-02 04:58	5420	bc9352a62ef3d79b15c9515e4a721c8011af02de966bf06ca6efccb53d705b93	-
-research/03-zero-copy/NICK-CONFIRMATIONS.md	NICK-CONFIRMATIONS.md	2026-12-02 04:47	5963	5df982e023e6219aec3e5aa95fb8a79afc7e8ba9ad09b2b4b461dfe1e03cd11b	-
-research/03-zero-copy/NICK-FIXES-1.md	NICK-FIXES-1.md	2026-12-02 05:35	13196	c76f460e63850750eb35254efd7c1a161a37c1dfcc7dc45a8aa1ab2d08d997d3	-
+research/03-zero-copy/NICK-413-REPLY.md	NICK-413-REPLY.md	2026-12-02 04:58	5420	bc9352a62ef3d79b15c9515e4a721c8011af02de966bf06ca6efccb53d705b93	public-pass-2026-12-10: personal=2
+research/03-zero-copy/NICK-CONFIRMATIONS.md	NICK-CONFIRMATIONS.md	2026-12-02 04:47	5963	5df982e023e6219aec3e5aa95fb8a79afc7e8ba9ad09b2b4b461dfe1e03cd11b	public-pass-2026-12-10: personal=2
+research/03-zero-copy/NICK-FIXES-1.md	NICK-FIXES-1.md	2026-12-02 05:35	13196	c76f460e63850750eb35254efd7c1a161a37c1dfcc7dc45a8aa1ab2d08d997d3	public-pass-2026-12-10: personal=9
 research/03-zero-copy/NOOP-REVIEW-1.md	NOOP-REVIEW-1.md	2026-12-01 11:28	13259	f408f67678a178ec4987ec500b1214084579eaed0a8de0f69c70eff74ea6b07d	-
 research/04-coherence-generations/ONDEMAND-ALIAS-1.md	ONDEMAND-ALIAS-1.md	2026-12-01 18:30	6685	5b4d3dd2db5349e8fe5b89445196e509f7d89bdd6b30d71891d379bb89e25031	-
 research/05-leases-sync-lifetime/PACE-COUNT-1.md	PACE-COUNT-1.md	2026-12-02 13:06	5912	c06630abac33fc728159c9a6634cdfe0a32c28919cdd0e43d8f0a39fdbe4c297	-
@@ -308,11 +305,11 @@ research/05-leases-sync-lifetime/PB23-TITLE-SYNC-1.md	PB23-TITLE-SYNC-1.md	2026-
 research/09-other-notes/PEEP-REVIEW-1.md	PEEP-REVIEW-1.md	2026-12-01 16:18	10959	ae38a2843e20a18f6594ffb44237cad507451c069d76323e4cbb7b04196741a8	-
 research/08-benchmarks-measurement/PERF-LAUNCH-1.md	PERF-LAUNCH-1.md	2026-12-02 23:09	3369	53ce77021b92d7c3a5cb9945512635e8cf7b6978c2d3c5edb7bc7601bcb6e148	-
 research/08-benchmarks-measurement/PERF-PORTS-1.md	PERF-PORTS-1.md	2026-12-03 06:02	21630	080b32e37d06ed0a6370d139b221b1ce507eac9d7ced59ca7046c46a73bf64b5	-
-research/02-backing-aliasing-allocation/PERSISTENT-VIEWS-1.md	PERSISTENT-VIEWS-1.md	2026-12-02 00:12	21157	e345344321156d91c4b2588b6f9db8e08796b08bcee29ed65f4f23c0c2f787a8	kit-heading=8
+research/02-backing-aliasing-allocation/PERSISTENT-VIEWS-1.md	PERSISTENT-VIEWS-1.md	2026-12-02 00:12	21157	e345344321156d91c4b2588b6f9db8e08796b08bcee29ed65f4f23c0c2f787a8	kit-heading=8; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/PLACE-GARLIC-2.md	PLACE-GARLIC-2.md	2026-12-02 17:51	11164	420ffdfa0f06fdba9b158c5da89bd367e83e74e1d885d79fb01d9f74c19024eb	-
 research/03-zero-copy/PLACE-ONION-1.md	PLACE-ONION-1.md	2026-12-02 17:03	7987	68eef190b70728b658e1138061b5b367cf2787aa549e297867cb3fabe9304b60	-
 research/09-other-notes/POMXARK-P124-1.md	POMXARK-P124-1.md	2026-12-01 08:16	12876	8ca863cccec60c773281ba39173ac4474d246606a7aa5b21fff87db8a6563c5b	kit-path=1
-research/09-other-notes/POMXARK-P3-1.md	POMXARK-P3-1.md	2026-12-01 08:19	15950	cfe5ce8303cea61a1935a9e906d01869348bc548b0a0abe35f3e51afd6c41968	-
+research/09-other-notes/POMXARK-P3-1.md	POMXARK-P3-1.md	2026-12-01 08:19	15950	cfe5ce8303cea61a1935a9e906d01869348bc548b0a0abe35f3e51afd6c41968	public-pass-2026-12-10: withheld-line=1
 research/09-other-notes/POMXARK-PATCH06-1.md	POMXARK-PATCH06-1.md	2026-12-01 18:26	7717	088f0853eaaaf91594c8db6e395f6f0b80db27a1c83580ca04f90673fcbe2a3e	-
 research/02-backing-aliasing-allocation/POOL-COUNT-BUILD-1.md	POOL-COUNT-BUILD-1.md	2026-12-02 19:35	12139	e21d82edf9a46e635595d1f764662e78fb0026cb56347dc394253b55d038c582	-
 research/02-backing-aliasing-allocation/POOL-COUNT-FIX-1.md	POOL-COUNT-FIX-1.md	2026-12-02 20:09	8638	71ed7a85fe3ee9b774ff4a5f4998900c2533073f29a89e7728171967086ef485	-
@@ -342,7 +339,7 @@ research/04-coherence-generations/READ-CENSUS-REVIEW-1.md	READ-CENSUS-REVIEW-1.m
 research/04-coherence-generations/READCOUNT-1.md	READCOUNT-1.md	2026-12-01 10:10	31163	20cf202de970679b335a5c99bc1467482914c722f657e2a354dd66d0cc243237	-
 research/04-coherence-generations/READCOUNT-REFUTE-A.md	READCOUNT-REFUTE-A.md	2026-12-01 10:15	14568	94a60951491311bd7f2bdf55a6c52b22c8262c13ef65d3c3ec2a6041aa826090	-
 research/04-coherence-generations/READCOUNT-REFUTE-B.md	READCOUNT-REFUTE-B.md	2026-12-01 10:15	15592	bb70863487f7ab856b8097fb99b9ebdaf7f9661f6486d0e6754ef42311344544	-
-research/03-zero-copy/READER-REDIRECT-1.md	READER-REDIRECT-1.md	2026-12-02 14:06	28612	3b40a93433c786237f8d88922422688e9f6e1bc892d3f4a288da83a10f381d29	personal=1
+research/03-zero-copy/READER-REDIRECT-1.md	READER-REDIRECT-1.md	2026-12-02 14:06	28612	3b40a93433c786237f8d88922422688e9f6e1bc892d3f4a288da83a10f381d29	personal=1; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/READER-REDIRECT-BUILD-1.md	READER-REDIRECT-BUILD-1.md	2026-12-02 14:48	11072	078aaba99f68d7dfc99dcd5d48864ea07eef1e8c67deb15e37134476c0c156e8	-
 research/04-coherence-generations/REFRESH-CAUSE-1.md	REFRESH-CAUSE-1.md	2026-12-03 12:26	30353	f17c9f33060a570d1894f52b5841ebf59900175c107f7605b4132eb2063d6ca7	personal=1
 research/04-coherence-generations/REFRESH-PATH-1.md	REFRESH-PATH-1.md	2026-12-03 08:46	16998	16b472652a9bdc92d7f0202ab589692b86609a6b31818079123017b67685cdad	-
@@ -350,7 +347,7 @@ research/04-coherence-generations/REFRESH-WHO-1.md	REFRESH-WHO-1.md	2026-12-03 1
 research/04-coherence-generations/REFRESH-WHY-1.md	REFRESH-WHY-1.md	2026-12-03 11:38	20454	568c575f3320027d120db454d6cc81d5a6d8eeaf4aa47f26a824619a73210798	personal=1
 research/09-other-notes/REFUTE-S8-A.md	REFUTE-S8-A.md	2026-12-02 02:32	23059	579c233eb61e556e818014a2bd7d91e9f37c25e5c13374603d7cc77445981137	-
 research/09-other-notes/REFUTE-S8-B.md	REFUTE-S8-B.md	2026-12-02 02:27	29396	8148d8a2dcca96b9d7751bd5a7e22c95bedcb48a106de3ad03822e345a7cdfd0	-
-research/09-other-notes/REL-045-EXP-REVIEW.md	REL-045-EXP-REVIEW.md	2026-12-01 10:18	19796	765768472fa3362dc472f54f4ba4cb921226a1b332e72ec9c9b8ae30c2df8184	-
+research/09-other-notes/REL-045-EXP-REVIEW.md	REL-045-EXP-REVIEW.md	2026-12-01 10:18	19796	765768472fa3362dc472f54f4ba4cb921226a1b332e72ec9c9b8ae30c2df8184	public-pass-2026-12-10: kit-path=1
 research/09-other-notes/RELAY-PROGRESS-1.md	RELAY-PROGRESS-1.md	2026-12-01 19:10	3746	3360a6f40d7fb95f14bb8552fe6592cbdcdd0937601c9737e250a50a1741210e	-
 research/09-other-notes/REPLAN-REVIEW-2.md	REPLAN-REVIEW-2.md	2026-12-01 11:45	16884	a5b20ccfc80ef49867e2d9322d58569480fc94a9630f4f40a40095804a5c1a51	-
 research/09-other-notes/REPLAN-REVIEW-3.md	REPLAN-REVIEW-3.md	2026-12-01 16:18	12889	c53f6373414b2cd330859dff95de38a3aecf0a58f0499c9ee29c819e93e98fc9	-
@@ -373,14 +370,14 @@ research/05-leases-sync-lifetime/RINGBOOK-1.md	RINGBOOK-1.md	2026-12-02 11:46	86
 research/05-leases-sync-lifetime/RINGBOOK-REVIEW-1.md	RINGBOOK-REVIEW-1.md	2026-12-02 11:56	20437	c889fc7f6fc9074f647c9a90af0212fc437f00045cb0a0869863d1073396d3cc	-
 research/09-other-notes/ROAD-TEST-KIT-1.md	ROAD-TEST-KIT-1.md	2026-12-02 23:09	8188	65c3e855e3ac0f6c0eaebf38a568c9c1e26169494ece7f2bdd66d51a2dea5f3d	personal=1
 research/08-benchmarks-measurement/RUN-PRIORITY-1.md	RUN-PRIORITY-1.md	2026-12-03 18:48	8383	113c22f4022b34951f68279f8d12c2db0b7b4028b25fa1a60c36ff82973c5980	-
-research/05-leases-sync-lifetime/S2-BUILD-1.md	S2-BUILD-1.md	2026-12-02 06:24	14444	beda40bfb0db15d91d0c0daf635af911ae56ddfdd55d70dc2c3387be96ded30f	-
+research/05-leases-sync-lifetime/S2-BUILD-1.md	S2-BUILD-1.md	2026-12-02 06:24	14444	beda40bfb0db15d91d0c0daf635af911ae56ddfdd55d70dc2c3387be96ded30f	public-pass-2026-12-10: personal=1
 research/05-leases-sync-lifetime/S2-CAPTURE-REFUTE-A.md	S2-CAPTURE-REFUTE-A.md	2026-12-02 09:50	21810	fe8e1b428714a94b8b57b63a4edf1afcbd8bac7423089b4d87c8c77775bda853	-
 research/05-leases-sync-lifetime/S2-CAPTURE-REFUTE-B.md	S2-CAPTURE-REFUTE-B.md	2026-12-02 09:51	23589	c7d7eb2a4343635b9497592e2f179ca0296d09b3fa1f68dee6756b9e71d38590	-
-research/05-leases-sync-lifetime/S2-REVIEW-1.md	S2-REVIEW-1.md	2026-12-02 06:35	24708	fd569fb997f02d54045b821ef4582a08eac5757ee2c7a07f7fca0e328d4fce50	kit-quote=1
-research/05-leases-sync-lifetime/S2B-BUILD-1.md	S2B-BUILD-1.md	2026-12-02 06:57	10428	84862b34e21ef6781bf2dead6ace58507b528da3667e67e45237a7037501b2e9	-
+research/05-leases-sync-lifetime/S2-REVIEW-1.md	S2-REVIEW-1.md	2026-12-02 06:35	24708	fd569fb997f02d54045b821ef4582a08eac5757ee2c7a07f7fca0e328d4fce50	kit-quote=1; public-pass-2026-12-10: personal=3
+research/05-leases-sync-lifetime/S2B-BUILD-1.md	S2B-BUILD-1.md	2026-12-02 06:57	10428	84862b34e21ef6781bf2dead6ace58507b528da3667e67e45237a7037501b2e9	public-pass-2026-12-10: personal=2
 research/05-leases-sync-lifetime/S3-ASK-LOOP-1.md	S3-ASK-LOOP-1.md	2026-12-02 07:14	4320	62dd14bcb2283ef42f1ea5198d802295fb4009683afb7a38e5703db846379a09	-
 research/05-leases-sync-lifetime/S3-BUILD-1.md	S3-BUILD-1.md	2026-12-02 07:54	9064	97966bbaa29d3745e6ccb4dce6709c4dbda3aa190013b3d5fef043638cb047ba	-
-research/05-leases-sync-lifetime/S6-COW-REFUTE-A.md	S6-COW-REFUTE-A.md	2026-12-02 10:37	23092	35e10bf658b3cebb5df543a123400872f54ecaee34789184215c81d2ddd22ce8	personal=1
+research/05-leases-sync-lifetime/S6-COW-REFUTE-A.md	S6-COW-REFUTE-A.md	2026-12-02 10:37	23092	35e10bf658b3cebb5df543a123400872f54ecaee34789184215c81d2ddd22ce8	personal=1; public-pass-2026-12-10: kit-path=1
 research/05-leases-sync-lifetime/S6-COW-REFUTE-B.md	S6-COW-REFUTE-B.md	2026-12-02 10:37	18805	efbc4ea8bbd352bdf4a0f8c15aa5151d9ae815af5e4ac574314991ed7712c38a	-
 research/02-backing-aliasing-allocation/SECTION-HOLDER-2-REFUTE-A.md	SECTION-HOLDER-2-REFUTE-A.md	2026-12-02 05:05	29510	6ee424777841145f124342cd149c7cdd17f656bfdd41f4a84007f9f824968dc3	-
 research/02-backing-aliasing-allocation/SECTION-HOLDER-2-REFUTE-B.md	SECTION-HOLDER-2-REFUTE-B.md	2026-12-02 05:03	29820	8ff6f97d92f739ff63e440d4b67835b3016d6d5dc65dae8510472cc2f45f402b	-
@@ -394,11 +391,10 @@ research/05-leases-sync-lifetime/SETTLE-REFUSE-LESS-1.md	SETTLE-REFUSE-LESS-1.md
 research/05-leases-sync-lifetime/SETTLE-WAIT-DESIGN-1.md	SETTLE-WAIT-DESIGN-1.md	2026-12-02 19:20	13598	3ccdc83495edb26ebec9736a5f8a9efc151abe5a36719220ea3775eee4e2aae9	-
 research/05-leases-sync-lifetime/SETTLE-WAIT-REFUTE-A.md	SETTLE-WAIT-REFUTE-A.md	2026-12-02 19:23	6583	b57af9a008b089bc2cbd6d07f8534fbeea9d41f5a739f9f8c5382c784050e466	-
 research/05-leases-sync-lifetime/SETTLE-WAIT-REFUTE-B.md	SETTLE-WAIT-REFUTE-B.md	2026-12-02 19:22	6521	fd77bb0f0e50b3a957187772d8111261476efbeb3c3a6200af67246144c9eeeb	-
-research/09-other-notes/SKIPCARD-REVIEW-1.md	SKIPCARD-REVIEW-1.md	2026-12-01 12:36	18475	e6c02296a3c8bc8791fd41a71294fbb0ce3eb56edd90dadf092ad83859f7a159	-
-research/09-other-notes/SKIPCARD-REVIEW-2.md	SKIPCARD-REVIEW-2.md	2026-12-01 14:19	17606	95ea6813496acdff9b8267e724eedf7b036e15ef68b7ab580feba26804d19f9c	-
-research/09-other-notes/SKIPCARD-REVIEW-3.md	SKIPCARD-REVIEW-3.md	2026-12-01 15:28	22229	32a8ed65f3b391b4ecb00d185e49d4eb2879b665545ae60368c1abddebe9a798	-
+research/09-other-notes/SKIPCARD-REVIEW-2.md	SKIPCARD-REVIEW-2.md	2026-12-01 14:19	17606	95ea6813496acdff9b8267e724eedf7b036e15ef68b7ab580feba26804d19f9c	public-pass-2026-12-10: banner=1
+research/09-other-notes/SKIPCARD-REVIEW-3.md	SKIPCARD-REVIEW-3.md	2026-12-01 15:28	22229	32a8ed65f3b391b4ecb00d185e49d4eb2879b665545ae60368c1abddebe9a798	public-pass-2026-12-10: banner=1
 research/05-leases-sync-lifetime/SNAPSHOT-AUDIT-1.md	SNAPSHOT-AUDIT-1.md	2026-12-02 19:41	9642	5cf89e1b5073e4dd4b12dd23ca02483f6945430d66dea7dbb217725c414f4553	-
-research/09-other-notes/STAIRCASE-2.md	STAIRCASE-2.md	2026-12-01 06:12	6756	34054539ac9ce1133e9ec85c61bad5b1d65dcb6eb55f8d88a35c4f292ccda184	-
+research/09-other-notes/STAIRCASE-2.md	STAIRCASE-2.md	2026-12-01 06:12	6756	34054539ac9ce1133e9ec85c61bad5b1d65dcb6eb55f8d88a35c4f292ccda184	public-pass-2026-12-10: title-name=1
 research/09-other-notes/START-WINDOW-1.md	START-WINDOW-1.md	2026-12-01 17:42	8362	92d7fe72b62eca354feea4cd094cef29358a363debcfd407b130cbd77694560e	-
 research/09-other-notes/START-WINDOW-BUILD.md	START-WINDOW-BUILD.md	2026-12-01 18:00	8534	b2f432926879edb15624e9003c0292a16f96b6b497e026a854c5ee835c1c4e0b	-
 research/09-other-notes/START-WINDOW-REVIEW-1.md	START-WINDOW-REVIEW-1.md	2026-12-01 18:10	10535	0c6eb4854bef2bb0a7e7cb1400779b9a487334597872c676561d128100161330	-
@@ -428,13 +424,13 @@ research/02-backing-aliasing-allocation/TITLE-RAISE-2-REVIEW.md	TITLE-RAISE-2-RE
 research/02-backing-aliasing-allocation/TITLE-RAISE-2.md	TITLE-RAISE-2.md	2026-12-01 17:51	6327	4c4c0504155beaf66cefa8f89391747c8ce710d9bf43c244ad6bb88f80ae5ae8	-
 research/02-backing-aliasing-allocation/TITLE-RAISE-3-REVIEW.md	TITLE-RAISE-3-REVIEW.md	2026-12-01 18:52	7712	4b18f5c4785d4d5ac92ecfa2a4ac2a9d252e938b84af6ca6f84e46d23a08333b	-
 research/02-backing-aliasing-allocation/TITLE-RAISE-3.md	TITLE-RAISE-3.md	2026-12-01 18:49	6377	9cc71d94ed1aa7ebce9311a632f099ca08d22a678a0f67addd3cd2f639f66a08	-
-research/09-other-notes/TREE-LEADS-1.md	TREE-LEADS-1.md	2026-12-01 22:29	20865	2c1faf9bafa55556c5b4ef0709d6530b1a3b6107a671c1acdaeba2a1986fb6ff	kit-quote=1,personal=1
+research/09-other-notes/TREE-LEADS-1.md	TREE-LEADS-1.md	2026-12-01 22:29	20865	2c1faf9bafa55556c5b4ef0709d6530b1a3b6107a671c1acdaeba2a1986fb6ff	kit-quote=1,personal=1; public-pass-2026-12-10: kit-path=1
 research/09-other-notes/TREE-MECHANISM-1.md	TREE-MECHANISM-1.md	2026-12-01 23:12	22566	bb57cc224557f3a8703396f3a6ac8011c26bfb478766fdff47557e5b58b3df61	-
 research/09-other-notes/TREE-TWOCOPY-1.md	TREE-TWOCOPY-1.md	2026-12-02 00:19	11701	9d1f3c6915e6d53f1349d87010f1f8c3a382c6d2c050c967fcd326d0d13bc16a	-
 research/09-other-notes/TREE-VANISH-1.md	TREE-VANISH-1.md	2026-12-01 17:10	10337	8ef66ef576e280df31c19669fc9733119917358ecef5cfa1b219cb29eefc4a9e	-
 research/09-other-notes/TREE-VANISH-2.md	TREE-VANISH-2.md	2026-12-01 18:10	21018	1cdea60a495cae2c367e79f692ebc95fb99f7e0e09957e360a4cb55252b631a7	-
 research/09-other-notes/TRIM-1-REFUTE-A.md	TRIM-1-REFUTE-A.md	2026-12-02 09:13	15991	9f1fe3d112273ec5826ffbed9963b819c038901b55ae8ca1d7ac0e9d9180fc95	-
-research/09-other-notes/TRIM-1-REFUTE-B.md	TRIM-1-REFUTE-B.md	2026-12-02 09:10	19456	fd4c32cda61fd7c1182f88bda2500f47e037bb49510cef72cd548fbd1b0d0521	-
+research/09-other-notes/TRIM-1-REFUTE-B.md	TRIM-1-REFUTE-B.md	2026-12-02 09:10	19456	fd4c32cda61fd7c1182f88bda2500f47e037bb49510cef72cd548fbd1b0d0521	public-pass-2026-12-10: personal=1
 research/09-other-notes/TWINS-REVIEW-1.md	TWINS-REVIEW-1.md	2026-12-01 16:16	10844	ec8b3817dc54b2dc9c68cb364983e28372d34b7dcfa8fd5552789c0833758a75	kit-quote=1
 research/09-other-notes/UPPORTS.md	UPPORTS.md	2026-11-30 21:38	10520	dec7d5558253169daada9fb681b43848b1e169d60c7e31430bb7e016e320e8fc	-
 research/09-other-notes/UPSTREAM-SWEEP-A.md	UPSTREAM-SWEEP-A.md	2026-12-01 11:23	9752	c072c8b457e48aeb51d7401b9dc6d1c91ebb7aa6f2fe5c71e9154df6a1110137	-
@@ -447,15 +443,15 @@ research/03-zero-copy/WCBAR-1.md	WCBAR-1.md	2026-12-01 16:16	14326	42b3d8eac7be5
 research/03-zero-copy/WCNB-CONTRACT.md	WCNB-CONTRACT.md	2026-12-01 06:24	56957	78cc646462d744510691e9823800de37185a2d51728d69624fc9d541427a79ca	-
 research/03-zero-copy/WCNB-R4S-2.md	WCNB-R4S-2.md	2026-12-01 06:39	41378	0a81e5a3c4a8a75de7e2007ed2f41c2f64acf1ec256e435b920330493addef13	-
 research/03-zero-copy/WCNB-R4S-3-REFUTE.md	WCNB-R4S-3-REFUTE.md	2026-12-01 10:23	14216	22847ecefab707380782d2f91885138e141df2ca1c5413dc2f5f2be3106e074b	-
-research/03-zero-copy/WCNB-R4S-3.md	WCNB-R4S-3.md	2026-12-01 10:14	41680	bc09b52daa28f943d9f9ab3b0792415c3b395e645c6823cf209abf6dacfa41b7	-
+research/03-zero-copy/WCNB-R4S-3.md	WCNB-R4S-3.md	2026-12-01 10:14	41680	bc09b52daa28f943d9f9ab3b0792415c3b395e645c6823cf209abf6dacfa41b7	public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/WCNB-REFUTE-2.md	WCNB-REFUTE-2.md	2026-12-01 06:20	9372	db8799f2e6bae3edcdd966cf2af463ae87e29201b8f1bbe4929348fe05b21fc0	-
 research/03-zero-copy/WCNB-REFUTE-3.md	WCNB-REFUTE-3.md	2026-12-01 06:57	18225	fdc32b81393a9b8fa46fcb5b0bc0b96eedbf57c15182a917d0941269c6f9d974	-
 research/03-zero-copy/WCNB-REVIEW-1.md	WCNB-REVIEW-1.md	2026-12-01 06:31	8495	a5097d0b9e89748e38e934326884bdf20f242090030b796e90077a81927e0489	-
 research/05-leases-sync-lifetime/WHITE-FLASH-PATHS.md	WHITE-FLASH-PATHS.md	2026-11-30 21:20	22869	010ea2a8ea7abff691ffe59e59cfa43e275ff73eced051edc07d8dc6912ee3d6	-
-history/board/WORKBOARD.md	WORKBOARD.md	2026-12-03 22:20	2133711	4b5dd708ba30b26e4b270025062e1a3bdc947883ebd2ce6d8cd1b4163449ceec	kit-path=1,secret=3,personal=15
+history/board/WORKBOARD.md	WORKBOARD.md	2026-12-03 22:20	2133711	4b5dd708ba30b26e4b270025062e1a3bdc947883ebd2ce6d8cd1b4163449ceec	kit-path=1,secret=3,personal=15; public-pass-2026-12-10: kit-path=5 personal=26 withheld-line=12
 research/05-leases-sync-lifetime/WRITE-PREVENTION-ROUTES-1.md	WRITE-PREVENTION-ROUTES-1.md	2026-12-03 04:04	12520	a6fbbf302a00ce5de5f498c3c501a68ca9762ec60c12552985cd030719cad83c	-
 research/04-coherence-generations/WRITER-HOOKS-1.md	WRITER-HOOKS-1.md	2026-12-03 14:49	13584	ddc8ca5b00fe983478543011a44cf87b8a1c869897f292fa96b99ae77b5b63e9	personal=1
-research/04-coherence-generations/WRITER-HOOKS-DESIGN-2.md	WRITER-HOOKS-DESIGN-2.md	2026-12-03 16:42	43002	65aaade7e3b0e925fd5533217b00a2bc519f0f01cb7c8381477df93c15a14e12	-
+research/04-coherence-generations/WRITER-HOOKS-DESIGN-2.md	WRITER-HOOKS-DESIGN-2.md	2026-12-03 16:42	43002	65aaade7e3b0e925fd5533217b00a2bc519f0f01cb7c8381477df93c15a14e12	public-pass-2026-12-10: kit-path=1
 research/09-other-notes/XCL-AUDIT-1.md	XCL-AUDIT-1.md	2026-12-03 01:52	56215	3bc96e9a11ef0f8ad53c6ca653f346424b1efb5c9c168656e043986c383f8685	-
 research/09-other-notes/ZC-PORTS-1.md	ZC-PORTS-1.md	2026-12-03 05:32	16024	3951a7d3cc78002f84627bb9ea30ae29d03803aaebe093ec579b1f848f15c95c	-
 research/03-zero-copy/ZEROCOPY-ADAPTIVE-1.md	ZEROCOPY-ADAPTIVE-1.md	2026-12-02 09:37	3916	1dc56324e78026794a1c1e1401e95adc63e3a4ab76909e4b17db8c7a237651c9	-
@@ -465,22 +461,22 @@ research/03-zero-copy/ZEROCOPY-COZ-1.md	ZEROCOPY-COZ-1.md	2026-12-02 10:33	2563	
 research/05-leases-sync-lifetime/ZEROCOPY-EPOCH-1.md	ZEROCOPY-EPOCH-1.md	2026-12-02 11:05	11009	69b75c47a368afcc5922bf25901776828f8727d4622624a8faf1e7ae22f71e38	-
 research/01-virtual-unified-memory/ZEROCOPY-GAP.md	ZEROCOPY-GAP.md	2026-11-30 23:21	43778	cfc487aac67acd80355f5a759cf86c528d903aa81e55bc2e30e179cdae5803da	personal=2
 research/03-zero-copy/ZEROCOPY-GATE.md	ZEROCOPY-GATE.md	2026-11-30 22:11	14886	a8b2ba50085976ac8c3a1cc42cef678a3fcddcc097d166b48dbd93c50e7ffd24	-
-research/03-zero-copy/ZEROCOPY-HACKS-1.md	ZEROCOPY-HACKS-1.md	2026-12-01 10:14	27351	5db0b39d56ddacb6249b3662f39a769c803c723e3e91b12e08b8f1ed8eb47ee6	-
-research/01-virtual-unified-memory/ZEROCOPY-IDEAS.md	ZEROCOPY-IDEAS.md	2026-12-01 00:57	23832	43827fbe6678bad0b847a6b3cc8bc5a8815924a4024c91626b7c7e0cf25de0aa	kit-path=9
-research/03-zero-copy/ZEROCOPY-KIT-MINE-2.md	ZEROCOPY-KIT-MINE-2.md	2026-12-01 01:56	41724	e821b92b062a04d8942db2003ed1e3587096a18ee33b34acce9befc355b35201	kit-quote=1,kit-path=73,personal=1
+research/03-zero-copy/ZEROCOPY-HACKS-1.md	ZEROCOPY-HACKS-1.md	2026-12-01 10:14	27351	5db0b39d56ddacb6249b3662f39a769c803c723e3e91b12e08b8f1ed8eb47ee6	public-pass-2026-12-10: withheld-line=1
+research/01-virtual-unified-memory/ZEROCOPY-IDEAS.md	ZEROCOPY-IDEAS.md	2026-12-01 00:57	23832	43827fbe6678bad0b847a6b3cc8bc5a8815924a4024c91626b7c7e0cf25de0aa	kit-path=9; public-pass-2026-12-10: banner=1
+research/03-zero-copy/ZEROCOPY-KIT-MINE-2.md	ZEROCOPY-KIT-MINE-2.md	2026-12-01 01:56	41724	e821b92b062a04d8942db2003ed1e3587096a18ee33b34acce9befc355b35201	kit-quote=1,kit-path=73,personal=1; public-pass-2026-12-10: banner=1 kit-path=1 personal=1
 research/03-zero-copy/ZEROCOPY-KIT-MINE.md	ZEROCOPY-KIT-MINE.md	2026-12-01 00:37	40765	7783eafa3e27fd8e3c5c3c4e06a59e8c6b509d844e6f6ac56d71c97191556c2b	kit-text=3,kit-path=63
-research/03-zero-copy/ZEROCOPY-L0-PERRUN-1-REFUTE-A.md	ZEROCOPY-L0-PERRUN-1-REFUTE-A.md	2026-12-02 05:47	23832	2ab29307637a7e26d01fa7520b871408de8aa78ce1ec364a7d2d3263450ae766	kit-quote=1,kit-path=3
-research/03-zero-copy/ZEROCOPY-L0-PERRUN-1-REFUTE-B.md	ZEROCOPY-L0-PERRUN-1-REFUTE-B.md	2026-12-02 05:46	18679	0df674ddce0fc80864235567cd32fefa747f1da0b5ed182f9e955d581b21ded2	-
-research/03-zero-copy/ZEROCOPY-L0-PERRUN-1.md	ZEROCOPY-L0-PERRUN-1.md	2026-12-02 06:36	32475	242bd7ad93a4ce9c1af7efbc3f2680b8a1c70d24220c0b86ec7264144372ea33	kit-path=2
+research/03-zero-copy/ZEROCOPY-L0-PERRUN-1-REFUTE-A.md	ZEROCOPY-L0-PERRUN-1-REFUTE-A.md	2026-12-02 05:47	23832	2ab29307637a7e26d01fa7520b871408de8aa78ce1ec364a7d2d3263450ae766	kit-quote=1,kit-path=3; public-pass-2026-12-10: kit-path=1 personal=1
+research/03-zero-copy/ZEROCOPY-L0-PERRUN-1-REFUTE-B.md	ZEROCOPY-L0-PERRUN-1-REFUTE-B.md	2026-12-02 05:46	18679	0df674ddce0fc80864235567cd32fefa747f1da0b5ed182f9e955d581b21ded2	public-pass-2026-12-10: personal=4
+research/03-zero-copy/ZEROCOPY-L0-PERRUN-1.md	ZEROCOPY-L0-PERRUN-1.md	2026-12-02 06:36	32475	242bd7ad93a4ce9c1af7efbc3f2680b8a1c70d24220c0b86ec7264144372ea33	kit-path=2; public-pass-2026-12-10: personal=13
 research/01-virtual-unified-memory/ZEROCOPY-MASTER-PLAN-1.md	ZEROCOPY-MASTER-PLAN-1.md	2026-12-03 00:10	11613	df1b6102b677093244477a24f89d4ad412637e6b5982a8ffecfcd3a34bf5af7b	-
 research/01-virtual-unified-memory/ZEROCOPY-NEXT.md	ZEROCOPY-NEXT.md	2026-11-30 21:59	49194	24acf586d36cd2111f653a5ed5f076ad8b06281c3ec99d8a7bd8a677f9dce371	kit-path=18
 research/01-virtual-unified-memory/ZEROCOPY-OUTLINE.md	ZEROCOPY-OUTLINE.md	2026-11-30 13:06	6451	e1812e4f75af2cba68cefab561f3f0888ee193f7298cb7dbe850732b526ac13e	-
 research/01-virtual-unified-memory/ZEROCOPY-OWNERSHIP-ROADMAP.md	ZEROCOPY-OWNERSHIP-ROADMAP.md	2026-12-02 07:34	6418	ac95f7e9aab86cf72258bb3122fe26b9adf45b7f0b5a357c7c146f6d6ae3db4b	-
-research/01-virtual-unified-memory/ZEROCOPY-PB-CONTRACT.md	ZEROCOPY-PB-CONTRACT.md	2026-12-02 07:34	11295	665e1e7b07f5334b11797955c78c178694b788f6d4f6731342a157899d1545dc	-
+research/01-virtual-unified-memory/ZEROCOPY-PB-CONTRACT.md	ZEROCOPY-PB-CONTRACT.md	2026-12-02 07:34	11295	665e1e7b07f5334b11797955c78c178694b788f6d4f6731342a157899d1545dc	public-pass-2026-12-10: personal=1
 research/03-zero-copy/ZEROCOPY-POMXARK.md	ZEROCOPY-POMXARK.md	2026-11-30 20:36	12939	86add1d5c9aae0c6f93e72cc61fa2cc5245c9ac00e02cb03ed37b875a4ed1e97	-
-research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE-CARD.md	ZEROCOPY-PRIVATE-CARD.md	2026-12-01 02:18	27262	42bbc1e5fcdaf06b2029b0616b3557ed08857a4aaa94eef9033ebf1afe2d0c1e	-
-research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE-WIRING.md	ZEROCOPY-PRIVATE-WIRING.md	2026-12-01 05:41	185130	6674b3e490fe223d6595c7a1030b18672d16c159ac9aaa42fe44ed483cd87e6d	kit-quote=1,kit-path=3
-research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE.md	ZEROCOPY-PRIVATE.md	2026-12-01 00:13	50620	c1a67d431ff6bc42f2b8ba53177eeb3acf2cdb4c6aede5f6a70f9cbc09be2521	personal=1
+research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE-CARD.md	ZEROCOPY-PRIVATE-CARD.md	2026-12-01 02:18	27262	42bbc1e5fcdaf06b2029b0616b3557ed08857a4aaa94eef9033ebf1afe2d0c1e	public-pass-2026-12-10: banner=1
+research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE-WIRING.md	ZEROCOPY-PRIVATE-WIRING.md	2026-12-01 05:41	185130	6674b3e490fe223d6595c7a1030b18672d16c159ac9aaa42fe44ed483cd87e6d	kit-quote=1,kit-path=3; public-pass-2026-12-10: banner=1 withheld-line=2
+research/02-backing-aliasing-allocation/ZEROCOPY-PRIVATE.md	ZEROCOPY-PRIVATE.md	2026-12-01 00:13	50620	c1a67d431ff6bc42f2b8ba53177eeb3acf2cdb4c6aede5f6a70f9cbc09be2521	personal=1; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/ZEROCOPY-R4-CONTRACT.md	ZEROCOPY-R4-CONTRACT.md	2026-12-01 05:15	39248	a61407bdce93ecd454deaf2c9194f7af84e43a9fd624c8219282a7bf4aa062d8	kit-path=22,kit-heading=20
 research/03-zero-copy/ZEROCOPY-RUNG-2.md	ZEROCOPY-RUNG-2.md	2026-12-02 02:04	9401	6e42c843859d2c3ce29ae223136b303f66a2c6047143cf7ace5953403492ccbf	-
 research/03-zero-copy/ZEROCOPY-RUNG.md	ZEROCOPY-RUNG.md	2026-12-02 01:19	8732	d218ba16db0b8b85a24cea08dfa5e990e19736c0029e424380be6a90ffdc607e	-
@@ -491,11 +487,11 @@ research/03-zero-copy/ZEROCOPY-S5-REFUTE-COST.md	ZEROCOPY-S5-REFUTE-COST.md	2026
 research/03-zero-copy/ZEROCOPY-S5-VERDICT.md	ZEROCOPY-S5-VERDICT.md	2026-12-01 23:53	2832	9167356e59a7761853e638e3d04ba1b442c402c7edefa9683b8d1281c11d4f8d	-
 research/05-leases-sync-lifetime/ZEROCOPY-S6-COW-1.md	ZEROCOPY-S6-COW-1.md	2026-12-02 11:05	3695	04b3a6208856dbad50a6a9ed0dafa3673cf3bed033fc657e494545e6058c0872	-
 research/03-zero-copy/ZEROCOPY-S8-GATE-DESIGN.md	ZEROCOPY-S8-GATE-DESIGN.md	2026-12-02 02:20	26192	2f226cdafb026c8a283784f862953c5263095ae8a0039d87a753b3de8195e52a	-
-research/02-backing-aliasing-allocation/ZEROCOPY-SECTION-HOLDER-2.md	ZEROCOPY-SECTION-HOLDER-2.md	2026-12-02 04:54	79527	2e81c96da3605bda8c300536a877de93ee2139fd8fee092dccbe5cca0decb765	personal=1
+research/02-backing-aliasing-allocation/ZEROCOPY-SECTION-HOLDER-2.md	ZEROCOPY-SECTION-HOLDER-2.md	2026-12-02 04:54	79527	2e81c96da3605bda8c300536a877de93ee2139fd8fee092dccbe5cca0decb765	personal=1; public-pass-2026-12-10: kit-path=1 personal=1
 research/02-backing-aliasing-allocation/ZEROCOPY-SECTION-HOLDER.md	ZEROCOPY-SECTION-HOLDER.md	2026-12-01 03:24	56256	94cee799bdeabd9412a2aaa552c060f5608cd973673b6738cf1c1208914a752a	-
 research/03-zero-copy/ZEROCOPY-STATUS.md	ZEROCOPY-STATUS.md	2026-11-30 19:51	8815	fca82174b8471664628b34935da882dbe274df385666ed2eb3f421fcdf1d9c5d	-
 research/03-zero-copy/ZEROCOPY-TRIM-1.md	ZEROCOPY-TRIM-1.md	2026-12-02 09:14	5794	c914bd7daf33381cdc379ec55f81466e24f7a27e20fcbf39ee0413838b981284	-
-research/03-zero-copy/ZEROCOPY-UPLOAD.md	ZEROCOPY-UPLOAD.md	2026-12-01 00:13	57507	2bba1f4ce3534cf873ed488d69b7e2579a2017c4de1f3e2c6f8075bb15cbb4bf	kit-text=2,kit-quote=2,kit-path=10,personal=1
+research/03-zero-copy/ZEROCOPY-UPLOAD.md	ZEROCOPY-UPLOAD.md	2026-12-01 00:13	57507	2bba1f4ce3534cf873ed488d69b7e2579a2017c4de1f3e2c6f8075bb15cbb4bf	kit-text=2,kit-quote=2,kit-path=10,personal=1; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/ZEROCOPY-W4A-1.md	ZEROCOPY-W4A-1.md	2026-12-01 16:28	25462	76766027e5c3b0a35b6bead7cfe912ed280dadf33c3060848bf3944984d0ffc7	-
 research/03-zero-copy/ZEROCOPY-W4A-2-REFUTE.md	ZEROCOPY-W4A-2-REFUTE.md	2026-12-01 16:52	13467	42693be4715ace3952b0b18c3778f51102b8a89a7de0a69fce827cb898a057b6	kit-quote=1
 research/03-zero-copy/ZEROCOPY-W4A-2.md	ZEROCOPY-W4A-2.md	2026-12-01 16:46	28847	2ba8d0663540dc99b41183084299d1c5d3bb08cce8185992432af8a28880df39	-
@@ -509,7 +505,7 @@ research/03-zero-copy/ZEROCOPY-W4A-S4-REVIEW.md	ZEROCOPY-W4A-S4-REVIEW.md	2026-1
 research/03-zero-copy/ZEROCOPY-W4A-S4.md	ZEROCOPY-W4A-S4.md	2026-12-01 22:36	23945	be3f2e6d5c510195a9ba3e18bacce25f3fa08f4219795bfafc8aacf09486a5b9	-
 research/03-zero-copy/ZEROCOPY-WC.md	ZEROCOPY-WC.md	2026-12-01 01:43	33988	8674ff59c77fe9feb4c96c3054c2800131b638558097568c241c1b5d19b08ab2	kit-text=1,kit-quote=1,kit-path=4,email=3,personal=1
 research/01-virtual-unified-memory/ZEROCOPY-XGDK-PATH.md	ZEROCOPY-XGDK-PATH.md	2026-12-01 23:18	32246	c2dd9f4d8e3545ade09dbe53ff9ba38b571d5b344578e57b2395a8b266ec545e	kit-text=1,kit-path=17,kit-heading=16
-research/03-zero-copy/ZEROCOPY-Z1-STORES.md	ZEROCOPY-Z1-STORES.md	2026-12-01 00:41	216423	1c917cb396622a019c7f095bd4e2ce2493453626a5f218bb2a80556a010a5b95	kit-quote=6,kit-path=37,personal=2
+research/03-zero-copy/ZEROCOPY-Z1-STORES.md	ZEROCOPY-Z1-STORES.md	2026-12-01 00:41	216423	1c917cb396622a019c7f095bd4e2ce2493453626a5f218bb2a80556a010a5b95	kit-quote=6,kit-path=37,personal=2; public-pass-2026-12-10: kit-path=1
 research/03-zero-copy/issue-413-comment.md	issue-413-comment.md	2026-12-02 18:32	1477	abcc0056007b91ef5119446937e8b5387fb9d3b1f40211d685ef62831141d534	-
 research/03-zero-copy/issue-413-findings.md	issue-413-findings.md	2026-12-02 07:53	3539	c3bb0a5b1f69f87e1213fbba0c8136e9f8173b3d1ff082a2117962dfb39501fa	-
 research/03-zero-copy/issue-413-update2.md	issue-413-update2.md	2026-12-02 10:19	2612	2a6a989e5748a9f29026a60784746574181dc7d95282613c4034e0bc33ee9e6a	-
@@ -533,13 +529,13 @@ history/archive-2026-11-30/HANDOFF-10.md	archive/2026-11-30-root/HANDOFF-10.md	2
 history/archive-2026-11-30/HANDOFF-11.md	archive/2026-11-30-root/HANDOFF-11.md	2026-11-29 13:25	3348	b43d0378a98cb2f3033a0fd467d46736d0d97e91bd1f2490f381d4377f923e9f	-
 history/archive-2026-11-30/HANDOFF-12.md	archive/2026-11-30-root/HANDOFF-12.md	2026-11-29 14:57	5342	38939d25a665677721749e66d0a2e5f08c940dc6fec8e4124e451098910cc12f	-
 history/archive-2026-11-30/HANDOFF-13.md	archive/2026-11-30-root/HANDOFF-13.md	2026-11-29 15:26	8404	ef99f8876aea2638f1834d39f0fd79a1c49c89ea63527fa3ab4d3857a500f8e9	-
-history/archive-2026-11-30/HANDOFF-14.md	archive/2026-11-30-root/HANDOFF-14.md	2026-11-29 16:16	15213	abe4fe78f43d0b7873762a441dd856a795dd2f832f577162ee2e7922e3fe8970	personal=1
+history/archive-2026-11-30/HANDOFF-14.md	archive/2026-11-30-root/HANDOFF-14.md	2026-11-29 16:16	15213	abe4fe78f43d0b7873762a441dd856a795dd2f832f577162ee2e7922e3fe8970	personal=1; public-pass-2026-12-10: kit-path=3
 history/archive-2026-11-30/HANDOFF-15.md	archive/2026-11-30-root/HANDOFF-15.md	2026-11-29 17:07	7857	232fa42eff748683727e281fe286187485f95a0d10112c960a384ffd5f8d848b	-
-history/archive-2026-11-30/HANDOFF-16.md	archive/2026-11-30-root/HANDOFF-16.md	2026-11-29 21:17	13743	837797f4a669fda374f766b51fd47ea83fb6a734932e174b478e14b97bdde295	personal=1
+history/archive-2026-11-30/HANDOFF-16.md	archive/2026-11-30-root/HANDOFF-16.md	2026-11-29 21:17	13743	837797f4a669fda374f766b51fd47ea83fb6a734932e174b478e14b97bdde295	personal=1; public-pass-2026-12-10: kit-path=1
 history/archive-2026-11-30/HANDOFF-9.md	archive/2026-11-30-root/HANDOFF-9.md	2026-11-29 02:34	12832	17298d68df29ffb9bb2f63586471f37e91b45eca884827a1d7857cd847225f29	email=1,personal=1
-history/archive-2026-11-30/HANDOFF-FR.md	archive/2026-11-30-root/HANDOFF-FR.md	2026-11-29 21:28	12804	6359fb6b70154221617e2ce9da657b4f83196b03c751f994dd86463c210a9050	personal=1
+history/archive-2026-11-30/HANDOFF-FR.md	archive/2026-11-30-root/HANDOFF-FR.md	2026-11-29 21:28	12804	6359fb6b70154221617e2ce9da657b4f83196b03c751f994dd86463c210a9050	personal=1; public-pass-2026-12-10: kit-path=2
 history/archive-2026-11-30/HANDOFF-GUARDLOCK.md	archive/2026-11-30-root/HANDOFF-GUARDLOCK.md	2026-11-29 21:17	10835	2ae8f9de344b092a0b88b61173d2c1d5e837507b164eb0b109c6cc34e0f7c2ff	-
-history/archive-2026-11-30/HANDOFF-MAX.md	archive/2026-11-30-root/HANDOFF-MAX.md	2026-11-29 22:31	12532	a118d5152250fbf1652a1e46b63d64743262d23d78004fffee7d07587212110f	email=1,personal=2
+history/archive-2026-11-30/HANDOFF-MAX.md	archive/2026-11-30-root/HANDOFF-MAX.md	2026-11-29 22:31	12532	a118d5152250fbf1652a1e46b63d64743262d23d78004fffee7d07587212110f	email=1,personal=2; public-pass-2026-12-10: kit-path=2 personal=1
 history/archive-2026-11-30/HANDOFF-coolfox-2.md	archive/2026-11-30-root/HANDOFF-coolfox-2.md	2026-11-26 17:27	6642	97676663b3ea80565c41a747f89ea6abb0505f55280d8bc7c40c7f098f395d50	personal=2
 history/archive-2026-11-30/HANDOFF-coolfox-3.md	archive/2026-11-30-root/HANDOFF-coolfox-3.md	2026-11-26 22:36	11679	fedb0f8eda04fca21ea3601452ec30e6af9e6e7679b594b7db754527d776511c	personal=1
 history/archive-2026-11-30/HANDOFF-coolfox-4.md	archive/2026-11-30-root/HANDOFF-coolfox-4.md	2026-11-26 23:47	5477	ff0491f03144d51e3dbe532f9717e302f842c86ed49eeeae952d632e7965f2c8	personal=1
@@ -723,13 +719,13 @@ evidence/card-tests/MAX-WAVE1-logs/sw_parts.txt	MAX-WAVE1-logs/sw_parts.txt	2026
 evidence/card-tests/MAX-WAVE1-logs/sw_titlewins.txt	MAX-WAVE1-logs/sw_titlewins.txt	2026-11-30 15:49	1249	146b1f81a790e739d95e1818692e54b521af69f177e8648b1cd93aac70161743	-
 evidence/card-tests/MAX-WAVE1-logs/sw_zerocopy.txt	MAX-WAVE1-logs/sw_zerocopy.txt	2026-11-30 15:49	2531	810ff5bf4b1effe6371b7c4d54543a22000dd9af51123163ce40431d07119927	-
 gpl/patches/MAX-WAVE1-masked-scratch.rs	MAX-WAVE1-masked-scratch.rs	2026-11-30 16:03	32665	a82e2b02ebae5d63694186eeb8072ffb9bada2d0e12ab77b72856f6fdddc94a0	-
-evidence/ledger/verdicts.jsonl	ledger/verdicts.jsonl	2026-12-03 03:28	246051	92eb6f3ce1904a237014d11c8ac256d90c6f16268ab302e1d0f54b3702ad3b84	personal=2
+evidence/ledger/verdicts.jsonl	ledger/verdicts.jsonl	2026-12-03 03:28	246051	92eb6f3ce1904a237014d11c8ac256d90c6f16268ab302e1d0f54b3702ad3b84	personal=2; public-pass-2026-12-10: kit-path=1 personal=2
 evidence/ledger/builds.jsonl	ledger/builds.jsonl	2026-11-30 15:10	80962	ef5ac5509f64488d8a884c2b98e48ca8eb0e8ae60209d9013e0b05d441bfcdb9	personal=141
 evidence/ledger/BASELINE.toml	ledger/BASELINE.toml	2026-11-30 15:11	2544	9303c06ea414329bcdf5c7242676e55afd1cb088ff715e8e09def0168626fa6d	-
-evidence/recipes/exp-countlaunch-shop.json	tools-ab/exp-countlaunch-shop.json	2026-12-02 16:58	6718	6c24872376127e068d7a55cdca5801426a752ae4355a52c784ffd04cf4f295e9	personal=3
-evidence/recipes/exp-substrate-off-shop.json	tools-ab/exp-substrate-off-shop.json	2026-12-02 05:46	2308	1cd1afc79217cb6d0140ee3d27c6efa5cc1c02a8a11c5a3aeca5b7f961a55061	personal=3
-evidence/recipes/exp-substrate-on-shop.json	tools-ab/exp-substrate-on-shop.json	2026-12-02 05:46	2425	1680a9984d1a65053d0796de8ced914abb7abd203574ed067032d6941647ec0c	personal=3
-evidence/recipes/exp-substrate-ringcount-shop.json	tools-ab/exp-substrate-ringcount-shop.json	2026-12-02 08:49	3609	89fc1e8ded55d4749d02d8af266dd2f49f15fec591c19ea22229968e59567015	personal=3
+evidence/recipes/exp-countlaunch-shop.json	tools-ab/exp-countlaunch-shop.json	2026-12-02 16:58	6718	6c24872376127e068d7a55cdca5801426a752ae4355a52c784ffd04cf4f295e9	personal=3; public-pass-2026-12-10: personal=1
+evidence/recipes/exp-substrate-off-shop.json	tools-ab/exp-substrate-off-shop.json	2026-12-02 05:46	2308	1cd1afc79217cb6d0140ee3d27c6efa5cc1c02a8a11c5a3aeca5b7f961a55061	personal=3; public-pass-2026-12-10: personal=1
+evidence/recipes/exp-substrate-on-shop.json	tools-ab/exp-substrate-on-shop.json	2026-12-02 05:46	2425	1680a9984d1a65053d0796de8ced914abb7abd203574ed067032d6941647ec0c	personal=3; public-pass-2026-12-10: personal=2
+evidence/recipes/exp-substrate-ringcount-shop.json	tools-ab/exp-substrate-ringcount-shop.json	2026-12-02 08:49	3609	89fc1e8ded55d4749d02d8af266dd2f49f15fec591c19ea22229968e59567015	personal=3; public-pass-2026-12-10: personal=1
 evidence/recipes/s5-timing-0b51433a7.json	tools/bench/recipes/s5-timing-0b51433a7.json	2026-12-03 18:46	8489	77b8e7a3902f8059084f5f8748466b8cd16c1e9c9bceb3dd82bfdc3412f767c1	-
 evidence/recipes/s5b-bar-0b51433a7.json	tools/bench/recipes/s5b-bar-0b51433a7.json	2026-12-03 19:05	7086	9ab9348e11ae91af88ad2f4c429d2bf3369fac1ffc649496c314e2cfb5f0fac0	-
 evidence/recipes/s5c-arch1-6ca32e5f4.json	tools/bench/recipes/s5c-arch1-6ca32e5f4.json	2026-12-03 22:16	5471	fe55ffbaa889f278fcc0c41a653664289aaaef5c80621334539c5a2627a87245	-
@@ -751,36 +747,379 @@ evidence/runs/20261203-214922.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bv
 evidence/runs/20261203-221000.txt	excerpt of rel045-dev2-check/cause-s5-arch2/bvh-runs/20261203-221000-mangrove-series-s-play/victory.log	2026-12-03 22:12	5659	a0040ab142546bf1f05cd1570dbbfdc434f2cd389341d3b26996fd6cf96c015b	personal=1
 evidence/runs/20261203-221247.txt	excerpt of rel045-dev2-check/cause-s5-arch2/bvh-runs/20261203-221247-mangrove-series-s-play/victory.log	2026-12-03 22:15	5160	0900b80a1559e73074d63a406e4a2645fd0c52cceec65fc820c125990cdf0d02	personal=1
 evidence/runs/20261203-221730.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261203-221730-mangrove-series-s-play/victory.log	2026-12-03 22:19	11164	4fad0ded97af25e2f886e84e7ad9c3787adaeb5155253dcf2453de4ed3d89469	personal=2
-refs/BRANCHES.tsv	git for-each-ref (names, SHAs, dates, authors, subjects)	2026-12-04 04:20	74017	9526cb999eaded994b8fb3654240c47d1d698b86a4107ecd5b1765ca108786f3	email=1
-research/07-arch-experiments/ARCH1-B1-1.md	ARCH1-B1-1.md	2026-12-03 22:58	11656	2cc00e8dae83023e8949213855baa48282241a28c5a42d190cdff45cef0cc693	-
-research/07-arch-experiments/ARCH1-B1-LEASE-1.md	ARCH1-B1-LEASE-1.md	2026-12-03 23:56	7509	5b748694dc3d9cf8cd0a8e0549262ea6af989605dc77009b24caaccec235e125	-
-research/07-arch-experiments/ARCH1-LEASEFIX-1.md	ARCH1-LEASEFIX-1.md	2026-12-04 01:10	10636	087ff5842a30056f42cfafe733b3fe07b733cdbb91a08fdbe8619962eb04f5a8	-
+refs/BRANCHES.tsv	git for-each-ref (names, SHAs, dates, authors, subjects)	2026-12-04 04:20	74017	9526cb999eaded994b8fb3654240c47d1d698b86a4107ecd5b1765ca108786f3	email=1; public-pass-2026-12-10: personal=9
+research/07-arch-experiments/ARCH1-B1-1.md	ARCH1-B1-1.md	2026-12-03 22:58	11656	2cc00e8dae83023e8949213855baa48282241a28c5a42d190cdff45cef0cc693	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH1-B1-LEASE-1.md	ARCH1-B1-LEASE-1.md	2026-12-03 23:56	7509	5b748694dc3d9cf8cd0a8e0549262ea6af989605dc77009b24caaccec235e125	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH1-LEASEFIX-1.md	ARCH1-LEASEFIX-1.md	2026-12-04 01:10	10636	087ff5842a30056f42cfafe733b3fe07b733cdbb91a08fdbe8619962eb04f5a8	public-pass-2026-12-10: banner=1
 research/07-arch-experiments/ARCH1-LEASE-LOOKUP-REVIEW.md	ARCH1-LEASE-LOOKUP-REVIEW.md	2026-12-04 02:25	9458	e23348ea6111fb872e77afaa9e39dc1e7b49434cfd0839e2c00d183efb800a7d	-
-research/07-arch-experiments/CODEX-B1-LEASE-1.md	CODEX-B1-LEASE-1.md	2026-12-04 02:54	2716	37adeb2e062444304a32fe90f443b6ca587e051e1ce030ca6fc1c4d0a5ea4dc1	-
-research/07-arch-experiments/CODEX-B1-REV-1.md	CODEX-B1-REV-1.md	2026-12-04 03:35	3978	e038bca1331a5c60dfc67c7afb2ae3a07bcaa4e1fe6f402e01545d0fff199223	-
-research/07-arch-experiments/ARCH2-VERSION-FASTPATH-1.md	ARCH2-VERSION-FASTPATH-1.md	2026-12-04 02:25	5525	d8108b5f2d112cb0df36d442465909aa6d0a5b1ebb5eacde1ba79a372146a10e	-
-research/07-arch-experiments/ARCH2-VERFAST-REVIEW.md	ARCH2-VERFAST-REVIEW.md	2026-12-04 02:16	11310	28f14c96feb75dba49b6fc403eda7d7f54bfa5fcee20170b5cf1598603618272	-
-research/07-arch-experiments/CODEX-VERFAST-1.md	CODEX-VERFAST-1.md	2026-12-04 02:53	2268	15756ae2f5c5afa061812f4de29cb318c16db74e4e252ae9d544928fba0877fe	-
+research/07-arch-experiments/CODEX-B1-LEASE-1.md	CODEX-B1-LEASE-1.md	2026-12-04 02:54	2716	37adeb2e062444304a32fe90f443b6ca587e051e1ce030ca6fc1c4d0a5ea4dc1	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/CODEX-B1-REV-1.md	CODEX-B1-REV-1.md	2026-12-04 03:35	3978	e038bca1331a5c60dfc67c7afb2ae3a07bcaa4e1fe6f402e01545d0fff199223	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH2-VERSION-FASTPATH-1.md	ARCH2-VERSION-FASTPATH-1.md	2026-12-04 02:25	5525	d8108b5f2d112cb0df36d442465909aa6d0a5b1ebb5eacde1ba79a372146a10e	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH2-VERFAST-REVIEW.md	ARCH2-VERFAST-REVIEW.md	2026-12-04 02:16	11310	28f14c96feb75dba49b6fc403eda7d7f54bfa5fcee20170b5cf1598603618272	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/CODEX-VERFAST-1.md	CODEX-VERFAST-1.md	2026-12-04 02:53	2268	15756ae2f5c5afa061812f4de29cb318c16db74e4e252ae9d544928fba0877fe	public-pass-2026-12-10: banner=1
 evidence/runs/20261203-225957.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261203-225957-mangrove-series-s-play/victory.log	2026-12-04 04:16	6866	ef9cb74206a960d1dfe987024fa05aaf141db8e4e865cf63626f3addf8a4ae5c	personal=10
 evidence/runs/20261204-003459.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-003459-mangrove-series-s-play/victory.log	2026-12-04 04:16	8860	f0f935470baf56a4a0629b395c0fb3fd6385747edf9f21ce330e3995b084625e	personal=10
 evidence/runs/20261204-003716.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-003716-mangrove-series-s-play/victory.log	2026-12-04 04:16	9221	b587b8ea32b18b380f970447e00b04effffd71d73ea7c75ea7207e3b4597381f	personal=10
 evidence/runs/20261204-011645.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-011645-mangrove-series-s-play/victory.log	2026-12-04 04:16	8322	f72055f8996d31cfc67805cbdf4537f8e8a2a259b6697d38ebccd5342ac7abe8	personal=10
 evidence/runs/20261204-013632.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-013632-mangrove-series-s-play/victory.log	2026-12-04 04:16	7995	f53a29922309506ad343d016ea20016936d07a8b4960e88aeebe542d7a75c5cc	personal=10
 evidence/runs/20261204-014635.txt	excerpt of rel045-dev2-check/cause-s5-arch1/bvh-runs/20261204-014635-mangrove-series-s-play/victory.log	2026-12-04 04:16	8496	4e65ab0a7f80af4d4a23f4cd5848cb3b7a76b53f4a00b698f0074cc519bf9649	personal=10
-research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md	CODEX-PROT-OWNER-HANDBACK-1.md	2026-12-04 09:10	3198	0c5a104e6c7c5a56a18df584ce88eea9aea921d6bb3e14eabe56f1a0ceaee42f	-
-research/07-arch-experiments/CODEX-B1-PROMPT-TIMING-1.md	CODEX-B1-PROMPT-TIMING-1.md	2026-12-04 09:11	1660	6d568078c5745a4096ab321bb43d7c4f30438b95185659aeb830b03e307f435d	-
+research/07-arch-experiments/CODEX-PROT-OWNER-HANDBACK-1.md	CODEX-PROT-OWNER-HANDBACK-1.md	2026-12-04 09:10	3198	0c5a104e6c7c5a56a18df584ce88eea9aea921d6bb3e14eabe56f1a0ceaee42f	public-pass-2026-12-10: banner=1
+research/07-arch-experiments/CODEX-B1-PROMPT-TIMING-1.md	CODEX-B1-PROMPT-TIMING-1.md	2026-12-04 09:11	1660	6d568078c5745a4096ab321bb43d7c4f30438b95185659aeb830b03e307f435d	public-pass-2026-12-10: banner=1
 gpl/patches/611cbbe04-b1-protection-arbiter.patch	ext/VIctory commit 611cbbe045fecd270f4d02dff7994db1eddcb86d	2026-12-04 08:55	173064	e94f193c7d77f73cf7c3f164c9e8515035203b93f91ad04781d98e79e733f187	-
-evidence/runs/B1-ARBITER-2026-12-04.md	20261204-081502-mangrove-series-s-play/victory.log	2026-12-04 08:21	7874289	75887ad1f1b251969e663506a1d10f837202a46636607b4a25e7aeaceb3e5d5c	numeric summary only
-evidence/runs/B1-ARBITER-2026-12-04.md	20261204-082900-mangrove-series-s-play/victory.log	2026-12-04 08:33	6610347	883ce7e4544c4f36af96ce1d1f02790358d81b330128f9e13ec6c019396a96e5	numeric summary only
-evidence/runs/B1-ARBITER-2026-12-04.md	20261204-083408-mangrove-series-s-play/victory.log	2026-12-04 08:37	4908663	e93642ebb14f4e6139486626e289efc8fb97b760179ae39dc4f89abf1ff97965	numeric summary only
-evidence/runs/B1-ARBITER-2026-12-04.md	20261204-085021-mangrove-series-s-play/victory.log	2026-12-04 08:52	4376212	ec80af9a515100c422820bb685763c02c3ba5dccc6f2f4aa641226a7bae6102e	numeric summary only
-research/07-arch-experiments/FULL-ARCH-1-BRIEF-COMMON.md	W/FULL-ARCH-1-BRIEF-COMMON.md	2026-12-05 18:10	2580	4af647fb69342d6d0eb727d7347860cfc75d5397741f7ff0adb1a02c07ee684e	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/CODEX-FULL-ARCH-2.md	W/CODEX-FULL-ARCH-2.md	2026-12-05 18:27	10436	7c650e15873fc3b1d3e751ecaa982c780bc96afdc1d9fd035faadce81f00ea37	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/ARCH2-FIX-1.md	W/ARCH2-FIX-1.md	2026-12-05 18:27	6492	36fb5b7da390aa4cf0339bfd06c2a1d6b26f6a6f5a131e79604c7ef006fb9262	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/DIRECT-NO-MIRROR-1.md	W/DIRECT-NO-MIRROR-1.md	2026-12-05 18:35	16598	581dec4fd394aa6a12b763ddc2cd837c51354a07f0e234c2918dae4e00718957	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/UMA-POSITIVE-1.md	W/UMA-POSITIVE-1.md	2026-12-05 04:44	14914	58e9f4f31647490925462b9f005596d31c3edffd47c00575fb50e763de0c0171	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/GUARD-HOT-REVIEW-2.md	W/GUARD-HOT-REVIEW-2.md	2026-12-05 04:52	16120	eb8b07dbf7e14b9f3a47d19a4d81053e8294134771a61cc6530f71d7e750bddb	workspace=0 userpath=0 email=0 secret=0
-research/07-arch-experiments/TWIN-SYNC-1.md	W/TWIN-SYNC-1.md	2026-12-05 19:10	14728	af549a1271bb80fba61c802e11440367350f0bf8d2b9a60318d5a2e03b183150	workspace=0 userpath=0 email=0 secret=0
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-081502-mangrove-series-s-play/victory.log	2026-12-04 08:21	7874289	75887ad1f1b251969e663506a1d10f837202a46636607b4a25e7aeaceb3e5d5c	numeric summary only; public-pass-2026-12-10: banner=1
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-082900-mangrove-series-s-play/victory.log	2026-12-04 08:33	6610347	883ce7e4544c4f36af96ce1d1f02790358d81b330128f9e13ec6c019396a96e5	numeric summary only; public-pass-2026-12-10: banner=1
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-083408-mangrove-series-s-play/victory.log	2026-12-04 08:37	4908663	e93642ebb14f4e6139486626e289efc8fb97b760179ae39dc4f89abf1ff97965	numeric summary only; public-pass-2026-12-10: banner=1
+evidence/runs/B1-ARBITER-2026-12-04.md	20261204-085021-mangrove-series-s-play/victory.log	2026-12-04 08:52	4376212	ec80af9a515100c422820bb685763c02c3ba5dccc6f2f4aa641226a7bae6102e	numeric summary only; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/FULL-ARCH-1-BRIEF-COMMON.md	W/FULL-ARCH-1-BRIEF-COMMON.md	2026-12-05 18:10	2580	4af647fb69342d6d0eb727d7347860cfc75d5397741f7ff0adb1a02c07ee684e	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/CODEX-FULL-ARCH-2.md	W/CODEX-FULL-ARCH-2.md	2026-12-05 18:27	10436	7c650e15873fc3b1d3e751ecaa982c780bc96afdc1d9fd035faadce81f00ea37	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/ARCH2-FIX-1.md	W/ARCH2-FIX-1.md	2026-12-05 18:27	6492	36fb5b7da390aa4cf0339bfd06c2a1d6b26f6a6f5a131e79604c7ef006fb9262	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/DIRECT-NO-MIRROR-1.md	W/DIRECT-NO-MIRROR-1.md	2026-12-05 18:35	16598	581dec4fd394aa6a12b763ddc2cd837c51354a07f0e234c2918dae4e00718957	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/UMA-POSITIVE-1.md	W/UMA-POSITIVE-1.md	2026-12-05 04:44	14914	58e9f4f31647490925462b9f005596d31c3edffd47c00575fb50e763de0c0171	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/GUARD-HOT-REVIEW-2.md	W/GUARD-HOT-REVIEW-2.md	2026-12-05 04:52	16120	eb8b07dbf7e14b9f3a47d19a4d81053e8294134771a61cc6530f71d7e750bddb	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/07-arch-experiments/TWIN-SYNC-1.md	W/TWIN-SYNC-1.md	2026-12-05 19:10	14728	af549a1271bb80fba61c802e11440367350f0bf8d2b9a60318d5a2e03b183150	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
 gpl/patches/95ed9599a-full-arch-stack.patch	git diff 611cbbe04 95ed9599a (exp/codex-full-arch)	2026-12-05 19:10	854542	ec654378903f21c3214a2f4a48c5193b4dde192a2b73144fb59c4198250c5440	scanned: 0 user paths, 0 e-mails
 gpl/patches/b4ea9748c-full-arch-stack.patch	git diff 95ed9599a b4ea9748c (exp/codex-full-arch)	2026-12-05 20:3x	119507	54b2b3b707f2d8eb4eb2a43bdd4ba039c1c5b255257953f92b58d51cef9dfacd	scanned: 0 user paths, 0 e-mails
-evidence/runs/FULL-ARCH-2026-12-05-evening.md	authored summary of WORKBOARD 19:2x-20:2x	2026-12-05 20:3x	3300	4f68db3f0cad6ee6bb8d8e1bf4a3096d028d63345bb55900412f15638700bb4e	workspace=0 userpath=0 email=0 secret=0
+evidence/runs/FULL-ARCH-2026-12-05-evening.md	authored summary of WORKBOARD 19:2x-20:2x	2026-12-05 20:3x	3300	4f68db3f0cad6ee6bb8d8e1bf4a3096d028d63345bb55900412f15638700bb4e	workspace=0 userpath=0 email=0 secret=0; public-pass-2026-12-10: banner=1
+research/11-since-2026-12-05/AMERICAS-REVIEW-1.md	W/notes/current/AMERICAS-REVIEW-1.md	2026-12-06 22:14	35165	2f265ebeb310845ae46f10af1be7c33581608f7afd6670e5f303b1a7531c4e6e	banner=1
+research/11-since-2026-12-05/ARCH1-HOT-REVIEW-1.md	W/notes/current/ARCH1-HOT-REVIEW-1.md	2026-12-06 09:00	16420	a06cdd1051514d22ce7eb96d2f0dd372fdc8c1876bb73c72f684073d1fb7aeee	banner=1 kit-path=2
+research/11-since-2026-12-05/ARCH1-LEASE-COST-1.md	W/notes/current/ARCH1-LEASE-COST-1.md	2026-12-06 08:49	18037	f989afa7ac8cbaab01c0f2de66b9fe020b6353e8356935d7e28e295b6957feb0	banner=1
+research/11-since-2026-12-05/ARCH1-LEASE-CRASH-1.md	W/notes/current/ARCH1-LEASE-CRASH-1.md	2026-12-04 05:51	10602	6c67e66b8431a8e6d8d2461140da05475a49ddad1fe384a40d3ab7e130229867	banner=1
+research/11-since-2026-12-05/ARCH2-COPYCOST-1.md	W/notes/current/ARCH2-COPYCOST-1.md	2026-12-04 09:23	10652	66f8c86a04f29eab780e453d811abd81d90e0b4bec8478eeaa11b767cba748f4	banner=1
+research/11-since-2026-12-05/ARCH2-DIVERGE-3.md	W/notes/current/ARCH2-DIVERGE-3.md	2026-12-04 08:46	14213	58537c815680e57956a160833dfd3ecba2a0314bca5b2e5e61639bccd56181ac	-
+research/11-since-2026-12-05/ARCH2-V2-1.md	W/notes/current/ARCH2-V2-1.md	2026-12-06 10:02	22706	5773dd3e7b6ec029521b38446592fa065f856156906683183c321b6b22070993	banner=1
+research/11-since-2026-12-05/ARCH3-1.md	W/notes/current/ARCH3-1.md	2026-12-06 09:58	29756	acaaef3867a85831bc27fa4f6e167491ffdb96a8d5119c7d4396b629db1d38ad	banner=1
+research/11-since-2026-12-05/ARCH4-CONSUMERS-1.md	W/notes/current/ARCH4-CONSUMERS-1.md	2026-12-06 10:31	16723	1532bb24af202e990fb2adf186580c5ef22db60293b92acb24761c95b4f2e677	banner=1 kit-path=3 kit-quote=2
+research/11-since-2026-12-05/ARCH4-HOME-SCOUT-1.md	W/notes/current/ARCH4-HOME-SCOUT-1.md	2026-12-06 13:29	34824	b47b6cb13e6ccef1bd39126d2ac5a409a82e4b2ade37f5ff6ecffcea742dde3f	banner=1
+research/11-since-2026-12-05/ARCH4-HOT-1.md	W/notes/current/ARCH4-HOT-1.md	2026-12-06 16:12	27355	8bcb35d741c783d2907dc68c0fff4a743837c82044d5ae2878807c312b4bc41a	banner=1
+research/11-since-2026-12-05/ARCH4-HOT-REVIEW-1.md	W/notes/current/ARCH4-HOT-REVIEW-1.md	2026-12-06 15:56	15220	52a496a7e949351f21648ef9bb79059f470d3cdf560c8313cbf395e91ef59543	banner=1
+research/11-since-2026-12-05/ARCH4-IMPL-1.md	W/notes/current/ARCH4-IMPL-1.md	2026-12-06 12:16	7227	4c793361a80d1595c9f122dbfd223638d0d8c61cef5a8d928d38cfc53012d79e	banner=1
+research/11-since-2026-12-05/ARCH4-LEDGER.md	W/notes/current/ARCH4-LEDGER.md	2026-12-06 13:05	43331	b5b13bb5b75940e3fc8409836582e348372a017f28206e24a4329302fb631b6b	banner=1 kit-path=2
+research/11-since-2026-12-05/ARCH4-SEMANTIC-1.md	W/notes/current/ARCH4-SEMANTIC-1.md	2026-12-06 09:56	33791	e0adce54a546096d2c0da21ec65be7bde6e4e91a93ad702aadb2a166518e99c7	banner=1
+research/11-since-2026-12-05/ARCH5-1.md	W/notes/current/ARCH5-1.md	2026-12-06 11:27	15806	925a918ff9c5600ff1ecaa8c4e0b0194099db9118961d715e44a7620a1e41e6b	-
+research/11-since-2026-12-05/ARCH5-2-REVIEW-1.md	W/notes/current/ARCH5-2-REVIEW-1.md	2026-12-06 14:46	18257	58b34b9f7ce21ccb3a18b63bcefc3ab7d0d7e8c87c08775fa06809d77716569c	banner=1
+research/11-since-2026-12-05/ARCH5-2.md	W/notes/current/ARCH5-2.md	2026-12-06 15:21	19346	6235b282fa8b559b3c8119b1c8c788c109acaafe8a7aa9f962e3968028f654d1	banner=1
+research/11-since-2026-12-05/ARCH6-LEAN-1.md	W/notes/current/ARCH6-LEAN-1.md	2026-12-07 13:51	20244	b935a2057204ce12199bdff963d3b38be0ea8531c6cf8cdf0db9f8a00eeef3cf	banner=1
+research/11-since-2026-12-05/ASK-KERNEL-1.md	W/notes/current/ASK-KERNEL-1.md	2026-12-08 01:41	19018	1fde9cd0949e057af1838728345d256a89b32191f58dcb8c61b9992ef844c559	banner=1
+research/11-since-2026-12-05/ASK-LARP-1.md	W/notes/current/ASK-LARP-1.md	2026-12-08 00:37	15950	6fd9115c414d54f2dcdf2e8af5b86435e45b9a11b9c7e650502aa1c37ac40e7a	banner=1
+research/11-since-2026-12-05/ASK-STAGE-1.md	W/notes/current/ASK-STAGE-1.md	2026-12-07 16:17	9494	be5c272df453871af5110bc23ba8262de0b906334c1ac91f01eee580b1f98797	banner=1
+research/11-since-2026-12-05/AUDIT-LOBOMFZ-XMEM.md	W/notes/current/AUDIT-LOBOMFZ-XMEM.md	2026-12-06 07:30	16958	3c33258ff3540ddc4e0c2a2066b9ee34937074ea344bdf58b3d58941c8b7ea9a	-
+research/11-since-2026-12-05/CAMERA-VERIFY-1.md	W/notes/current/CAMERA-VERIFY-1.md	2026-12-06 06:52	5038	e1b993aa41b5aa1581c206a0fb46f4dd6699777ed4db50977b09777a638f1197	banner=1
+research/11-since-2026-12-05/CAR-RENDER-1.md	W/notes/current/CAR-RENDER-1.md	2026-12-06 20:35	14783	f44ed2625c4fecde973ba326630a143909e47970033133ef21b5cdf7bda3374d	banner=1
+research/11-since-2026-12-05/CARD-IDLE-1.md	W/notes/current/CARD-IDLE-1.md	2026-12-07 03:16	12555	370e607318a66b57ffa85cb6b548c2e643f2daa0378a87a1d6c09eb7ab99f3c6	banner=1
+research/11-since-2026-12-05/CARD-STEPS-LATE-1.md	W/notes/current/CARD-STEPS-LATE-1.md	2026-12-06 21:40	12007	2ebe528ce1715777de49d2d859e6e278637e3f5278753995a76f034f74962514	banner=1
+research/11-since-2026-12-05/CARDZONES-FIX-1.md	W/notes/current/CARDZONES-FIX-1.md	2026-12-06 02:24	6295	33e7992eb84d8b3e58a7af8d0aaaab1efdcfa29e0a482e07dc1f79b39e849490	banner=1
+research/11-since-2026-12-05/CARDZONES-REVIEW-1.md	W/notes/current/CARDZONES-REVIEW-1.md	2026-12-05 23:31	18528	03e2ea7b2c2e310f5d9ea9eb7a96ae9ba17811f3faad8f9a69c581e384811664	banner=1
+research/11-since-2026-12-05/CHAIN-1.md	W/notes/current/CHAIN-1.md	2026-12-07 04:45	19789	d1cb0659139fe77cb2c9bf34c94c14638ed2585cedb124610861c321f7817943	banner=1
+research/11-since-2026-12-05/CNF-FIXES-REVIEW-1.md	W/notes/current/CNF-FIXES-REVIEW-1.md	2026-12-05 23:28	19717	04aa0cf8f3e2f1a2139e4aa3f65ad7db83e8f4b67b08e77cdfadb72a6718a30a	banner=1 kit-path=2 kit-quote=1
+research/11-since-2026-12-05/CNF-PORTS-2.md	W/notes/current/CNF-PORTS-2.md	2026-12-07 21:43	24033	00d04ff83145de56aac14db49de3036e0720b0245c3fe0f2ccc14d41179131cd	banner=1 personal=1
+research/11-since-2026-12-05/CNF-RELOOK-2.md	W/notes/current/CNF-RELOOK-2.md	2026-12-06 21:29	42778	f5dcae96f5e314ee3e49284b87737f0a07108c61f199698f3eb552d065120716	banner=1
+research/11-since-2026-12-05/CNF-SCAN-FULL-1.md	W/notes/current/CNF-SCAN-FULL-1.md	2026-12-06 07:39	42268	9bd4437a69b766e54eca88a4533bc6418e55510e201edd4191c84c0ed8f4cf0a	banner=1
+research/11-since-2026-12-05/CODEX-COMBINED-PROTECTION-1.md	W/notes/current/CODEX-COMBINED-PROTECTION-1.md	2026-12-05 00:05	5881	fb8f5657d07b8c30034fde30fc26edeff105998fbd90519f4aa44e2986eaa808	banner=1
+research/11-since-2026-12-05/COMPUTE-DECOMP-1.md	W/notes/current/COMPUTE-DECOMP-1.md	2026-12-07 15:37	33932	5883fcc6790a076a384a9d539acced50d24b82181e3528e28c632b55580aadfd	banner=1 kit-quote=1
+research/11-since-2026-12-05/COMPUTE-GAP-1.md	W/notes/current/COMPUTE-GAP-1.md	2026-12-07 23:04	26575	942bbbb3666e952cbca7cda5a00f78889e3a263ed48054beadd05ddd2d63f19e	banner=2
+research/11-since-2026-12-05/COPY-REGRESS-1.md	W/notes/current/COPY-REGRESS-1.md	2026-12-08 00:26	18444	51db02f596b6ff47416f7ed213b01334d5fc0d5411475a9cebefc4a9ada29a1d	banner=2
+research/11-since-2026-12-05/COPY-REGRESS-REVIEW-1.md	W/notes/current/COPY-REGRESS-REVIEW-1.md	2026-12-08 00:40	17158	4cca15394c76a70149d2ecd283fb50a69d375ccc2c55f23577ab57b046bb18c9	banner=2
+research/11-since-2026-12-05/COUNTS-CRASH-1.md	W/notes/current/COUNTS-CRASH-1.md	2026-12-06 16:59	7389	52c4ae574037d926c5fa1e6ae9cf96d48d3c85088095092830325b3661aec037	banner=1
+research/11-since-2026-12-05/DARNER-VISUAL-1.md	W/notes/current/DARNER-VISUAL-1.md	2026-12-06 10:02	19827	4286937029aafb86abd4e6e87a65479f65cec5ec8c0d30f902e58f01a4b0af50	banner=1 kit-path=1
+research/11-since-2026-12-05/DARNER-VISUAL-REVIEW-1.md	W/notes/current/DARNER-VISUAL-REVIEW-1.md	2026-12-04 17:26	14475	57a9c90ffbd483b8a75d45cc6be65e5e6ded05b404a89924d7732f2f4b5e6510	banner=1
+research/10-larp/DC-ARCH-1.md	W/notes/current/DC-ARCH-1.md	2026-12-10 18:02	46687	e6540347d17687c75095ddc87cee775452b2f1660e7a7abd3989f8888761186b	banner=1 kit-path=1
+research/10-larp/DC-NATIVE-1.md	W/notes/current/DC-NATIVE-1.md	2026-12-10 17:16	20535	d6035b7fad7afe31c2eb8fd9eca05b4eb82cc889f1f3b609b8c6068b48c60048	banner=1
+research/10-larp/DC-NATIVE-2.md	W/notes/current/DC-NATIVE-2.md	2026-12-10 18:12	12820	ebed4996497f5e4c5936baf9250a00f44754f844d8cbddbf063c5e71df33a89c	banner=1
+research/10-larp/DC-PROFILE-1.md	W/notes/current/DC-PROFILE-1.md	2026-12-10 16:50	30466	c3c5c3001324d4ecbd5d3491eca8f7a80e6fc970bb6737da5c6448c55fff629b	banner=1 personal=4 workspace=1
+research/10-larp/DC-SCHED-1.md	W/notes/current/DC-SCHED-1.md	2026-12-10 17:27	24362	070524a83717eb012db71b3bd33a9a7a790b7296f343dc69a270a3a5afc83465	banner=1 kit-path=4 kit-quote=2
+research/10-larp/DC-SPEC-1.md	W/notes/current/DC-SPEC-1.md	2026-12-10 17:16	17745	998893b0554089c7ec346ea36b87e9180f0c25672baf39fb35f74a7beb029441	banner=2 kit-quote=1
+research/11-since-2026-12-05/DECONSOLE-USER-1210.md	W/notes/current/DECONSOLE-USER-1210.md	2026-12-10 16:31	9259	89dc145d5355a6fcc47f8a828ccd44b2b2d292ab2ecaca3d8e192b169c7411d1	banner=1
+research/11-since-2026-12-05/DESC-BOOK-1.md	W/notes/current/DESC-BOOK-1.md	2026-12-06 15:09	21474	f0b1cd0180c1ff48ffab8b6d547b83424fb530458bb436eb26f08568c2e3a97f	banner=1 kit-path=1
+research/11-since-2026-12-05/DESC-DEDUP-1.md	W/notes/current/DESC-DEDUP-1.md	2026-12-06 14:18	12095	5ca29b319ca404a065ef480d5f134c9998188e41c9a65b59f5dc5bbdab802c20	banner=1
+research/11-since-2026-12-05/DESC-MARKS-1.md	W/notes/current/DESC-MARKS-1.md	2026-12-06 19:01	11425	c1ff983366d78d63e4647e9c4b5ed1d94be93ffa04ae64fa7a336c944ba9ba9f	banner=1
+research/11-since-2026-12-05/DESC-MARKS-2.md	W/notes/current/DESC-MARKS-2.md	2026-12-06 19:31	19037	5243c88a6e5ffa8c4d4027b0bbb78409552217ed8fbcf10caa5ea243b5eddf66	banner=1
+research/11-since-2026-12-05/DESC-MARKS-3.md	W/notes/current/DESC-MARKS-3.md	2026-12-06 20:09	18175	2acf4bd11c58aa2981e2271a16f618fa650537af9473d1cb2393a473efcce9bc	banner=1
+research/11-since-2026-12-05/DESC-NEED-1.md	W/notes/current/DESC-NEED-1.md	2026-12-06 20:29	14833	a972f482aad42d4caae63fd245ac5020b348040fd2a0806b8aac692866d28bfe	banner=1
+research/11-since-2026-12-05/DESERIALIZE-GFX-1.md	W/notes/current/DESERIALIZE-GFX-1.md	2026-12-07 20:49	12084	bc7dc58f22fe5c6a04f32fd7efecd89a3f3e5b7f1c81eddb5cdab5bd5813ae73	banner=1
+research/11-since-2026-12-05/DLSS-STALL-FIX-1.md	W/notes/current/DLSS-STALL-FIX-1.md	2026-12-06 19:13	14210	35278a7728e2860131496a785a77d34374a43751762e1476a3e5ae13c208cc14	banner=1 workspace=1
+research/11-since-2026-12-05/DLSS-X-1.md	W/notes/current/DLSS-X-1.md	2026-12-07 21:11	20041	1d30d5709ab427d663f4b89880e30e0c0f749c95f5e35f7f81cf8548d7fdfc4b	banner=2
+research/11-since-2026-12-05/DROP-TRUTH-1.md	W/notes/current/DROP-TRUTH-1.md	2026-12-07 20:04	14439	2359bb1ff123e603f84698341ba0f41db5c6f1d2fa2bbfdd92f139dbeb759d18	banner=1
+research/11-since-2026-12-05/FAST-MANIFEST-1.md	W/notes/current/FAST-MANIFEST-1.md	2026-12-06 04:12	8074	54e46fbd393554c3c75dd3f31fe7e1fcf99bc6388e862bd0e64308626f4b6821	banner=1
+research/11-since-2026-12-05/FIRSTUSE-OBS-1.md	W/notes/current/FIRSTUSE-OBS-1.md	2026-12-07 19:51	9472	6376d3149a34bdd53194f600d5dfb0103a80a6deb889590adda864a32858807a	banner=1
+research/11-since-2026-12-05/FRAME-SPLIT-1.md	W/notes/current/FRAME-SPLIT-1.md	2026-12-07 02:39	14289	8930f36431f4d1e8d35623f26ce6b91328c577c1d9b1960c681eb7aac94307bc	banner=1
+research/11-since-2026-12-05/FREECAM-CONSISTENT-2.md	W/notes/current/FREECAM-CONSISTENT-2.md	2026-12-06 15:06	8812	e281be87ac9e12742db591ccac219cd4c36c0146c4ebf3320ad6146a7c2c9ba0	banner=1
+research/11-since-2026-12-05/FREECAM-KEY-1.md	W/notes/current/FREECAM-KEY-1.md	2026-12-06 14:50	58551	f6212e9d229b0011a9a184e216c92c1a594573fda3ec10b5f501015126669e99	banner=7
+research/11-since-2026-12-05/FSR-FG-UPSCALE-1.md	W/notes/current/FSR-FG-UPSCALE-1.md	2026-12-06 13:23	13024	c162b852e431660693e969c5af4bdbdafbf7bc3798a6b93da056449ffeb9558a	banner=1 kit-quote=1
+research/11-since-2026-12-05/FULL-ARCH-1.md	W/notes/current/FULL-ARCH-1.md	2026-12-04 23:42	14260	172ac5430e427682cc2697bbcf0a878fef2677ca8411fcccb492803a7a2e77b6	banner=2
+research/11-since-2026-12-05/FUN-REVIEW-1.md	W/notes/current/FUN-REVIEW-1.md	2026-12-06 13:16	16125	1e0fca0934eb9dcbf2c9f84d22044aee4e758730ed0994c17bb56b0cc6ac1787	banner=1
+research/11-since-2026-12-05/GAME-SETTINGS-PORT-1.md	W/notes/current/GAME-SETTINGS-PORT-1.md	2026-12-06 14:07	32949	bebd9cfc822d110387a737dbe09483fab31ff76c14ed724ed0e44f9c8f361641	banner=2 personal=1
+research/11-since-2026-12-05/GIMZZY-1.md	W/notes/current/GIMZZY-1.md	2026-12-05 21:41	21882	12ca04a84172386d855a64b089a9f13e32bc9127c3c2817745d32c11eaa3d7d7	-
+research/11-since-2026-12-05/GJ-CONTROLS-PORT-1.md	W/notes/current/GJ-CONTROLS-PORT-1.md	2026-12-06 08:51	7268	8934956b6dbdf4ce23c6bc69e37b8bdf046762b58e3fb6de212ed92d50d51ec0	banner=1
+research/11-since-2026-12-05/GRAPEJUICE-PATCHES-1.md	W/notes/current/GRAPEJUICE-PATCHES-1.md	2026-12-05 21:48	23361	6503c1ea78efaf5d13c6631244d9f6c150fda2db273bd3cf3be92b7efe3e8436	banner=2
+research/11-since-2026-12-05/GUARD-HOT-FIX-1.md	W/notes/current/GUARD-HOT-FIX-1.md	2026-12-05 02:32	20562	c4f8926f1c9f527ab3e8a3b289f78a8776166a2c164f386daa302d95f132b9cf	banner=1
+research/11-since-2026-12-05/GUARD-HOT-FIX-2.md	W/notes/current/GUARD-HOT-FIX-2.md	2026-12-05 04:44	16235	81f794fe52c5401eab293d8818c940c4d0e023582878e5058e9bd7eef6a74c75	banner=1
+research/11-since-2026-12-05/GUARD-HOT-REVIEW-1.md	W/notes/current/GUARD-HOT-REVIEW-1.md	2026-12-05 01:08	17748	25c144a7df89db45dc02a2152179d0c7ad27ecb31843fc058b1b246fac0cb83b	banner=1
+research/11-since-2026-12-05/GX21-HONEST-1.md	W/notes/current/GX21-HONEST-1.md	2026-12-05 20:33	7917	20ac2d266f871210515b168ff0389319c5ff32ce2421dcc5c63bbe17157775e4	banner=1 kit-path=1
+research/11-since-2026-12-05/HEAP-HOOKS-1.md	W/notes/current/HEAP-HOOKS-1.md	2026-12-07 09:17	19231	61dc9b35fc4e48b0427255c8a9be5d8a42cf389115b990490263387f40008faf	banner=1
+research/11-since-2026-12-05/HEAP-HOOKS-2.md	W/notes/current/HEAP-HOOKS-2.md	2026-12-07 09:51	11922	8f3e26b8352f9c24d17282504d19127993d6709655fa2b51219e5c634b117caa	banner=1
+research/11-since-2026-12-05/HEAP-HOOKS-3.md	W/notes/current/HEAP-HOOKS-3.md	2026-12-07 10:22	16808	c20cdc0730f2a4f9a717ee6470fd4776ab063189967d20b0bd207cc4396ba456	banner=1
+research/11-since-2026-12-05/HEAP-HOOKS-4.md	W/notes/current/HEAP-HOOKS-4.md	2026-12-07 11:16	15401	dd1e0331db763e9b7a97ada4ef7e245e2444d00a012147a27e5566654ab8a631	banner=1
+research/11-since-2026-12-05/HEAP-HOOKS-5.md	W/notes/current/HEAP-HOOKS-5.md	2026-12-07 12:00	17980	f1b14456dbecb4bfe614bf14103952114907fb741e020d4332ab03cd9fb178fc	banner=1
+research/11-since-2026-12-05/HEAP-HOOKS-6.md	W/notes/current/HEAP-HOOKS-6.md	2026-12-07 13:12	12486	215dd002aee5f0b88e69d30303a1b8bb610e579be1b1806354654efe35053ff2	banner=1 kit-path=1
+research/11-since-2026-12-05/HEAP-HOOKS-7.md	W/notes/current/HEAP-HOOKS-7.md	2026-12-07 13:52	14128	ff63c9d5319558f7fd111b74b158087fa270a6cdb9064c2b30c94c966aed48b2	banner=1
+research/11-since-2026-12-05/HEAP-ONE-1.md	W/notes/current/HEAP-ONE-1.md	2026-12-07 08:47	14243	914cd46a25e167bcc06cfd005aa66897baa6cedc700197f83aa3fa4570e8e266	banner=1
+research/11-since-2026-12-05/HEAP-TWIN-1.md	W/notes/current/HEAP-TWIN-1.md	2026-12-04 23:24	31819	e1c4cc7b07874633e6f36a22a5f1e17ecff78182e78bee1334aafe4ca57e1032	banner=4
+research/11-since-2026-12-05/HEAPFEED-PORT-1.md	W/notes/current/HEAPFEED-PORT-1.md	2026-12-07 20:31	17771	c74e841fde8d07c26e29e79192c8a52ca2b8bda62d5627fdaedf1379de6135b8	banner=1
+research/11-since-2026-12-05/HOST-RT-POOL-1.md	W/notes/current/HOST-RT-POOL-1.md	2026-12-07 02:48	5323	b54795865b44329b8abc50feb45c6577015f115bf6780d3ac4076b12ce678211	banner=1
+research/11-since-2026-12-05/HOST-RT-REFLECT-1.md	W/notes/current/HOST-RT-REFLECT-1.md	2026-12-06 23:04	30863	2edacfb3d245ab954c51389f448e77014da510c74e03129c1d39a6a6b25e9388	banner=1
+research/11-since-2026-12-05/HOST-RT-REFLECT-2.md	W/notes/current/HOST-RT-REFLECT-2.md	2026-12-07 02:02	16764	b1579469a3bab333fb8ab8611bb5704616096732a8440b26ef49524580d9f96f	banner=1
+research/11-since-2026-12-05/HOST-RT-REFLECT-3.md	W/notes/current/HOST-RT-REFLECT-3.md	2026-12-07 03:20	22358	395bc4386725fff88b2fba1c6111a5e1556a9a113c4053d0214a54dd0e4ee36e	banner=1 personal=1
+research/11-since-2026-12-05/HOST-RT-REVIEW-1.md	W/notes/current/HOST-RT-REVIEW-1.md	2026-12-05 23:29	18277	5c517a4560a12c4de716c3243903489fd20c75c96850c2a0505a43e4f3b3afef	banner=1 kit-path=1
+research/11-since-2026-12-05/HYBRID-PLACE-1.md	W/notes/current/HYBRID-PLACE-1.md	2026-12-06 17:30	12601	48ccc447b6ca9fa61135e9c8848758c53b86e9053bfcbf3e22fb52d8ce363b55	banner=1
+research/11-since-2026-12-05/HYBRID-PLACE-2-partB/HUNKS.md	W/notes/current/HYBRID-PLACE-2-partB/HUNKS.md	2026-12-06 20:12	5952	858f28d8fda9c5229a3cbc017b7e8aa39c77d7b691c18f018ce998b46bc225e6	-
+research/11-since-2026-12-05/HYBRID-PLACE-2.md	W/notes/current/HYBRID-PLACE-2.md	2026-12-06 20:29	25397	0b421ed4bbffb5d2c7554cff3ca1d113d6c3affe8af61631b48e11900c14dc2f	banner=1
+research/11-since-2026-12-05/HYBRID-TILE-PROOF-1.md	W/notes/current/HYBRID-TILE-PROOF-1.md	2026-12-06 20:39	12376	0052fc0e5d3dd2cbe957dff911eb24cbe4b7e653b4c6f04ba1a3093031fdf68e	banner=1
+research/11-since-2026-12-05/KEY-PROMPTS-1.md	W/notes/current/KEY-PROMPTS-1.md	2026-12-06 09:28	8621	ddfff37daba0f33b5919bde0edb878a07ade5ac1e1dd0e2001d9cb194cee355a	banner=1
+research/11-since-2026-12-05/LAND-CHANGED-1.md	W/notes/current/LAND-CHANGED-1.md	2026-12-05 21:50	5480	b443262f95de5b0c5a2510332d05d8c426eb5f24f6db570e1077e9f1166b1da4	banner=1
+research/11-since-2026-12-05/LAND-CHANGED-REVIEW-1.md	W/notes/current/LAND-CHANGED-REVIEW-1.md	2026-12-05 21:51	16552	b09ff3ebc7c7c613f5f6ca30cfb9d725ba68a94918dd2ee486a0dfb2da5f4753	banner=1
+research/11-since-2026-12-05/LANE-FEED-1.md	W/notes/current/LANE-FEED-1.md	2026-12-07 03:40	16479	4ca2d4b3886a9750969b68ec5d082c74209e11e5a0f1e5e3e679544f8237d1e3	banner=1
+research/11-since-2026-12-05/LANE-FEED-2.md	W/notes/current/LANE-FEED-2.md	2026-12-07 04:14	29810	de108a0b69dcf4b061ae32d00e4e4f66f23fcf02602d40c9fd48b64e677c7dcc	banner=1
+research/11-since-2026-12-05/LANE-PAR-1.md	W/notes/current/LANE-PAR-1.md	2026-12-07 05:13	23120	78e4c87b80f97abcfe52c26bb8d2321637cc2b90be8a8d288392cd38a491b1d5	banner=1
+research/11-since-2026-12-05/LANE-PAR-2-FIX-1.md	W/notes/current/LANE-PAR-2-FIX-1.md	2026-12-07 05:49	1210	311444eff62328ae426d068349df943dda3f7c08f4438ac88623687c7373beed	banner=1
+research/11-since-2026-12-05/LANE-PAR-2.md	W/notes/current/LANE-PAR-2.md	2026-12-07 05:49	22768	a27fb43fb80f4c07bffe10c732b5e715477af5016ae259d4b0ccaef74c3cb184	banner=2
+research/11-since-2026-12-05/LANE-PAR-3.md	W/notes/current/LANE-PAR-3.md	2026-12-07 06:19	21137	c0f594b285dad11d95ca4f781ff49ff06a3a40d1d4a2bafd2f40a2fdb8002423	banner=1
+research/10-larp/LARP-1.md	W/notes/current/LARP-1.md	2026-12-05 20:32	7960	822627ef3cbd6b90d46f2b49cf7d07080265a579ae3a2c735023b25ddaf67490	banner=1
+research/10-larp/LARP-120-1.counts/kinds-top.md	W/notes/current/LARP-120-1.counts/kinds-top.md	2026-12-09 03:28	6095	4488a3f0f178f50ecc0d59ed74d79bb999be366322b77f5204eac97e363a29f0	-
+research/10-larp/LARP-120-1.md	W/notes/current/LARP-120-1.md	2026-12-09 03:32	43165	06fb6ccaaf01760a14782062521514e8cacf98e4e0aaf4a02b0cdb4419c24785	banner=2 personal=1
+research/10-larp/LARP-120-2.md	W/notes/current/LARP-120-2.md	2026-12-09 12:04	9807	c79731d9d731f8e9bf525b6a4835f60cdc08e719d32ee916f4c0c1e9ea76b9c3	banner=2
+research/10-larp/LARP-84K-1.md	W/notes/current/LARP-84K-1.md	2026-12-07 19:48	15468	470f66287f33557bec86fbac1c21eb004bbb09abae9ac80a110b6718c0095191	banner=1
+research/10-larp/LARP-ASYNC-SUBMIT-1.md	W/notes/current/LARP-ASYNC-SUBMIT-1.md	2026-12-10 12:39	10623	468e6a9ea1235aa12924288dd5cf2653c21f960eabc436d8d210eebf31221a4a	banner=1
+research/10-larp/LARP-CACHE-KEY-1.md	W/notes/current/LARP-CACHE-KEY-1.md	2026-12-09 19:01	6630	fb18101b937e9def0b86c4eeadb2eccfb84da28dae7798abe8a3b8060804d3d1	banner=1 personal=1
+research/10-larp/LARP-CACHE-KEY-2.md	W/notes/current/LARP-CACHE-KEY-2.md	2026-12-10 00:16	11855	2d85dd1bff63512aa29e0e37c9b73d7b908727f724aaab30591d9d9a68a29a35	banner=1 personal=1
+research/10-larp/LARP-CARD-SCOUT-1.md	W/notes/current/LARP-CARD-SCOUT-1.md	2026-12-07 09:56	17029	7ec38fb63eefc54126d7636d9e1b75fac6472df5af9c420a92a5adb8edff18e5	banner=1
+research/10-larp/LARP-DECONSOLE-1.md	W/notes/current/LARP-DECONSOLE-1.md	2026-12-09 23:55	22571	5ee4d5d51395afbd646d5ed04390b5a4e45a5c575d784b5243b49149560c3850	banner=2 kit-path=3 kit-quote=1 kit-text=1
+research/10-larp/LARP-DEFER-LISTS-1.md	W/notes/current/LARP-DEFER-LISTS-1.md	2026-12-10 12:03	18926	e9d508792d9da2594e615b2cec28c2f12b59eb6237e94f3469b0d08a83e70fb7	banner=1
+research/10-larp/LARP-ECL-1.md	W/notes/current/LARP-ECL-1.md	2026-12-10 06:57	26824	d583cb73fafc75ed2a958003b30f42ff2d08c22d1e13e8ad812c085399acaddf	banner=2
+research/10-larp/LARP-FORKS-SCOUT-1.md	W/notes/current/LARP-FORKS-SCOUT-1.md	2026-12-07 08:33	29025	1e0f0c1fb77ae6aab1b51f23dd52b43bc479db375e1e5c8cdcaa72dc7f2418ef	banner=1
+research/10-larp/LARP-FREECAM-CUTSCENE-1.md	W/notes/current/LARP-FREECAM-CUTSCENE-1.md	2026-12-08 16:20	13390	3f7ada523cf2300b51530c98be43ee11c3c461fc8c7cecbb0cb29997adfb58a9	-
+research/10-larp/LARP-FREEZE-1.md	W/notes/current/LARP-FREEZE-1.md	2026-12-08 18:41	37895	6c4e409a8d232af5017fa8c8a4b65b5ac4c2a0b670a6b0dcd3a2fa7fa84aa12d	banner=1 personal=2
+research/10-larp/LARP-HOLD-1.md	W/notes/current/LARP-HOLD-1.md	2026-12-07 19:31	13599	52b3e47781b2942ef8f292dec345af308eb93e344310392c4bb11827f1e52cc2	banner=1
+research/10-larp/LARP-MEM-1.md	W/notes/current/LARP-MEM-1.md	2026-12-07 22:50	15776	3292de4dd35a4fc0f87d353cdbe7110d5733ed399d2fe8b987b362a57f2c0a6c	banner=1
+research/10-larp/LARP-MEM-CARD-1.md	W/notes/current/LARP-MEM-CARD-1.md	2026-12-09 18:23	25084	be7a63839709bb4861d4c921607c033a264b3f6d44fca4040a811c83d82b543b	banner=1 personal=1
+research/10-larp/LARP-MEM-CARD-2.md	W/notes/current/LARP-MEM-CARD-2.md	2026-12-09 19:02	17194	8f88475a777c1955124280127befab538c6cbf6276500d23ce1b709f74222ce7	banner=1
+research/10-larp/LARP-MESH-COUNTS-1.md	W/notes/current/LARP-MESH-COUNTS-1.md	2026-12-10 11:42	8679	ef43239af05a96f72f4902e7df666b3d0921c332a48bca246e838b4a1d3aeb5d	banner=1
+research/10-larp/LARP-NIGHT-N0610.md	W/notes/current/LARP-NIGHT-N0610.md	2026-12-10 10:00	6872	8c6efa7ce29da399815bd75661b33f7b4747000eb70d0c9a21f43277bd3d5a34	banner=1
+research/10-larp/LARP-OMM-1.md	W/notes/current/LARP-OMM-1.md	2026-12-08 22:23	47864	80d9bc65ab7ebd94f94a3b73b7d070fae6a5f538f983cccbbb000fa083216ab0	banner=1 kit-path=1 personal=2
+research/10-larp/LARP-OMM-2.md	W/notes/current/LARP-OMM-2.md	2026-12-09 12:31	4161	c1bceeb9b3fe6bd876326acb4c3ac36bb580ff930fbaedf9f2079fbea3659dd3	banner=1
+research/10-larp/LARP-OMM-3.md	W/notes/current/LARP-OMM-3.md	2026-12-09 12:53	9993	919983e103e9d661207aec4de6aff69c3a13a92735247af934fe2a5f573db2cd	banner=1 personal=1
+research/10-larp/LARP-OMM-4.md	W/notes/current/LARP-OMM-4.md	2026-12-09 14:25	5266	bee5b704336671ae5841e5eeeb38821d55f0f5fcbcfc0445232df3bf771e5e2c	banner=1
+research/10-larp/LARP-OMM-5.md	W/notes/current/LARP-OMM-5.md	2026-12-09 19:21	10765	2d3e19c5c75931dc292c26dbcbf90037e7d4b2226a499fcca85c8dba1fc9cf92	banner=1
+research/10-larp/LARP-PATH-1.md	W/notes/current/LARP-PATH-1.md	2026-12-08 11:51	149872	26a3f637cb8a277d3bf24f4bde67a4721cae8d03ca762dd97caeba16f963d683	banner=1 personal=2
+research/10-larp/LARP-PIECES-1.md	W/notes/current/LARP-PIECES-1.md	2026-12-07 19:05	40956	7828dc388c707ee481b2c07bc25fd6d73140aaa4c6a4de61594437f281011c33	banner=2
+research/10-larp/LARP-PORT-CARD-1.md	W/notes/current/LARP-PORT-CARD-1.md	2026-12-08 15:11	11603	c9c65c08b455ce3c214a58d1cb710a877db44e01c0c571b7b53ebb688165370e	banner=1
+research/10-larp/LARP-PORT-QOL-1.md	W/notes/current/LARP-PORT-QOL-1.md	2026-12-08 15:26	8979	dd70aae61eed88f35c38bb7b03a5d20248796993634efc818129603ae7c31e06	-
+research/10-larp/LARP-RC3-COMBO-1.md	W/notes/current/LARP-RC3-COMBO-1.md	2026-12-09 21:26	11937	fd93aa1c2a688e638171dbd9512f62fde0085e9688654368153f6edbad8c114d	banner=1
+research/10-larp/LARP-RC3-PLAY-1.md	W/notes/current/LARP-RC3-PLAY-1.md	2026-12-09 19:39	6111	275896eb842b65f9ee6959376bc42ec68be061914045e378815903cbb5e8fe12	banner=1
+research/10-larp/LARP-RC3-STACK-1.md	W/notes/current/LARP-RC3-STACK-1.md	2026-12-09 21:07	15496	f63bf9f4f9cfae4d59df470c6e166d4d9e6cbff79d96b91bbfb23bd3bc0f22ea	banner=1
+research/10-larp/LARP-REF-1.md	W/notes/current/LARP-REF-1.md	2026-12-07 08:25	1921	2c4d0226efecdc11eec0af002c966df31a08116e67932ed6e6c2ecc22e54551a	banner=1
+research/10-larp/LARP-RQ-CARD-1.md	W/notes/current/LARP-RQ-CARD-1.md	2026-12-10 16:29	40629	2fb0d74d487b3cdafe704aec740fea4402330dc3c06c6745fab9e97fa4a72fc8	banner=2 personal=1
+research/10-larp/LARP-RQ-CPU-1.md	W/notes/current/LARP-RQ-CPU-1.md	2026-12-10 16:28	38458	cda3f9690fb8f2c57991fdc9a77b03f11ace37bfcdfc710b3ffe10033319563c	banner=2 personal=1
+research/10-larp/LARP-RQ-CROSS-1.md	W/notes/current/LARP-RQ-CROSS-1.md	2026-12-10 16:27	40855	7d73603611a27a72465535fd3971840f882cc4240b5bc9c379bf97da2fffb9eb	banner=2 personal=1
+research/10-larp/LARP-RQ-MEM-1.md	W/notes/current/LARP-RQ-MEM-1.md	2026-12-10 16:29	25343	39f6ba267cab421a12031a84e06bf7dd60253e814e1278ae476f5369d56d95fc	banner=1 kit-quote=1 kit-text=1 personal=1
+research/10-larp/LARP-RQ-RT-1.md	W/notes/current/LARP-RQ-RT-1.md	2026-12-10 16:34	35925	225c59533e3abea7305cd085002ace327d359a092c87c858ddb2a50121049f37	banner=2 kit-path=4
+research/10-larp/LARP-RQ-SETTINGS-1.md	W/notes/current/LARP-RQ-SETTINGS-1.md	2026-12-10 16:31	44066	aa20afe32fcb902a734496de862160371f7e04a89fc9d767805755fcf9f5c12f	banner=2 personal=1
+research/10-larp/LARP-RQ-STUTTER-1.md	W/notes/current/LARP-RQ-STUTTER-1.md	2026-12-10 16:37	38810	8f1dc0ba3634eeccb9cb2ea1a3fe428057a3c0b8bbcbdcee0b9b8b9f1e08aeaf	banner=2 personal=1
+research/10-larp/LARP-RQ-UPSTREAM-1.md	W/notes/current/LARP-RQ-UPSTREAM-1.md	2026-12-10 17:03	374331	cfabdc760b6744c3d5d55604a19f1cafb7bc800fa7f75ed70883e5481a18f09b	banner=2
+research/10-larp/LARP-RT-GRAIN-1.md	W/notes/current/LARP-RT-GRAIN-1.md	2026-12-08 16:19	19549	c0888e52f95dcae196fa05339ae05d5bb0275fe0067faaa1e3745ea33ed0a470	banner=1 personal=1
+research/10-larp/LARP-SEND-1.md	W/notes/current/LARP-SEND-1.md	2026-12-07 20:50	6290	a63854f97d1a0c6ac34dcfa01f1d423112a2c34b5d5b35e68c1f36ba41a86453	banner=1
+research/10-larp/LARP-SGPR-UNIFORM-1.md	W/notes/current/LARP-SGPR-UNIFORM-1.md	2026-12-10 08:48	14514	2bc335ef0ff3558ea0cfe979ee08eceaeee329d3a09e62c40953eb54c484470d	banner=1 kit-quote=2
+research/10-larp/LARP-SHADER-1.md	W/notes/current/LARP-SHADER-1.md	2026-12-09 13:18	17044	49187afaf34d837d7add973f685b3f80d17983a5442553c64550cd69c2db23c1	banner=2
+research/10-larp/LARP-SHADER-2.md	W/notes/current/LARP-SHADER-2.md	2026-12-09 17:06	33595	07d196ff572e6aff40e94bf14e9c1391704906012c4e2f8442e1f2c7b61c7062	banner=1
+research/10-larp/LARP-SLOWDOWN-1.md	W/notes/current/LARP-SLOWDOWN-1.md	2026-12-10 17:05	16881	06b642507f2b07bb17c8b56939aa9cc19e951d0a730e8f6a4955d7e4e5853951	banner=1
+research/10-larp/LARP-STALL-1.md	W/notes/current/LARP-STALL-1.md	2026-12-07 19:28	8124	8a8708893dd61712d467cbe972fdbd0e8c031fa58427f12add8d25ba43ea8016	banner=1
+research/10-larp/LARP-STUTTER-PORT-1.md	W/notes/current/LARP-STUTTER-PORT-1.md	2026-12-10 18:17	15616	05d85d86195849d2a3e302876639612e8d32508a4c069b781cd4d3f0bb2fdef1	banner=1
+research/10-larp/LARP-THREADS-1.md	W/notes/current/LARP-THREADS-1.md	2026-12-07 20:17	5911	ee12df930a1f238ba381b0c6002bda93f18b780f14d46d2fc628d5d0a00d2f2a	banner=1
+research/10-larp/LARP-TRACE-1.md	W/notes/current/LARP-TRACE-1.md	2026-12-07 18:59	14004	8f8919cf7fc5b652250119c0d34a69eff4ab910b62d183cf46cb574b5293db6c	banner=1
+research/10-larp/LARP-UPDATE-1.md	W/notes/current/LARP-UPDATE-1.md	2026-12-10 17:12	6624	bd2dc26402b57191b49a78b8e2c6bfb958572648394172a23e0414bbdd4f5512	banner=1
+research/10-larp/LARP-XLATE-COST-1.counts/sample-table.md	W/notes/current/LARP-XLATE-COST-1.counts/sample-table.md	2026-12-08 20:18	4223	dd7d9728a685b78a35b33ee8d50b93a2afe3bbf1bcb661c552af30b073735f1d	-
+research/10-larp/LARP-XLATE-COST-1.md	W/notes/current/LARP-XLATE-COST-1.md	2026-12-08 20:20	44505	2646d164ade66481b908c96d95838f1766fa715de44114d4e004810987ca14f8	banner=2 kit-path=1 personal=3
+research/11-since-2026-12-05/LEAD-OUTSIDE-1.md	W/notes/current/LEAD-OUTSIDE-1.md	2026-12-07 13:01	18333	b4d416b1e46e8fed8b1552c53952ebd662e3ac0fc4b9a460d17076e7df373347	banner=1
+research/11-since-2026-12-05/LEAD-OUTSIDE-2.md	W/notes/current/LEAD-OUTSIDE-2.md	2026-12-07 13:31	12997	8f5df8df61d2579d37427c8dc7de5a4a0dacc581dd174e9cd767550cb599ad80	banner=1
+research/11-since-2026-12-05/LIB-WRITE-1.md	W/notes/current/LIB-WRITE-1.md	2026-12-07 14:46	12898	05e24c72422fc9863574a448c2f9a4cd3fb252e8f49f0f6b346d54972b883d24	banner=1
+research/11-since-2026-12-05/LIST-STEPS-1.md	W/notes/current/LIST-STEPS-1.md	2026-12-07 06:55	30390	e83bc75394244b6c6b3b8e0173c25a9d7bb9a9b96fc9e7e0389947fa5747dfc6	banner=1
+research/11-since-2026-12-05/LIST-STEPS-2.md	W/notes/current/LIST-STEPS-2.md	2026-12-07 07:28	12382	48a0e3f3b802d6edac96cc69ce874dd532ac38b5170f6c25f42b2d94eb48d506	banner=1
+research/11-since-2026-12-05/LIVE-RES-1.md	W/notes/current/LIVE-RES-1.md	2026-12-06 23:42	10332	a6529dcad617f0d2311a61c7471223b16fc88f929b0f05c78f120f2591b1abfd	banner=1
+research/11-since-2026-12-05/LIVE-RES-2.md	W/notes/current/LIVE-RES-2.md	2026-12-07 00:23	11454	6a3879cd85b51e9657536f42ab9eaffa24219efa9a2a215d587708ff654a5bad	banner=1
+research/11-since-2026-12-05/LIVE-RES-3-REVIEW.md	W/notes/current/LIVE-RES-3-REVIEW.md	2026-12-07 22:02	18879	744c86d89e6d04a85dff75f66baf9e1ce3a94e25c9ab24c5aee5c1f8a8d2824e	banner=1
+research/11-since-2026-12-05/LIVE-RES-3.md	W/notes/current/LIVE-RES-3.md	2026-12-07 00:54	10888	3c0f492988e3893f90468bb788fdbdd589c15c1bf1314ada3717d5b92ece168c	banner=1
+research/11-since-2026-12-05/LIVE-RES-FIX-1.md	W/notes/current/LIVE-RES-FIX-1.md	2026-12-07 00:21	9825	13220c190af00130eb74cd8bf18f8cf3d661719dda6f777f8bf6137f4516fdb9	banner=1
+research/11-since-2026-12-05/LIVE-RES-FIX-2.md	W/notes/current/LIVE-RES-FIX-2.md	2026-12-07 00:42	8243	1897bac07d3b037e74ba222ebd1e89e72919bf31b464775f585f333405664301	banner=1
+research/11-since-2026-12-05/LIVE-SWITCH-1.md	W/notes/current/LIVE-SWITCH-1.md	2026-12-06 21:36	16877	90d825ebda22a125a08f7ba0c19face41c35b4af70c822256ae66a7e360d613b	-
+research/11-since-2026-12-05/MAX-AWAY-1207.md	W/notes/current/MAX-AWAY-1207.md	2026-12-07 16:54	4193	fa31b01f6c1fb9b54f4ccd0d2a8ce96f97881ca4627c927cae1f26cf1dc17f59	-
+research/11-since-2026-12-05/MEASURE-XRT-1.md	W/notes/current/MEASURE-XRT-1.md	2026-12-06 18:01	9036	bbb75edd94a37fd25509294c358fba26f0c12a752c56b438261344d86bef7e4b	banner=1
+research/11-since-2026-12-05/MEM-CENSUS-1.md	W/notes/current/MEM-CENSUS-1.md	2026-12-06 16:03	25942	5e41216294b03d193bf6f5330bb076f787bd9f8d98365d69f916cb987d60b19d	banner=1
+research/11-since-2026-12-05/MEM-GROW-1.md	W/notes/current/MEM-GROW-1.md	2026-12-07 08:02	19947	b4dfe10fdaff36cda081e8c08fa8ee1641a103a6992cf3a7624be4c69eecb45f	banner=1
+research/11-since-2026-12-05/MEM-GROW-FIX-1.md	W/notes/current/MEM-GROW-FIX-1.md	2026-12-07 08:43	16643	d7ce5b83e3776dbbb00054f6ce07db64f5300164e4e60b6ae7acfe2f1106759a	banner=1
+research/11-since-2026-12-05/MEM-GROW-FIX-2.md	W/notes/current/MEM-GROW-FIX-2.md	2026-12-07 09:09	20416	d603aefb5d0aadb9a069664eb0c66d8d40eeb2df48b7d961e41d1f4d45a925e8	banner=1 kit-path=1
+research/11-since-2026-12-05/MERGE-TESTFIX-1.md	W/notes/current/MERGE-TESTFIX-1.md	2026-12-06 09:43	5565	e7276aa0441fb4f640986445f546c4e3630db22330caa555c8428478499f9bde	banner=1
+research/10-larp/MESH-ALLOC-2.md	W/notes/current/MESH-ALLOC-2.md	2026-12-10 18:26	16228	38e7003b53f6334a0d903a4692a16118a8b4a8d76e69030eeb1e1d74ae5feba5	banner=1 kit-path=2
+research/11-since-2026-12-05/MIP-FOOTPRINT-1.md	W/notes/current/MIP-FOOTPRINT-1.md	2026-12-06 18:12	9264	88ef33672a525c24c2da1dc08a1cb0ce0780dbe4d8ef22a01d3afa408e6bea85	banner=1
+research/11-since-2026-12-05/MIRROR-1.md	W/notes/current/MIRROR-1.md	2026-12-08 01:44	17684	387a6d721224f6422a5e1843fe5089b641e5e52618b519c1157b481fe815d1cf	banner=1
+research/11-since-2026-12-05/MODMENU-VIPER-1.md	W/notes/current/MODMENU-VIPER-1.md	2026-12-06 13:40	9168	db1704778c21ae5b9b72d4863156d2822c62f5eb94309d9d6097b1d27edf98c3	banner=1
+research/11-since-2026-12-05/NARROW-BARRIERS-1.md	W/notes/current/NARROW-BARRIERS-1.md	2026-12-07 16:31	12502	a955cd6bb0de959c5e2b88421ae61228c23eea9d6c7c5cf80f29107490b1bfce	banner=1
+research/11-since-2026-12-05/NATIVE-OPT-1.md	W/notes/current/NATIVE-OPT-1.md	2026-12-07 14:47	16882	239fae83213bbadf01df5a6af2f6938c9ac5d134bada1fe4712a85d298b30ba1	banner=1
+research/11-since-2026-12-05/NATIVE-OPT-2.md	W/notes/current/NATIVE-OPT-2.md	2026-12-07 23:34	26172	bfd07fe51647b182115d83764e32f5d425044370acef4fbbff7a0271e8282fe9	banner=1
+research/11-since-2026-12-05/NATIVE-OPT-3.md	W/notes/current/NATIVE-OPT-3.md	2026-12-07 17:22	9825	81b68ce326775db075ae5e6e68fdbbf03231987ba5b096ef46db44d746ed31cb	banner=1
+research/11-since-2026-12-05/NATIVE-RANK-1.md	W/notes/current/NATIVE-RANK-1.md	2026-12-06 11:16	25899	123622fac743224a0c8c80185ca210c0c9c83d329326162b8ba832d7820ba707	banner=1
+research/11-since-2026-12-05/NV-HEAP-CHECK-1.md	W/notes/current/NV-HEAP-CHECK-1.md	2026-12-06 23:36	9857	752a7e2597a4fd4edd80a8e6de7b3f6437c247b74543db2300732b5dd88cdedb	banner=1 workspace=3
+research/11-since-2026-12-05/NV-HEAP-CHECK-2.md	W/notes/current/NV-HEAP-CHECK-2.md	2026-12-07 00:02	8683	62750cbef6b0abb3010a361472e72acd00939d0a10514197d9f698d0c0a896af	banner=1 workspace=3
+research/11-since-2026-12-05/OCCLUSION-1.md	W/notes/current/OCCLUSION-1.md	2026-12-07 08:17	15136	d98b463860fb13f2f96cf6bfe6132cb1187224256dfd6d62bab8f19a9013578f	banner=1 kit-path=1
+research/11-since-2026-12-05/OCCLUSION-DEEP-1.md	W/notes/current/OCCLUSION-DEEP-1.md	2026-12-07 17:02	29053	1858e178a31cbb9ea82cb0d0b6e003139874335fd5531eda3d22f5ab4ea3bd7d	banner=1 kit-path=1
+research/11-since-2026-12-05/ONE-OWNER-HEAP-1.md	W/notes/current/ONE-OWNER-HEAP-1.md	2026-12-07 23:33	12200	fb00ee29ff2dc24950e780e7f419814b69973948cddcf755717b1d27969a1606	banner=1
+research/11-since-2026-12-05/ONE-OWNER-PAGER-1.md	W/notes/current/ONE-OWNER-PAGER-1.md	2026-12-07 23:36	11749	7dacf70a6ee87cbc37eb14b232b1dd12550a49b857e045a5e09648088c343ec4	banner=1
+research/11-since-2026-12-05/ONE-OWNER-PIECES-1.md	W/notes/current/ONE-OWNER-PIECES-1.md	2026-12-07 23:26	10003	0370afdb837ec10172536dc90eb7b6e2574a8581b58c056b749c7ecc307a84ea	banner=2
+research/11-since-2026-12-05/ONE-OWNER-REVIEW-1.md	W/notes/current/ONE-OWNER-REVIEW-1.md	2026-12-07 23:48	16684	b8b7665366e7d6f38d0791d2c67ac60563719b46dabf729651fff01d41ac95cf	banner=2
+research/11-since-2026-12-05/ONE-OWNER-REVIEW-2.md	W/notes/current/ONE-OWNER-REVIEW-2.md	2026-12-07 23:49	18128	6a5ba62dc0ab139433ba9acda8ec04a4b6137c6f41335bc1a750f2d619b785ee	banner=1
+research/11-since-2026-12-05/ONE-OWNER-TEX-1.md	W/notes/current/ONE-OWNER-TEX-1.md	2026-12-07 23:36	8688	b48e767c3637fc039c7e61423e806921e45f6db17621dc23910a128d5365e70b	banner=1
+research/11-since-2026-12-05/OURS-OVER-LARP-1.md	W/notes/current/OURS-OVER-LARP-1.md	2026-12-08 14:55	57159	6a7b10a625078e9d56e26f1f13035a7834c0a5ea79690b8c5378ac7608236cde	-
+research/11-since-2026-12-05/OWN-BARRIERS-1.md	W/notes/current/OWN-BARRIERS-1.md	2026-12-07 20:50	9982	2cf49a9d58b4f24cc03cc0c1cd05f63ffcb8a89ca0a23b080d4d95f6e835da57	banner=1
+research/11-since-2026-12-05/PAGER-WIN-2.md	W/notes/current/PAGER-WIN-2.md	2026-12-08 01:42	19590	0377d574a71d86fc1557ba011c853c21dd3392633d4708c73dcca00779f44bd5	banner=1 kit-quote=1
+research/11-since-2026-12-05/PHYS-RECORD-1.md	W/notes/current/PHYS-RECORD-1.md	2026-12-06 11:44	20293	f9de7a4fdcaee69abba1c4110babf64a2f7299efa745b9d8547fc05c7cb6fdc9	banner=1
+research/11-since-2026-12-05/PIECES-ONE-OWNER-1-TABLE.md	W/notes/current/PIECES-ONE-OWNER-1-TABLE.md	2026-12-07 23:10	8119	a27e924b1258ee6e1ce1122f66a6222dc900c8d071dc80387be370f2c4e2e635	banner=1
+research/11-since-2026-12-05/PIECES-ONE-OWNER-1.md	W/notes/current/PIECES-ONE-OWNER-1.md	2026-12-07 23:23	10584	c453c0bff96de7c7726836584ec515b0bc71d02b30b896c7a8b82f63baf249e3	banner=2
+research/11-since-2026-12-05/PIECES-SEND-LARP-1.md	W/notes/current/PIECES-SEND-LARP-1.md	2026-12-08 01:24	9556	08848ba07389ae04842867df0ca87ca3044ce2ffe990d44c8bd5b43cb0945135	banner=1
+research/11-since-2026-12-05/PIECES-SHARE-1.md	W/notes/current/PIECES-SHARE-1.md	2026-12-07 22:09	7520	c1783af1d15f78b8d64ec14a70fc7bb5636eed4a4f85fd076000b89398c80ea9	banner=1
+research/11-since-2026-12-05/PLAYABLE-1.md	W/notes/current/PLAYABLE-1.md	2026-12-06 12:30	14179	d3332fb1fa7f7ba9553d359357ee7d21de34de05e473806393f240c51104e3d0	banner=1
+research/11-since-2026-12-05/PLAYABLE-2.md	W/notes/current/PLAYABLE-2.md	2026-12-06 12:32	21035	e571bcb7b50ea1b049934894a31ebaa0b58e6d0cb3eee38c0fd53f6e31259d9f	banner=1
+research/11-since-2026-12-05/PREP-ASK-1.md	W/notes/current/PREP-ASK-1.md	2026-12-06 09:02	15989	eb0adf0e00d39d8ab23c2f44b2f9334511d9d512f5f56b6b194d5f9f27e4c0f5	banner=1
+research/11-since-2026-12-05/PREP-GAP-1.md	W/notes/current/PREP-GAP-1.md	2026-12-07 18:19	4837	3757cdb5a99c3805128ddd992ee036620833506e5891d732897ee5fa1061bb79	banner=1
+research/11-since-2026-12-05/PREP-REST-1.md	W/notes/current/PREP-REST-1.md	2026-12-07 22:09	17123	c9c67498cc53f3f5f277db5036e334e028eca131f3140660714c0b900fe59305	banner=1
+research/11-since-2026-12-05/PREP-REST-2.md	W/notes/current/PREP-REST-2.md	2026-12-07 22:52	8903	a7deeebf64d07dbe13d5707fc227a0acfca17b2239b220fa3f9732996c1b0f94	banner=1
+research/11-since-2026-12-05/PROFILER-FIX-1.md	W/notes/current/PROFILER-FIX-1.md	2026-12-06 22:01	6833	9e476b6885bc2dd1f75b38a9bb30637ace70e57405f07227703efd84b88668e3	banner=1
+research/11-since-2026-12-05/PROFILER-WIRE-1.md	W/notes/current/PROFILER-WIRE-1.md	2026-12-06 21:26	3682	962071f7b84f3c290cf485fa58ae70f580d46b46d030a16d3d77c46a773e1560	banner=1
+research/11-since-2026-12-05/PROT-FIX-4.md	W/notes/current/PROT-FIX-4.md	2026-12-06 09:58	16250	cdb6c29307c38767ba7450175d6c803aa079762d6d84e17e3add96e73a786716	banner=1
+research/11-since-2026-12-05/PROT-FIX-REVIEW-4.md	W/notes/current/PROT-FIX-REVIEW-4.md	2026-12-06 10:06	16812	9af27e9a5d976eb41a7cb84adc422f124cec5358717c346e03b90b266607ffa9	banner=1
+research/11-since-2026-12-05/PROT-LAZY-2.md	W/notes/current/PROT-LAZY-2.md	2026-12-06 09:01	32016	c4d8bf091ff058bfa63c095c13baff066ae0ca8da033ab27ce6e96e2093a81f8	banner=3
+research/11-since-2026-12-05/PROT-LAZY-REVIEW-3.md	W/notes/current/PROT-LAZY-REVIEW-3.md	2026-12-06 09:12	22545	07e2231903d6ba4e638cb014a9956983ad547248e0b1e9d4602efac5eb6e8e40	banner=1 kit-heading=2 kit-path=4 kit-quote=1
+research/11-since-2026-12-05/QOL-1.md	W/notes/current/QOL-1.md	2026-12-06 14:23	15165	b125d2c8e757bbaae8e76545ccc7a84055fc614f651afb35529404dddc1e70e8	banner=1
+research/11-since-2026-12-05/READBACK-MARK-1.md	W/notes/current/READBACK-MARK-1.md	2026-12-06 18:03	8999	25ba8f10d8441775875effaf0214bf8cea732fc116638ef42745cf3499a78b42	banner=1 kit-path=1
+research/11-since-2026-12-05/READBACK-POOL-1.md	W/notes/current/READBACK-POOL-1.md	2026-12-06 19:03	8959	6b429a72f0120e7df3554cec7106051e05336bcc3787cc19357d4a29e3c9b5d6	banner=1
+research/11-since-2026-12-05/REFRESH-WAIT-1.md	W/notes/current/REFRESH-WAIT-1.md	2026-12-06 22:07	13846	4a6548fe6119d6544ce917e9b842cb3c5c37b8fe02471edf5e13c6a969a65a9f	banner=1
+research/11-since-2026-12-05/REVIEW-MERGE-1.md	W/notes/current/REVIEW-MERGE-1.md	2026-12-06 06:47	12582	72967c9354db50f10a884fabeec64678a00d01b1963d560473f7bf4f0586ca4d	banner=1
+research/11-since-2026-12-05/RT-CARGLASS-2.md	W/notes/current/RT-CARGLASS-2.md	2026-12-07 22:27	30474	1b4043de80b4b72d99b96c692f419727182683ed9172fa4d5e4260dd867b7294	banner=1
+research/11-since-2026-12-05/RT-CONTRACT-REFUTE-A.md	W/notes/current/RT-CONTRACT-REFUTE-A.md	2026-12-06 01:01	14381	094398944941ed624523961f77400377bba91ff0b71e80b608ec105aa67dc04c	banner=1
+research/11-since-2026-12-05/RT-CONTRACT-REFUTE-B.md	W/notes/current/RT-CONTRACT-REFUTE-B.md	2026-12-06 01:02	17144	c6328e7e986b51eb5a7f99898d42a0359f1ce4bf23eeff4f4fad71f0efd80b56	banner=1 kit-path=2
+research/11-since-2026-12-05/RT-CUBES-1.md	W/notes/current/RT-CUBES-1.md	2026-12-06 17:33	63379	8a08ed659ed0dfd0ce23e8f421f796d1d99abb3709cabb77ee605986a9ffa629	banner=3
+research/11-since-2026-12-05/RT-CUBES-3.md	W/notes/current/RT-CUBES-3.md	2026-12-06 17:33	2933	48e6fd63783a6d9889f4cba69d630f1b0d16dbd88c486f9d30bb1125d6040475	banner=1
+research/11-since-2026-12-05/RT-EPOCH-1.md	W/notes/current/RT-EPOCH-1.md	2026-12-07 18:17	3020	f56f8b4c9147a3e714b98c207ef9286d6f954e81b202d59cf5b15f2c5a605e38	banner=1
+research/11-since-2026-12-05/RT-EPOCH-FIX-1.md	W/notes/current/RT-EPOCH-FIX-1.md	2026-12-07 18:30	10334	385841e1649e03ade4bf098d654efdafd9fc069eb173b6b0f3875ad6b2b86065	banner=1
+research/11-since-2026-12-05/RT-FLICKER-1.md	W/notes/current/RT-FLICKER-1.md	2026-12-07 17:46	6524	0d4ac747725f0dfc8057435c1135d595cf5cb50a3e4ca813ff6ec659be375f3b	banner=1
+research/11-since-2026-12-05/RT-MISS-1.md	W/notes/current/RT-MISS-1.md	2026-12-07 07:28	10669	7d6ca467a505b54eaaafd5decc335a68fe79ed5f9b06cdbb722da3b752648b9c	banner=1
+research/11-since-2026-12-05/RT-SPOTTY-1.md	W/notes/current/RT-SPOTTY-1.md	2026-12-07 07:46	16323	f732674e145cf800fc17f324d375e67f6ff9be06b22d88aa52763581af1bb096	banner=1
+research/11-since-2026-12-05/RT-SPOTTY-2.md	W/notes/current/RT-SPOTTY-2.md	2026-12-07 08:30	10457	d67e9c7fb53b402a7c126a9209a0cd54554c7558473404b976c350fb03ae79c3	banner=1
+research/11-since-2026-12-05/RT-SPOTTY-3.md	W/notes/current/RT-SPOTTY-3.md	2026-12-07 12:44	15186	1ab913b737c8c26ccfe961adb15fb9672d513b817a239f7804463ad39524f173	banner=1
+research/11-since-2026-12-05/RT-SPOTTY-4.md	W/notes/current/RT-SPOTTY-4.md	2026-12-07 13:09	13635	57ce2d9d07d39e1dac2a1b87cbb58a9acd506ebe98138f88e2445119c0757903	banner=1
+research/11-since-2026-12-05/RT-SPOTTY-5.md	W/notes/current/RT-SPOTTY-5.md	2026-12-07 14:09	14200	0d5d9f749e57e8c7fc762630d3f64cbea37015a8c5f33dba9ffc218f7b59fe74	banner=1
+research/11-since-2026-12-05/RT-WAVES-1.md	W/notes/current/RT-WAVES-1.md	2026-12-06 19:00	12909	e4914691c375016006f5592fb87f65e47231a1529925c8cd691daf94c9871017	banner=2
+research/11-since-2026-12-05/SEED-GEN-1.md	W/notes/current/SEED-GEN-1.md	2026-12-07 19:51	9038	c89fbc4ecb5129540c1ea5af8b5d8f100a54574de2989b9e7ee89ef7cc6fe939	banner=1
+research/11-since-2026-12-05/SETTINGS-SCREEN-1.md	W/notes/current/SETTINGS-SCREEN-1.md	2026-12-06 15:11	11173	5bd4afaa7d91f524b42a1efb32f2956f5fa40ca363c79a2ad80e05d42efe3b09	-
+research/11-since-2026-12-05/SHADER-FIX-GUARD-1.md	W/notes/current/SHADER-FIX-GUARD-1.md	2026-12-07 21:16	12118	e97a509b6ad09f2e7d0cf6ae2b4c8f5ab83584288a7c0be814b1cd9285e72546	banner=1
+research/11-since-2026-12-05/SHADER-XLATE-1.md	W/notes/current/SHADER-XLATE-1.md	2026-12-06 12:12	19105	81d055120687349df23dccfc486cd50a3f4bfc018ed32d41bd479a07d10f022a	banner=1
+research/11-since-2026-12-05/SHADER-XLATE-2.md	W/notes/current/SHADER-XLATE-2.md	2026-12-06 21:26	13704	dc34fa7bdc74f08b408267305253a26a42eb412870cd3eaffaccf2f45b447bda	banner=1
+research/11-since-2026-12-05/SHADOW-FLICKER-1.md	W/notes/current/SHADOW-FLICKER-1.md	2026-12-07 17:37	17739	9c03d1d0625b6f32ec64c3e2558f0f99fe152551056f869735f370fec4006695	banner=1 kit-quote=2
+research/11-since-2026-12-05/SHADOW-GHOST-1.md	W/notes/current/SHADOW-GHOST-1.md	2026-12-07 21:54	14053	bdd17083dd0b82e5b6e931d3de6b91363785a3de03f3d9b7f1f102d5f4a5688e	banner=1
+research/11-since-2026-12-05/SHADOW-SHIFT-1.md	W/notes/current/SHADOW-SHIFT-1.md	2026-12-06 12:27	23438	fc524c5eab0902488a0ed79172f5e5f88aed4c39191eaf02ec36401d8b7b353e	banner=1
+research/11-since-2026-12-05/SKIP-INTRO-1.md	W/notes/current/SKIP-INTRO-1.md	2026-12-06 14:58	19590	7a82618c758c7efc7c931112f0238b244ec8b98ed312e75f1cb89671c073c697	banner=1
+research/11-since-2026-12-05/STALE-TEX-1.md	W/notes/current/STALE-TEX-1.md	2026-12-06 18:52	7896	2f8327fd4d5a7d9bcf2d3bc9985d265e269af343fabaa2b8f01ad8a2f813f888	banner=1
+research/11-since-2026-12-05/STALL-1.md	W/notes/current/STALL-1.md	2026-12-06 13:52	12666	16711370ee0ee7facb544bc5b8c0d7a759d75fbafb2266542fdf36fc18b62934	banner=1
+research/11-since-2026-12-05/STALL-STACKS-1.md	W/notes/current/STALL-STACKS-1.md	2026-12-06 19:02	17151	c832ffb003a3799334c977f752d0da200052d976451b8690026f6102668bf4ec	banner=1
+research/11-since-2026-12-05/STORAGE-STREAM-1.md	W/notes/current/STORAGE-STREAM-1.md	2026-12-06 14:16	15324	3e64c02adfee777798208d00b9324b84b9e7628df1e9e6b2b455aa8261b5bbcd	banner=1
+research/11-since-2026-12-05/STRETCH-3-REVIEW.md	W/notes/current/STRETCH-3-REVIEW.md	2026-12-08 00:34	13327	e7b18eae09498235163738190c8bd1c02e7fe8ee4eca8f37ba83323993e772c7	banner=2
+research/11-since-2026-12-05/STRETCH-3.md	W/notes/current/STRETCH-3.md	2026-12-08 00:21	12234	6c31271d3494e9d02c0c8039aa40c26d09de18dbb7681e04de8150bb20d2763c	banner=2
+research/11-since-2026-12-05/STRETCH-4.md	W/notes/current/STRETCH-4.md	2026-12-08 02:01	28021	d1b0fe29ed739227f9648e5774b18879602a955450b58ff1c3c574e557894902	banner=2 kit-path=1
+research/11-since-2026-12-05/STRETCH-BACK-1.md	W/notes/current/STRETCH-BACK-1.md	2026-12-07 16:15	15981	a498937e47b73c2aa36a60594ca659da62235f3632a386067683e962379d53af	banner=2
+research/11-since-2026-12-05/STRETCH-FIX-1.md	W/notes/current/STRETCH-FIX-1.md	2026-12-07 16:14	17310	95a06e16d9123dd27eddf7cbfabef44521eb2ee3ddac63024345b4da8e86687c	banner=1
+research/11-since-2026-12-05/STRETCH-PIECES-1.md	W/notes/current/STRETCH-PIECES-1.md	2026-12-07 23:05	13191	f961a8eb3e8b267ebb7820c70f14d6b90f63f91a2c243fe75c25f041d04a6c5f	banner=2
+research/11-since-2026-12-05/STRETCH-REVIEW-1.md	W/notes/current/STRETCH-REVIEW-1.md	2026-12-07 15:37	17696	bb72fcff07f965a19ed1fb4fd7654304ca2b90156569f2ea6865217cff4cbf27	banner=1
+research/11-since-2026-12-05/STRETCH-REVIEW-2.md	W/notes/current/STRETCH-REVIEW-2.md	2026-12-07 16:25	15230	f9c80a13c5fd9f443a575180b4a57a655c8bac3bf1d8a37d7e5023d66c2ab473	banner=1
+research/11-since-2026-12-05/SUBMIT-ZONES-1.md	W/notes/current/SUBMIT-ZONES-1.md	2026-12-06 23:01	11826	4a580a6ae92ec84f94d62377fca814c53e996971940320a3dcb28f0e675a900f	banner=1
+research/11-since-2026-12-05/TABLE-LISTS-1.md	W/notes/current/TABLE-LISTS-1.md	2026-12-08 02:31	17320	8cb0cee3998b46288cd673d6d674d1f6246fc83756050dbec94b46b7a4855825	banner=1
+research/11-since-2026-12-05/TABLES-ALIGN-1.md	W/notes/current/TABLES-ALIGN-1.md	2026-12-08 02:33	28099	b7203a885bc96f1bd6147d49c0e6ec7ad5d5c3ccdabcea62e9c98ff9b0bae153	banner=1
+research/11-since-2026-12-05/TABLES-ALIGN-REVIEW-1.md	W/notes/current/TABLES-ALIGN-REVIEW-1.md	2026-12-08 01:56	22208	c35a222a24db75a2aa07625bb6c58c934e398e27bb826e28d2fa617da8e9f4c6	banner=1 kit-path=1 kit-quote=1
+research/11-since-2026-12-05/TABLES-FED-OBSERVER-1.md	W/notes/current/TABLES-FED-OBSERVER-1.md	2026-12-07 23:56	5801	a632761c2de2cbc68d3de1bddfb3eab804b0be9ffdb0c9a9bdf4e8a9e334b60f	banner=1
+research/11-since-2026-12-05/TAKE-REVIEW-1.md	W/notes/current/TAKE-REVIEW-1.md	2026-12-07 12:32	15507	3925016e44d2fa9659904abd9cfe529b1df2ef82d22d6099842833d154e3d61c	banner=1
+research/11-since-2026-12-05/TEX-LARP-1.md	W/notes/current/TEX-LARP-1.md	2026-12-08 10:57	114829	ebf12c66891ed4dfef7b47bc15b93989d2dbb70eb428046d4f12d92dc826c0a6	banner=1
+research/11-since-2026-12-05/TEX-REPORT-1.md	W/notes/current/TEX-REPORT-1.md	2026-12-08 02:37	26287	be7746706b37f66ed58aebcdadfbf52413c93890304a61a86d362c100bd41f25	banner=1
+research/11-since-2026-12-05/TILED-NOACCESS-1.md	W/notes/current/TILED-NOACCESS-1.md	2026-12-06 15:11	30702	a0e7d81b42e57855809275bbced557b727e535d15f3bf10e87e6d74e31449b8d	banner=1
+research/11-since-2026-12-05/TREE-POPIN-1.md	W/notes/gpu/TREE-POPIN-1.md	2026-12-06 14:13	4675	f98063ec427b84c347b7178091d78f699a82ea997bd2e652db1aed9cfd11601e	-
+research/11-since-2026-12-05/TREE-VANISH-3.md	W/notes/current/TREE-VANISH-3.md	2026-12-06 15:16	19077	8aba6335e9d08960be68067420f116251e2cb2eae17385b7246a48375c5960b6	banner=1 kit-quote=2
+research/11-since-2026-12-05/TWIN-ALIAS-CONTRACT-1.md	W/notes/current/TWIN-ALIAS-CONTRACT-1.md	2026-12-05 20:36	27393	4546c347443d0a434ea959cc72cbe5515c947fb37fc9f956a8aca0799d6ff4d2	banner=1 kit-heading=1 kit-path=3
+research/11-since-2026-12-05/TWIN-EXACT-2.md	W/notes/current/TWIN-EXACT-2.md	2026-12-06 23:32	56396	aa8619e35df6032ce4262c19ddb50ddeeaac77493404f85b392d863bf8d8da09	banner=1
+research/11-since-2026-12-05/TWIN-EXACT-3.md	W/notes/current/TWIN-EXACT-3.md	2026-12-07 16:57	16813	157573bd1cd4313fbd2f181f5b436652453acc636fdbf91ff9ded3422c4d9380	banner=1
+research/11-since-2026-12-05/TWIN-REVIEW-3.md	W/notes/current/TWIN-REVIEW-3.md	2026-12-07 17:10	26200	46991ff354a635bf81056d074eb7dd2936e1c812e54d6bb708e04f437afe884c	banner=1
+research/11-since-2026-12-05/TWIN-UPLOAD-1.md	W/notes/current/TWIN-UPLOAD-1.md	2026-12-06 21:21	14943	86fd55fc682e310e25adc750eb5872c5a2fd9cf4b12549857aa4bb033cce338e	banner=1
+research/11-since-2026-12-05/ULTRAWIDE-1.md	W/notes/current/ULTRAWIDE-1.md	2026-12-07 13:12	9490	be1bc7ca3fdc4449f7628dba0b758f50e658df3d548ad406d2916fc89a47314b	banner=1
+research/11-since-2026-12-05/UMA-HOT-FIX-1.md	W/notes/current/UMA-HOT-FIX-1.md	2026-12-06 09:57	10321	05e49d60ec41bc9891549ecc76b87fbef2ee8a90fd18a78b64f82756bd0f8501	banner=1
+research/11-since-2026-12-05/UMA-HOT-GATE-1.md	W/notes/current/UMA-HOT-GATE-1.md	2026-12-06 10:22	12371	b387b08bd729e42e4e10af245dae583bfce23567a826a7693da12a9bdc19ee29	banner=1
+research/11-since-2026-12-05/UMA-HOT-REVIEW-1.md	W/notes/current/UMA-HOT-REVIEW-1.md	2026-12-06 09:38	18881	fc36cf1c4cdeb686362c2a477eac0fb2a23cfb0da70a1672cd44ef07afa22c6f	banner=1
+research/11-since-2026-12-05/UMA-HOTSPOTS-1.md	W/notes/current/UMA-HOTSPOTS-1.md	2026-12-06 10:01	30011	f1feb07948e681fd8a33280398dde2f284ac3fe77f6c6cfd8445be73cbd367af	banner=1
+research/11-since-2026-12-05/UMA-MATRIX-1.md	W/notes/current/UMA-MATRIX-1.md	2026-12-06 07:00	31506	7f56b72dd5afab31a0bfe83bc91b1d7366f2342eb4395d36073c8bb05b202a22	banner=2
+research/11-since-2026-12-05/UMA-POSITIVE-2.md	W/notes/current/UMA-POSITIVE-2.md	2026-12-06 09:23	18168	1d95a02d4e38d5e58d5939814d1cbc22ac5df80a3f0b26ce4eb6fc9b453f60c7	banner=1
+research/11-since-2026-12-05/UMA-PRIME-1.md	W/notes/current/UMA-PRIME-1.md	2026-12-06 15:21	23105	f556148704ab9a254a689067100ca75f2a649a44d52c2f53a6e193258a481533	banner=1
+research/11-since-2026-12-05/UPLOAD-FENCE-FIX-1.md	W/notes/current/UPLOAD-FENCE-FIX-1.md	2026-12-06 22:41	15433	fce7a87464e4004d2e705f2b0425927d8c347518f7129e5b97651f74416e7ff3	banner=1
+research/10-larp/VODKA-SCOUT-1.md	W/notes/current/VODKA-SCOUT-1.md	2026-12-10 17:11	64976	a86bc60593036b6dd96f037c1f966f3ea0fe7c24487ea43c414e9f3b3de5e8ee	banner=2 personal=1
+research/10-larp/VOLFOG-REWRITE-1.md	W/notes/current/VOLFOG-REWRITE-1.md	2026-12-10 18:09	15526	99b9be1a821e021e940cfe10d682951f7e9c481f852db2dd2cfe669fee4f4e92	-
+research/11-since-2026-12-05/WATCH-BOUND-1.md	W/notes/current/WATCH-BOUND-1.md	2026-12-07 01:52	7318	34786dadfdb9e16f5e28c21b68ffe3d07e73f5d55f0a03f477ea7bff4a0a9280	banner=1
+research/11-since-2026-12-05/WATER-TURQ-1.md	W/notes/current/WATER-TURQ-1.md	2026-12-07 21:34	11120	ca8883e70bc14ba4057771a541f9b27e3a7e0d319a7f8e19f038a40705d68de8	banner=1
+research/11-since-2026-12-05/WAVE-EXACT-1.md	W/notes/current/WAVE-EXACT-1.md	2026-12-07 13:44	23573	929d3d2a3ff5f15ceea5c0bb405bf5fa2af5159efd1f8b08fbfe6f9e9ba014b7	banner=2
+research/11-since-2026-12-05/WAVE-EXACT-2.md	W/notes/current/WAVE-EXACT-2.md	2026-12-07 15:24	8768	2e399b4a175273d10e2ae1422381ccb40add5d5cbcbf2662237a50fd765fbaf4	banner=2
+research/11-since-2026-12-05/WCHEAP-PORT-1.md	W/notes/current/WCHEAP-PORT-1.md	2026-12-07 21:03	9905	2d24ca25634062c83589a067d4e418826d265b266a6c3b69d08a4fe4a9102ac6	banner=1
+research/11-since-2026-12-05/WRITE-WATCH-1.md	W/notes/current/WRITE-WATCH-1.md	2026-12-06 22:47	36753	4862be6bbcd87f6fb7e4d8f9a806cfb1f9751aaab172778e7bbeb9f6adeff529	banner=1
+research/11-since-2026-12-05/XEL-STUDY-1.md	W/notes/current/XEL-STUDY-1.md	2026-12-09 20:50	21924	1b5c57103d99b98370bbd69f391d63b8044c8e3d36a0967054562faaa33c4174	banner=2 personal=1
+research/12-task-briefs/ARCH3-1-BRIEF.md	W/notes/process/ARCH3-1-BRIEF.md	2026-12-06 08:59	9760	9ce81d86a460f3f04be04c3875a9b7340d6593fb9d16c40023fd92941823c97c	banner=1 personal=1 workspace=1
+research/12-task-briefs/ARCH4-SCOUT-BRIEF.md	W/notes/process/ARCH4-SCOUT-BRIEF.md	2026-12-06 11:45	10820	25d0128b729f72a83d7eb5e5386b64c9bd1e78c993f647478ba3d89f7a72385d	banner=1 workspace=1
+research/12-task-briefs/ARCH4-SEMANTIC-1-BRIEF.md	W/notes/process/ARCH4-SEMANTIC-1-BRIEF.md	2026-12-06 09:03	5748	b1828574657f5604941048930bef517a4832ea965ba422590bf203232376f480	banner=1 workspace=1
+research/12-task-briefs/CAR-RENDER-1-BRIEF.md	W/notes/process/CAR-RENDER-1-BRIEF.md	2026-12-06 20:16	4232	10dc79e003f4bf88083b58e583c193944ea721b9501f9ea821aebadc7ff8e4bc	banner=1 workspace=1
+research/12-task-briefs/CARD-STEPS-LATE-1-BRIEF.md	W/notes/process/CARD-STEPS-LATE-1-BRIEF.md	2026-12-06 21:26	5614	704f878d86a63b2d65260c119743ad1bfa560d8dbd9adeadceb10f6cbae29fa5	banner=1 workspace=1
+research/12-task-briefs/CNF-PORTS-2-BRIEF.md	W/notes/process/CNF-PORTS-2-BRIEF.md	2026-12-06 21:30	5146	ce567f6009aa66c091a0be9a73fdeb6ad5f231cc0a7cadde906a660dfa8da7d1	banner=1 personal=1 workspace=1
+research/12-task-briefs/CNF-RELOOK-2-BRIEF.md	W/notes/process/CNF-RELOOK-2-BRIEF.md	2026-12-06 21:08	6431	bd774efe9c1fae027a3174fc2be74c65ede97d431e9aa04681e717789fbc69bd	banner=1 workspace=1
+research/12-task-briefs/DC-COMMON.md	W/notes/process/DC-COMMON.md	2026-12-10 16:32	3772	e01c0ac15df54fac57cca177d8eed23acc6acaa860ea526ebe393a3d5eac0d5b	workspace=1
+research/12-task-briefs/DESC-DEDUP-1-BRIEF.md	W/notes/process/DESC-DEDUP-1-BRIEF.md	2026-12-06 12:00	4308	0859bc900ad6a1bb5ea76de0bb12e0287fe7b2b9e45b5eee293735e9975fe68d	banner=1 workspace=1
+research/12-task-briefs/DESC-MARKS-3-BRIEF.md	W/notes/process/DESC-MARKS-3-BRIEF.md	2026-12-06 19:51	4352	435beec360797ef59505af60278546a8eaa8765b785afe786ce4c667b89ab1d0	banner=1 workspace=1
+research/12-task-briefs/DESC-NEED-1-BRIEF.md	W/notes/process/DESC-NEED-1-BRIEF.md	2026-12-06 20:11	4613	9a9dce08ec5a84953ca9fc8bbd8d9c745d2f65e1f8724109e42dc34f99bd4717	banner=1 workspace=1
+research/12-task-briefs/DLSS-X-1-BRIEF.md	W/notes/process/DLSS-X-1-BRIEF.md	2026-12-07 00:26	5974	85b41d9601c1ef728fd99bacbcb52629c8138614aa2c4cdb5ebef3488c226bc9	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/FREECAM-FOLLOW-1-BRIEF.md	W/notes/process/FREECAM-FOLLOW-1-BRIEF.md	2026-12-06 11:20	3254	9675473424fa9401bab08eecc6aa87748de9499d33c4cd9f748a97a729c2ef94	banner=1 workspace=1
+research/12-task-briefs/HOST-RT-3-RESTART.md	W/notes/process/HOST-RT-3-RESTART.md	2026-12-06 11:20	5519	96e3c58559cd0dc1cdcdf33a82c9a7268d6125708cb309ab708ad44dddf19ff0	banner=1 workspace=1
+research/12-task-briefs/HOST-RT-REFLECT-1-BRIEF.md	W/notes/process/HOST-RT-REFLECT-1-BRIEF.md	2026-12-06 21:12	7739	a793eb09e6b75d1e35830541a9361f84a7d37c59fbf2ec52c7287b7fd0d7d3c2	banner=1 personal=1 workspace=1
+research/12-task-briefs/HYBRID-PLACE-2-BRIEF.md	W/notes/process/HYBRID-PLACE-2-BRIEF.md	2026-12-06 20:02	6113	72c676376f2ba33ba11a6a2787c85ce67829b9d8ad63d48b81ddb93877040e3a	banner=1 workspace=1
+research/12-task-briefs/HYBRID-TILE-PROOF-1-BRIEF.md	W/notes/process/HYBRID-TILE-PROOF-1-BRIEF.md	2026-12-06 20:15	3991	dc3975bd282f3321949173d1cc3efd2e5594f4f84d56450311c9fc3535d7e602	banner=1 workspace=1
+research/12-task-briefs/LIVE-RES-1-BRIEF.md	W/notes/process/LIVE-RES-1-BRIEF.md	2026-12-06 23:14	5850	2ae074f2d57a45d9ef8ea673a51ece5f3d1b32ae27059e7234ddd14bcca3d560	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/LIVE-RES-2-BRIEF.md	W/notes/process/LIVE-RES-2-BRIEF.md	2026-12-07 00:05	5698	06b5d2c9ba47d52c24ce7b6893dcc61a5e5507e45d9a1356c5cf71bcb4948f5e	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/LIVE-RES-3-BRIEF.md	W/notes/process/LIVE-RES-3-BRIEF.md	2026-12-07 00:44	7483	ae98a00a5d52f920e71c1c129a892b73a62267c263cee0f8bc575330420eee93	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/LIVE-RES-FIX-1-BRIEF.md	W/notes/process/LIVE-RES-FIX-1-BRIEF.md	2026-12-07 00:09	6309	2e0b4cd05cfaf3df081138e03921719c90410992a703092ae3c1a86a322a1f67	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/LIVE-RES-FIX-2-BRIEF.md	W/notes/process/LIVE-RES-FIX-2-BRIEF.md	2026-12-07 00:26	4853	d8a3d4ca7632a4a22ee1d4c51d466776cc465fcd7c6e33d505ffa678954fc703	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/LIVE-SWITCH-1-BRIEF.md	W/notes/process/LIVE-SWITCH-1-BRIEF.md	2026-12-06 20:31	4211	d41a763e7e456eafd12c2e406e9f2f3622820a19728420d607c05946476bd025	banner=1 workspace=1
+research/12-task-briefs/MEM-CENSUS-1-BRIEF.md	W/notes/process/MEM-CENSUS-1-BRIEF.md	2026-12-06 14:57	7052	12e393c2b0f833519055da25df01f36d3206c1b5b2099ae2ea8407debdb84fb8	banner=1 kit-path=1 personal=1 workspace=1
+research/12-task-briefs/NV-HEAP-CHECK-1-BRIEF.md	W/notes/process/NV-HEAP-CHECK-1-BRIEF.md	2026-12-06 23:08	4603	83566ef0d4151bee6099dcfc5e0a26c1e723d3f378905d1493aec39e50f8f44e	banner=1 personal=1 workspace=1
+research/12-task-briefs/NV-HEAP-CHECK-2-BRIEF.md	W/notes/process/NV-HEAP-CHECK-2-BRIEF.md	2026-12-06 23:54	4560	64b7df3d1310bca65203495cfa708ac779283df626af2a84fd2f6ccc583f4579	banner=1 personal=1 workspace=1
+research/12-task-briefs/PHYS-RECORD-1-BRIEF.md	W/notes/process/PHYS-RECORD-1-BRIEF.md	2026-12-06 11:09	5804	17ec800cfaaad2e8802605555e664a8f71cfefd8734a2c43f1c04557a236ed58	banner=1 workspace=1
+research/12-task-briefs/PROFILER-WIRE-1-BRIEF.md	W/notes/process/PROFILER-WIRE-1-BRIEF.md	2026-12-06 20:55	7614	b3a63b7e1b6fdae6b3a20d921f62bdc2503457b7bd9239bd6dd07ca171cdc0d5	banner=1 personal=1 workspace=1
+research/12-task-briefs/RT-CUBES-1-RESTART.md	W/notes/process/RT-CUBES-1-RESTART.md	2026-12-06 11:20	4085	d4b9437a5d626d88faa1c96e933cf15808c330890be755697f0bdd1b84d2c4cf	banner=1 workspace=1
+research/12-task-briefs/SEMANTIC-OWN-1-BRIEF.md	W/notes/process/SEMANTIC-OWN-1-BRIEF.md	2026-12-05 20:33	2999	6b2df68ded95d13932a97393dc7fa7446af4e52f1556d3128b48ffcd5ab4c93b	banner=1
+research/12-task-briefs/SHADER-XLATE-1-BRIEF.md	W/notes/process/SHADER-XLATE-1-BRIEF.md	2026-12-06 11:19	4036	c362e04c83776bcd1fa6ca2aa0d29794db3462ed1d85787b0f0d8bb632a43745	banner=1 workspace=1
+research/12-task-briefs/SHADER-XLATE-2-BRIEF.md	W/notes/process/SHADER-XLATE-2-BRIEF.md	2026-12-06 20:30	4995	9b0b0a3dcb31ad6e168c37ce8bb268f618a28f7241541fb0f2c06b604bfdc73b	banner=1 workspace=1
+research/12-task-briefs/SUBMIT-ZONES-1-BRIEF.md	W/notes/process/SUBMIT-ZONES-1-BRIEF.md	2026-12-06 22:45	3736	5161c13153dea53ec99bc8b5b36a9b19a3c0588fae02823fa34dc98134bf59ae	banner=1 workspace=1
+research/12-task-briefs/TILED-NOACCESS-1-BRIEF.md	W/notes/process/TILED-NOACCESS-1-BRIEF.md	2026-12-06 12:21	4131	c22eeb9320a2cb586d3721cb08314768f4a7e7d7814f35532dcccac4a095ca1a	banner=1 workspace=1
+research/12-task-briefs/TWIN-EXACT-2-BRIEF.md	W/notes/process/TWIN-EXACT-2-BRIEF.md	2026-12-06 20:44	5421	c89edc41ff91e0c2729731a835e62cf788a723b5249de8a275a9d160e6f6c634	banner=1 workspace=1
+research/12-task-briefs/TWIN-UPLOAD-1-BRIEF.md	W/notes/process/TWIN-UPLOAD-1-BRIEF.md	2026-12-06 20:49	11084	e63b6fbb3206c5f51b38e8291ffee81555239eee178a32d694feee2e6c96b25a	banner=1 personal=1 workspace=1
+research/12-task-briefs/USER-LEADS-1206-1753.md	W/notes/process/USER-LEADS-1206-1753.md	2026-12-06 18:52	2243	72b3e9e387ffa473e58535247a9e8b50eec8c6978a34a4ad306872e205e3d438	-
+research/12-task-briefs/VOLFOG-REWRITE-1-BRIEF.md	W/notes/process/VOLFOG-REWRITE-1-BRIEF.md	2026-12-10 16:56	4333	fbc31df0933421db3a213526e7261a06e988b9f6e037769df9d763f900401a49	banner=1
+research/12-task-briefs/VOLFOG-REWRITE-1-RESUME.md	W/notes/process/VOLFOG-REWRITE-1-RESUME.md	2026-12-10 17:30	1946	1ded1f07ed52715ea527497dfdbca753a91f415b3d691a20932b61d86b140017	-
+research/12-task-briefs/WHIPLASH-HUNT-1-BRIEF.md	W/notes/process/WHIPLASH-HUNT-1-BRIEF.md	2026-12-06 18:25	5997	775b6ad1c9d1d9a101ebee18e41a33cdd6297953ee6e3a322713d76f7a7e17ba	banner=1 personal=2 workspace=1
+research/12-task-briefs/WHIPLASH-PORTS-BRIEF.md	W/notes/process/WHIPLASH-PORTS-BRIEF.md	2026-12-06 18:51	8237	9e02eb4157787f80bdb00c25045407a5447a0a95374686aa94f04956b286dd7c	banner=1 kit-path=1 personal=1 workspace=1
+research/11-since-2026-12-05/CNF-FIXES-PORT-1.md	W/notes/gpu/CNF-FIXES-PORT-1.md	2026-12-06 00:56	13009	16810c07d13311f704deb0673e569e8bf4ebcfc569132cfc09e6c8fd735ac101	banner=1
+research/11-since-2026-12-05/CNF-MATCH-1.md	W/notes/gpu/CNF-MATCH-1.md	2026-12-06 01:06	19193	901f22bf8893b62aed40ea425cfc6a6d3c4509cfde16edea8b4ae1cfee4122ae	personal=2
+research/11-since-2026-12-05/HOST-RT-1.md	W/notes/gpu/HOST-RT-1.md	2026-12-06 12:12	60842	a878c0b345c26da901240b5493347ff4fe603d4c5756bbef9eb67f2fc846c205	banner=3 kit-path=2
+research/11-since-2026-12-05/HOST-RT-REVIEW-2.md	W/notes/gpu/HOST-RT-REVIEW-2.md	2026-12-06 08:59	16528	3569733354ecaaa470612dc1781994ee22daebdd47b7cf47bb05c9ad23670242	banner=1 kit-path=1 kit-text=1
+research/11-since-2026-12-05/WHIPLASH-HUNT-1.md	W/notes/upstream/WHIPLASH-HUNT-1.md	2026-12-06 18:49	26695	2c22c466b70b2e93024ec74d1abb5e88c59f99868f3ddebf2ff6e688f24e4972	banner=2 personal=1
+history/handoffs/OVERNIGHT-2026-12-06.md	W/notes/handoffs/OVERNIGHT-2026-12-06.md	2026-12-06 04:06	1615	691b16a201e24edf9ead5a6d7a0e97307b3dd5ab81bf1735fb0c8b6af227ead6	banner=1
+contracts/FPS.md	W/docs/contracts/FPS.md	2026-12-06 11:26	2193	4740e97fe84b47fabedaac4f629d92cd7d9df37b3a8c1f06d541296803ca2ce8	-
+contracts/RT.md	W/docs/contracts/RT.md	2026-12-06 01:05	40198	1e46e99a42b9d1a0d09da418a4aa456708f0b71bc691153c0f566c3e9f779601	banner=1 kit-heading=5 kit-path=7
+history/handoffs/MAX-MORNING-2026-12-08.md	W/MAX-MORNING.md	2026-12-08 10:47	50744	ccb26de0779e534cfe5c29b71c6606b6c33593464eaa083b270abe806c3c4f4f	secret=1 withheld-line=1
+history/board/WORKBOARD-2026-12-03_2026-12-06.md	W/archive/workboard/WORKBOARD-2026-11-26_2026-12-06.md (lines 3204-end)	2026-12-06 06:25	2366188	0633c9b7c028188e88d682cc4160544e7dc64f5804dbadc9fad68bf9a94e54a2	banner=6 personal=2
+history/board/WORKBOARD-2026-12-06_2026-12-10.md	W/WORKBOARD.md	2026-12-10 18:27	1033420	1a997d0b29110b7e83c0d2a2155f0326590e9d7214493760170bd1878d6cd1e0	kit-path=1 personal=13

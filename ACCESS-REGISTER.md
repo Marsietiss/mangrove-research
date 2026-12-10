@@ -1,5 +1,9 @@
 # Access register
 
+> **Historical.** Written while this archive was private (2026-12-03 to 12-10). The confidentiality rule was lifted on
+> 2026-12-10 ([CONFIDENTIALITY.md](CONFIDENTIALITY.md)); nothing below restricts access now. Kept as a record of who saw
+> what.
+
 ## This archive
 
 | who | what | since | granted by |
