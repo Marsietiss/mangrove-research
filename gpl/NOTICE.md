@@ -2,7 +2,8 @@
 
 Everything in this folder is, or is derived from, **VIctory** (upstream Marvisak/VIctory and its contributors), which is
 licensed **GPL-3.0-or-later**. The licence text is in [COPYING](COPYING). It stays under that licence with its authors'
-copyright. The Mangrove Research License does not apply to it and adds no restriction to it.
+copyright. The CC BY 4.0 licence of the
+research text does not apply to it and adds no restriction to it.
 
 | path | what it is | attribution |
 |---|---|---|

@@ -12,7 +12,7 @@
 
 No collaborator, team, deploy key or app grant is recorded for it. GitHub cannot switch off forking for a private
 repository owned by a user account (organisation-only setting); with no collaborators nobody can fork it. Record every
-grant here **before** making it: who, what, when, on what terms (LICENSE section 1 and 7).
+grant here **before** making it: who, what, when, on what terms (sections 1 and 7 of the earlier private licence, replaced on 2026-12-10).
 
 Agents running on the owner's PC (including a friend's Codex session that works there, see HANDOFF-FRIEND) can read the
 local copy. Whether that friend can read this folder has not been decided in anything recorded.

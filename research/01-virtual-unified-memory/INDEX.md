@@ -20,7 +20,6 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [NATIVE-ARCH-SHARE.md](NATIVE-ARCH-SHARE.md) | 2026-12-02 01:24 | Native low-level architecture: evidence-led progress brief | - |
 | [ZEROCOPY-GAP.md](ZEROCOPY-GAP.md) | 2026-11-30 23:21 | ZEROCOPY-GAP: landing lines with gaps, measured (2026-11-30, 22:45) | personal=2 |
 | [ZEROCOPY-IDEAS.md](ZEROCOPY-IDEAS.md) | 2026-12-01 00:57 | ZEROCOPY-IDEAS: judged list (12-01, judge of the dark-magic-ideas workflow) | kit-path=9 |
-| [ZEROCOPY-MASTER-PLAN-1.md](ZEROCOPY-MASTER-PLAN-1.md) | 2026-12-03 00:10 | ZEROCOPY-MASTER-PLAN-1: the contributor's seven-step plan, reconciled (2026-12-03) | - |
 | [ZEROCOPY-NEXT.md](ZEROCOPY-NEXT.md) | 2026-11-30 21:59 | ZEROCOPY-NEXT: the next buildable zero-copy step for MAX (2026-11-30, design only) | kit-path=18 |
 | [ZEROCOPY-OUTLINE.md](ZEROCOPY-OUTLINE.md) | 2026-11-30 13:06 | Zero-copy: outline and expected gains (MAX, 30 Nov ~13:15) | - |
 | [ZEROCOPY-OWNERSHIP-ROADMAP.md](ZEROCOPY-OWNERSHIP-ROADMAP.md) | 2026-12-02 07:34 | Zero-copy ownership roadmap: the win is DELETING WORK, not moving bytes | - |

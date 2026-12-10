@@ -25,8 +25,6 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [GPU-UPLOAD-CANARY-1.md](GPU-UPLOAD-CANARY-1.md) | 2026-12-02 13:27 | GPU-UPLOAD CANARY 1 (test sub-agent, 2026-12-02) | - |
 | [GPURO-FIX-REVIEW-1.md](GPURO-FIX-REVIEW-1.md) | 2026-12-02 10:39 | GPURO-FIX-REVIEW-1 (independent review, docs only; nothing built or run) | - |
 | [HAND-NICK-ZEROCOPY.md](HAND-NICK-ZEROCOPY.md) | 2026-12-02 04:16 | Hand-off: zero-copy substrate is live but not biting — scope question | - |
-| [HEAP-TYPE-HYPOTHESIS-1.md](HEAP-TYPE-HYPOTHESIS-1.md) | 2026-12-03 02:25 | HEAP-TYPE-HYPOTHESIS-1: is the imported-heap penalty our zero-copy root cause? (2026-12-03) | - |
-| [HEAP-TYPE-REFUTE-1.md](HEAP-TYPE-REFUTE-1.md) | 2026-12-03 02:13 | HEAP-TYPE-REFUTE-1: independent refute of HEAP-TYPE-HYPOTHESIS-1 (2026-12-03) | - |
 | [HOMES-2-REVIEW-1.md](HOMES-2-REVIEW-1.md) | 2026-12-02 13:01 | HOMES-2-REVIEW-1: independent review of VICTORY_HOME_REBAR (stage 2) | - |
 | [HOMES-2.md](HOMES-2.md) | 2026-12-02 12:33 | HOMES-2: memory at the source, stage 2 (VICTORY_HOME_REBAR) | - |
 | [MAX-WAVE1-CHECK.md](MAX-WAVE1-CHECK.md) | 2026-11-30 16:04 | MAX-WAVE1-CHECK: lxcky77's zero-copy Wave 1, built and run on Windows + RTX 5080 (2026-11-30) | - |
@@ -34,12 +32,10 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [MAX-ZEROCOPY-1.md](MAX-ZEROCOPY-1.md) | 2026-11-30 13:05 | MAX-ZEROCOPY-1: zero-copy design (GPU reaches title memory directly for chosen classes) (2026-11-30) | kit-path=5,personal=1 |
 | [MAX-ZEROCOPY-STATUS.md](MAX-ZEROCOPY-STATUS.md) | 2026-12-02 17:32 | Zero-copy status handoff (2026-12-02, MAX) | - |
 | [MAX-ZEROCOPY0.md](MAX-ZEROCOPY0.md) | 2026-11-30 14:01 | MAX-ZEROCOPY0: zero-copy stage 0 results (probes on the card, 2026-11-30) | kit-path=2,personal=1 |
-| [NICK-413-REPLY.md](NICK-413-REPLY.md) | 2026-12-02 04:58 | @procotos-art full reply on [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413), relayed by user 2026-12-02 (THEIRS until we verify on our tree) | - |
 | [NICK-CONFIRMATIONS.md](NICK-CONFIRMATIONS.md) | 2026-12-02 04:47 | What we most need @procotos-art to confirm | - |
 | [NICK-FIXES-1.md](NICK-FIXES-1.md) | 2026-12-02 05:35 | NICK-FIXES-1: implement procotos-art's L0 DMA / WC_BAR / asking fixes (build sub-agent, 2026-12-02) | - |
 | [NOOP-REVIEW-1.md](NOOP-REVIEW-1.md) | 2026-12-01 11:28 | NOOP-REVIEW-1: independent review of max/noop-flush (d527a11a8, de6e8af15 on 4d97b1b0d) | - |
 | [PLACE-GARLIC-2.md](PLACE-GARLIC-2.md) | 2026-12-02 17:51 | PLACE-GARLIC-2: class 2 in the card's memory, the CPU mapping at the title's address (2026-12-02) | - |
-| [PLACE-ONION-1.md](PLACE-ONION-1.md) | 2026-12-02 17:03 | PLACE-ONION-1: onion-class reservations read by the card in place (stage 1) | - |
 | [READER-REDIRECT-1.md](READER-REDIRECT-1.md) | 2026-12-02 14:06 | READER-REDIRECT-1: the readers of title memory, and how each reaches the PC side | personal=1 |
 | [READER-REDIRECT-BUILD-1.md](READER-REDIRECT-BUILD-1.md) | 2026-12-02 14:48 | READER-REDIRECT BUILD 1: reader kinds (R0), producer exemption (R1), per-piece gate (R2) | - |
 | [REUSE-REVIEW-1.md](REUSE-REVIEW-1.md) | 2026-12-01 12:56 | REUSE-REVIEW-1: max/alloc-reuse (f1b90972a, 4f04e029d, 23d37f093, 5f40437ac on 4d97b1b0d) | - |

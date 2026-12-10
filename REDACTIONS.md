@@ -47,18 +47,32 @@ were already here (the first build had missed kit paths in short forms, the game
 | local paths of the workspace (`W`, `[workspace]`) | 45 | 0 |
 | personal names, user folder, game folder (`%USERPROFILE%`, `[game folder]`, `[personal id redacted]`, public handle in place of a real name) | 65 | 105 |
 | title, company and character names, headings and top-level documents only | 0 | 2 |
-| lines carrying a contributor's unpublished results (`[withheld: ...]`) | 1 | 22 |
+| passages relaying a contributor's unpublished plan or package (`[withheld: ...]`) | 0 | 14, in 4 files |
 | "private / confidential" banners and header tags removed | 380 | 39 |
 
 Markers new in this pass: `[game folder]` (the local path of the game dump) and
-`[withheld: a contributor's unpublished results]`.
+`[withheld: a contributor's unpublished plan or package]`.
 
 The git history of the code branch that is published was rewritten with the same redactor, executables were removed from
 it, and author and committer identities were replaced by public handles with no-reply addresses.
 
 ## Withheld
-Four notes, and the lines elsewhere that repeated their figures, are not published: they report a contributor's own
-results, shared with this project on the condition that they not be published. They come back if the contributor agrees.
+By the owner's decision of 2026-12-10, removed from the files and from the whole git history:
+
+| what | removed |
+|---|---|
+| a contributor's zero-copy master plan (no terms recorded) | `ZEROCOPY-MASTER-PLAN-1.md` |
+| notes mostly built from that contributor's placement design and heap-type prior | `PLACE-ONION-1.md`, `HEAP-TYPE-HYPOTHESIS-1.md`, `HEAP-TYPE-REFUTE-1.md` |
+| a walk-through of that contributor's reference package | `RING-ROUTE-REFERENCE-1.md` |
+| a copy of a relayed reply (public at [its source](https://github.com/readmet3xt-lab/foxhound/issues/413#issuecomment-7333168483)) | `NICK-413-REPLY.md` |
+| passages that relay the plan, the package or documents sent with them | 10 board lines, 2 passages of `STEP1-COUNT-BY-BLOCK-DESIGN-1.md`, 1 each of `RING-HOST-1.md` and `MAX-ZEROCOPY-STATUS.md` |
+
+Not removed: single figures and mechanisms that this project's own notes cite from that contributor, marked THEIRS, and
+file names of the removed notes where later notes refer to them.
+
+Results by **lxcky77** (four notes and the lines elsewhere that carried their figures) were held back in the first pass
+and are now included, with credit.
+
 Also left out: other people's documents, and correspondence with a contributor that includes unsent drafts.
 
 ## Limits (do not read this as "clean")
@@ -66,7 +80,7 @@ Also left out: other people's documents, and correspondence with a contributor t
 - Paraphrases of the kit, API identifiers, bare header file names and the contracts' rule structure are kept.
 - Notes name the game, the platform, public handles and other people's work. These were **not** removed (game and
   company names are neutralised only in headings and top-level documents added or touched on 12-10).
-- Third-party posts quoted or relayed in notes are kept (PROVENANCE.md).
+- Third-party posts quoted or relayed in notes are kept (PROVENANCE.md, THIRD-PARTY-SOURCES.md).
 - The scan is pattern-based. It can miss things; report anything that should not be here.
 - Screenshots, recordings and images are not in the archive, so links to them in notes lead nowhere.
 

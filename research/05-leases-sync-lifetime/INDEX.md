@@ -62,7 +62,6 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [RING-PUTBACK-REFUTE-A.md](RING-PUTBACK-REFUTE-A.md) | 2026-12-02 09:36 | RING-PUTBACK-REFUTE-A (independent, lens A: contract and data loss). Documents only. | kit-quote=1,kit-path=2 |
 | [RING-PUTBACK-REFUTE-B.md](RING-PUTBACK-REFUTE-B.md) | 2026-12-02 09:34 | RING-PUTBACK-REFUTE-B (independent, lens B: cost, evidence, can the tests fail). Documents only. | - |
 | [RING-ROUTE-DESIGN-1.md](RING-ROUTE-DESIGN-1.md) | 2026-12-02 22:54 | RING-ROUTE-DESIGN-1: the direct-read ring route (OP-9), one committed substitution | - |
-| [RING-ROUTE-REFERENCE-1.md](RING-ROUTE-REFERENCE-1.md) | 2026-12-02 22:24 | RING-ROUTE-REFERENCE-1: the direct-read ring route, mechanism extraction (2026-12-02) | - |
 | [RING-ROUTE-REFUTE-A-1.md](RING-ROUTE-REFUTE-A-1.md) | 2026-12-02 22:42 | RING-ROUTE-REFUTE-A-1: independent refute, lens A (contract and data loss) | - |
 | [RING-ROUTE-REFUTE-B-1.md](RING-ROUTE-REFUTE-B-1.md) | 2026-12-02 22:37 | RING-ROUTE-REFUTE-B-1: independent refute of the direct-read ring route (OP-9) | - |
 | [RINGBOOK-1.md](RINGBOOK-1.md) | 2026-12-02 11:46 | RINGBOOK-1: the ring book, stage 1 (shadow -> live for booked ring spans) | - |

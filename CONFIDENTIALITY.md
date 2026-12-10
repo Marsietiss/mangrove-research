@@ -12,7 +12,13 @@ Two things did not change, because they come from law and privacy rather than fr
   user names or paths, API keys, webhooks or tokens; no game files, executables, debug symbols, memory dumps, shader
   caches or data extracted from a game.
 
-Lifting the owner's rule does not release other people's material. Anything a contributor shared on the condition that
-it not be published stays out until they agree ([REDACTIONS.md](REDACTIONS.md), "Withheld").
+The owner also decided on 2026-12-10:
 
-Licensing is separate from confidentiality: see [LICENSE](LICENSE).
+- The notes that state, in the project's own words, what the platform's documentation guarantees (the contracts and
+  findings) are published. The kit rule above still applies to them.
+- Results by **lxcky77** are published, with credit.
+- A contributor's zero-copy plan and reference package, for which no terms are recorded, and a copy of one relayed reply
+  are **not** published ([REDACTIONS.md](REDACTIONS.md), "Withheld").
+
+Licensing is separate from confidentiality: the research text is under CC BY 4.0, the code under GPL-3.0-or-later
+([LICENSE](LICENSE)).

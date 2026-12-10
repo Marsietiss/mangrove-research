@@ -7,7 +7,16 @@ and the machinery around them, can be removed, and what contract must then hold.
 
 This repository holds notes, measurements, models and code history. It ships **no game files, no executables and no
 platform development-kit material**. The owner's earlier confidentiality rule was lifted on 2026-12-10
-([CONFIDENTIALITY.md](CONFIDENTIALITY.md)); the terms that apply to the text are in [LICENSE](LICENSE).
+([CONFIDENTIALITY.md](CONFIDENTIALITY.md)).
+
+## Licence
+
+- **Research text**: [Creative Commons Attribution 4.0](LICENSE) (CC BY 4.0). Attribute it to
+  "Marsietiss and contributors".
+- **Code**: **GPL-3.0-or-later**, not CC BY. That is [gpl/](gpl/NOTICE.md), the source files and scripts elsewhere
+  (such as the Lean files), code excerpts quoted in notes, and the branch `code/exp-codex-full-arch`.
+- **Other people's work** stays theirs and is credited: [PROVENANCE.md](PROVENANCE.md), with links to the public
+  threads in [THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md). Results by **lxcky77** are included with credit.
 
 **Update 2026-12-10**: everything researched from 12-05 evening to 12-10 is added: the move to a second runtime, Larp
 ([research/10-larp](research/10-larp/INDEX.md)), the native-GPU, memory, ray-tracing and picture work
@@ -44,7 +53,8 @@ Idea: one canonical backing with many views; mappings are access paths; consumer
   frame). That run's timing arm was void; these are its counters. Redundancy is not recoverable frame time.
 - **HYPOTHESIS**: that canonical shared backing removes whole categories of work (shadows, guards, compares, sends,
   merges) and that this is worth more than the transfer time. No end-to-end measurement supports it yet.
-- Third-party input: the seven-step master plan is a contributor's (marked THEIRS in the note).
+- Third-party input: a contributor's zero-copy master plan shaped this topic. It has no recorded terms and is not
+  included; later notes cite single figures from it, marked THEIRS ([REDACTIONS.md](REDACTIONS.md), "Withheld").
 
 ### 2. Physical backing, aliasing and allocation models
 Files: [research/02-backing-aliasing-allocation](research/02-backing-aliasing-allocation/INDEX.md).
@@ -220,7 +230,8 @@ about this research), [history/board](history/board/INDEX.md) (WORKBOARD and CON
 
 ## Redactions, provenance, runs
 [REDACTIONS.md](REDACTIONS.md) (what was removed or withheld, limits, missing material), [PROVENANCE.md](PROVENANCE.md)
-(whose work is whose), [ACCESS-REGISTER.md](ACCESS-REGISTER.md) (historical: who saw what while it was private),
+(whose work is whose), [THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md) (other people's public threads),
+[ACCESS-REGISTER.md](ACCESS-REGISTER.md) (historical: who saw what while it was private),
 [TIMELINE.md](TIMELINE.md), [evidence/runs/RUNS.md](evidence/runs/RUNS.md).
 
 Commit ids quoted in notes refer to the project's working repositories. The code history published here was rewritten to
@@ -229,8 +240,9 @@ remove personal data, so ids on its branches differ from the ids in the notes.
 ## Not in this archive
 Platform SDK or kit files and text; game binaries, saves, shader and pipeline caches, extracted game data; executables;
 credentials and `env.txt`; full run logs (cited by path); `ledger/runs.jsonl`, `runs.sqlite` and `launchsets.jsonl`;
-recordings and screenshots; other people's documents, patches, gists and reference packages; scout drops and community
-chat exports; release notes and tester reports; the code and notes graphs; session transcripts.
+recordings and screenshots; other people's documents, patches, gists and reference packages, including a contributor's
+plan and the notes that are mostly built from it; scout drops and community chat exports; release notes and tester
+reports; the code and notes graphs; session transcripts.
 
 Code: branch `code/exp-codex-full-arch` holds the source history of the VIctory-derived line as of 2026-12-05
 (`exp/codex-full-arch`), under the GPL. Later code is cited by commit id in the notes and is not in this repository.
