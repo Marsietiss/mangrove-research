@@ -1,7 +1,7 @@
 # MAX-LOWPRIVATE-1: the 32-bit graphics reservation through write-watched private memory (`VICTORY_LOW_PRIVATE_WATCH`) (2026-11-30)
 
 Branch `exp/max-lowprivate` (worktree `W\build-max-lowprivate`, own `target\`), from `exp/max-titlewins` 0153d5750.
-Source: POMXARK `LOW_PRIVATE_WATCH`, trustno1-coder/VIctory-NVIDIA discussion #3556, patch POMXARK/victory-pc-opt 4e591de
+Source: POMXARK `LOW_PRIVATE_WATCH`, [trustno1-coder/VIctory-NVIDIA discussion #3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556), patch POMXARK/victory-pc-opt 4e591de
 (read with `gh api`, GET/query only). Ported by hand, and redesigned where the patch breaks the console contract (s2).
 Kit: GDKX 10.0.26100.9661, `[kit-dir:52e6d8ab]`, docs root
 `[kit-docs-root]/` (`KIT\` below).

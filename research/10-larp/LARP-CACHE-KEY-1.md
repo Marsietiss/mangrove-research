@@ -40,7 +40,7 @@ Split of the 2loop run: translation ~1,280 thread-s (16 %); driver creation of 1
 - The warm manifest is not on this path: manifest_skipped=0 in both runs. Left unchanged (its identity keeps
   every switch: conservative).
 - The new exe's first run re-translates all once (~192 s) in any mode: the key hashes the translator sources
-  and shader_cache.rs (existing design; upstream #3310/#3099 address that).
+  and shader_cache.rs (existing design; [upstream #3310](https://github.com/larpcity/larp/pull/3310)/#3099 address that).
 
 ## 2. Design
 `LARP_CACHE_KEY_PER_SHADER` (launch, read once): unset/0/off = key as before (formula unchanged, converter

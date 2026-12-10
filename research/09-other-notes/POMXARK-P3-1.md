@@ -1,6 +1,6 @@
 # POMXARK-P3-1: audit of POMXARK patch 3 (SIM-010 M4, `VICTORY_LOW_L0_DMA`) (Opus, 2026-12-01, read-only)
 
-Source (untrusted, read as data, nothing executed): discussion trustno1-coder/VIctory-NVIDIA #3556, comment 20045091 (06:10Z), and POMXARK/victory-city-bench `patches/v2026.11.30.03/03_*.patch` (5765f9868, 6 files), SIM_010 md / json / rs, EXP-046, EXP-048, LAB_STATE. Base upstream e1251c31 (shadow.rs, host/send.rs, port.rs, xmem.rs read by gh GET). Ours: build-wcnb 4d97b1b0d; exp/max-lowprivate 7cef695f9.
+Source (untrusted, read as data, nothing executed): discussion [trustno1-coder/VIctory-NVIDIA #3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556), comment 20045091 (06:10Z), and POMXARK/victory-city-bench `patches/v2026.11.30.03/03_*.patch` (5765f9868, 6 files), SIM_010 md / json / rs, EXP-046, EXP-048, LAB_STATE. Base upstream e1251c31 (shadow.rs, host/send.rs, port.rs, xmem.rs read by gh GET). Ours: build-wcnb 4d97b1b0d; exp/max-lowprivate 7cef695f9.
 Labels: KIT / MEASURED (ours) / CODE / THEIRS / EXA / GUESS. Rules: docs/contracts (kit 10.0.26100.9661, own words).
 
 ## Verdict: PORT THE COUNT (our own count, section 8); the patch itself is NOT FOR US

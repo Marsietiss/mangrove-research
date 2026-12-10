@@ -26,7 +26,7 @@ Larp reference: b1709-1off card time 22.3-23.0 ms at ~6,150 draws (graphics queu
 | 7 | Direct DXIL backend and its optimiser (gpu/dxil/module/opt.rs; spec docs/specs/2026-11-24-direct-dxil.md) | Larp's own direct DXIL bitcode + `LARP_SHADER_OPT` passes DEAD/FOLD/REUSE/FACTS/LOADS/FIXED/FIRST (bitcode/opt.rs:52-70) | **0 (CODE)**: XEL's extra passes (alloca, facts, hoist, barrier) are OFF by default because they hang a wave32 RTX 3060 Ti in GTA VI's world compute (opt.rs:1206-1213); its default set is narrower than Larp's | - | as row 1 | - |
 | 8 | UMA windows as driver CUSTOM L0 heaps / GPU_UPLOAD mixed ranges (hle/d3d12x/uma_driver.rs:1-22, gpu/uma.rs:1-15) | Larp imports no title pages (no `OpenExistingHeapFromAddress` in larp-rc3); already copies to VRAM / GPU_UPLOAD (LARP-MEM-CARD-1 sec. 2) | **0 (CODE)**: XEL's own note: imported pages 8-22x slower on NVIDIA; Larp never had that cost. Hot L0 traffic is what cost Larp 1.35 ms (RT counts), now fixed | - | as row 1 | - |
 | 9 | RT: CPU-built BVH in console format, traversal emulated in translated shaders (gpu/bvh.rs:1-20, hle/d3d12x/bvh_builder.rs:25-34) | Larp DXR (rayQuery, OMM) | **0, Larp ahead (CODE)**: XEL has no `DispatchRays` / `BuildRaytracingAccelerationStructure` on the PC device | - | - | - |
-| 10 | Indirect-argument guard (bind.rs:5335-5342, clamp.rs:322) | Larp #1477 indirect clamp (larp-gpu/src/indirect.rs) | 0: Larp has it | - | - | - |
+| 10 | Indirect-argument guard (bind.rs:5335-5342, clamp.rs:322) | [Larp #1477](https://github.com/larpcity/larp/pull/1477) indirect clamp (larp-gpu/src/indirect.rs) | 0: Larp has it | - | - | - |
 
 ## Experiments for the top three (one MAX launch, ABAB, first phase all new switches off)
 

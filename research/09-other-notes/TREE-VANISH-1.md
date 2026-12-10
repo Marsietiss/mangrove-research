@@ -41,7 +41,7 @@ GUESS (70%): the steady drops are the builder; they draw nothing of foliage. Pro
 switch; prints op + reason per second), or the new count (it names the reason for cull dispatches only).
 
 (4) Folded / paired: our tree has no WAVE_FOLDED switch (grep of crates = 0). Pairing of wave64 on 32 lanes is lower.rs:2012 ("paired",
-Vice-Tay #208 form) and is chosen per program; whether 55679a05 is wave64-paired in our build is NOT established (needs the translated
+[Vice-Tay #208](https://github.com/TaynanGT/Vice-Tay/issues/208) form) and is chosen per program; whether 55679a05 is wave64-paired in our build is NOT established (needs the translated
 header or a log of paired hashes). The count does not tell; add it to the next read.
 
 (5) Other ways the cull's output / inputs are lost for one frame (all READ, none measured):

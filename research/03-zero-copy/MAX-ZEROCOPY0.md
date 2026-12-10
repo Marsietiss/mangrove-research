@@ -128,7 +128,7 @@ the only run that names blocks (hits / lines): 0x47ff0000 2399/142, 0x477a0000 2
 
 Consequences for zero-copy:
 - These blocks are pool view pages already committed through the title's view, which q1 shows **can be opened today without POOL_COMMIT**.
-- Scout 13:11 LOW_PRIVATE_WATCH (trustno1 #3556) makes the 185 MiB reservation private + write-watch. If ported (exp/max-lowprivate), they
+- Scout 13:11 LOW_PRIVATE_WATCH ([trustno1 #3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556)) makes the 185 MiB reservation private + write-watch. If ported (exp/max-lowprivate), they
   become private memory, and `inplace::place_part` opens them directly (OpenExistingHeapFromAddress1 on private memory, inplace.rs:120).
 - Logs to add before stage 1 (no behaviour change): (1) at xmem.rs:164 `placeholder part replaced {base}+{size} protect kind flags`, plus an
   allocclass note. (2) Per top block, once: `hot {blk}: in {alloc}+{len} off, section/page, copy #, landing-changed bytes vs declared, writer

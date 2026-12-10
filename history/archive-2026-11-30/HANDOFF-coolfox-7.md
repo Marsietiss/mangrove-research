@@ -6,7 +6,7 @@ Rules: work\CLAUDE.md + memory. Log: WORKBOARD.md lines from 13:00.
 - rtx5080/mod6 = 402ea66c (mod6a: mod5f + MERGE6, 17 picks). Faster than mod5f (16.0 fps at 7.2k draws vs 13.2 at 5.6k). Play-mod6a.cmd, cache-mod5d. Shallow water black.
 
 ## Water: FIXED in mod6d, pushed rtx5080/mod6d = a9bf567e (user confirmed "water is fixed")
-- mod6d = branch water1 a9bf567e (worktree victory-water1) = mod6 d71e6c71 (Vice-Tay #208 paired lanes for 5dc3b259/6f225b64) + live switches water_inscatter / water_scatter.
+- mod6d = branch water1 a9bf567e (worktree victory-water1) = mod6 d71e6c71 ([Vice-Tay #208](https://github.com/TaynanGT/Vice-Tay/issues/208) paired lanes for 5dc3b259/6f225b64) + live switches water_inscatter / water_scatter.
 - Exe: play-coolfox\victory-mod6d-capture.exe BE00EEDC. Launcher: Play-mod6d.cmd, which runs as victory-mod6b-run.exe on cache-mod6b. It now sets VICTORY_WATER_SCATTER=null.
 - Live A/B in run 151649: water_scatter=title gives turquoise water with grey tiles; null gives natural blue-grey water with no tiles. The cause is the paired passes' in-scatter (CS_Transmission cad2edef s1+40). Their transmittance (s1+24) is fine.
 - Next steps:

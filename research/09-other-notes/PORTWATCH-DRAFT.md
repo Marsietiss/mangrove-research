@@ -12,7 +12,7 @@ Title: Review request: Marsietiss/Mangrove, a measured fork of VIctory
 
 **What it does not claim.** It is a pre-release: about 21-30 fps at our test spots, with picture bugs listed in the README (white flashes, missing heads in a crowd, hair colour, stair steps). Not playable by a "runs well" standard. We have not measured any other PC.
 
-**Public evidence of the testing:** card tests and contract notes on VIctory-NVIDIA discussion #4515 (a 3070 tester reproduced them), and our RTX 5080 capture for the raw-descriptor research on Mangrove #9.
+**Public evidence of the testing:** card tests and contract notes on [VIctory-NVIDIA discussion #4515](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/4515) (a 3070 tester reproduced them), and our RTX 5080 capture for the raw-descriptor research on [Mangrove #9](https://github.com/Marsietiss/Mangrove/pull/9).
 
 **Please review it as a fork with its own code and measurements**, under whatever tier fits. If it only fits "fork of VIctory-NVIDIA", that is fine; I would like the credit line to say what is measured here.
 

@@ -83,8 +83,8 @@ Windows rule, not kit. These are the numbers the scheduler compares:
 - The only measured evidence about this clamp is **for** it: kernel.rs:413-417 (run stream-3: with priorities as asked, loads landed 1.1 s late on average and 4.8 s at worst).
 - Related fork work, not ours:
   - 101Leafy `d89b89f9f`, `VICTORY_STARTUP_PRIORITIES`: raises idle and lowest threads only at startup, caps title threads at normal, and logs each priority asked. Not in our tree.
-  - trustno1 PR #39: DirectStorage workers below normal, which cut the worst 5 s spikes (`SCOUT-INTEL.md:519`).
-  - Cool_fox PR #41: `VICTORY_DSTORAGE_WORKERS` / `_PRIORITY` (`SCOUT-INTEL.md:850`).
+  - [trustno1 PR #39](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/39): DirectStorage workers below normal, which cut the worst 5 s spikes (`SCOUT-INTEL.md:519`).
+  - [Cool_fox PR #41](https://github.com/DoubleGhosty/cool_fox/pull/41): `VICTORY_DSTORAGE_WORKERS` / `_PRIORITY` (`SCOUT-INTEL.md:850`).
 
 ## 3. What the 225603 logs show (21:06:55.9-21:07:00.16 UTC)
 - `env.txt`: `VICTORY_TITLE_PRIORITIES=0`, `PIPELINE_WORKERS=20`, `WIDE_THREADS=8`. Log: `dstorage: workers workers=32`.
@@ -135,7 +135,7 @@ Windows rule, not kit. These are the numbers the scheduler compares:
 
 ### P3, later and not in this batch: put DirectStorage on the kit's footing
 - The kit runs DirectStorage's own work on the last two cores. Our 32 workers run at normal on every CPU.
-- Options: an affinity subset or BELOW_NORMAL (the trustno1 #39 / cool_fox #41 recipes).
+- Options: an affinity subset or BELOW_NORMAL (the [trustno1 #39](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/39) / [cool_fox #41](https://github.com/DoubleGhosty/cool_fox/pull/41) recipes).
 - Needs its own A/B: streaming latency is real-time on this title (GDKX-FREEZE-1).
 
 ### Diagnostics to ship with P1/P2 (log only)

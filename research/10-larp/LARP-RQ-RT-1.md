@@ -23,7 +23,7 @@ RT total ≈ **1.97-2.14 ms/frame of ~21.5-22.8 ms graphics queue (~9%)** at the
 | 7 | **SER / HitObject** | tracer 0.43 ms night (divergent hit shading) | GUESS 0-0.2 night (title ALREADY ray-bins/shader-bins for coherence); EXA synthetic ~40% (4090), AW2 ~1/3 with OMM+SER | SM 6.9 + Agility 1.619 + HitObject rewrite; Larp dxc = cs_6_6 (I_Lim) | not near-term |
 | 8 | **Cluster/mega geometry (CLAS+PTLAS)** | would replace per-BLAS builds/refits | U_Lim; preview only (Agility 1.722-preview, 2026-10-28; DXR spec Part 2 v0.42) | huge rewrite; not retail (I_Lim) | not near-term |
 | 9 | Instance culling / position-pool elimination / barrier narrowing | instance pass 0.028; position copies 0.043; barriers inside builds | ≤0.03 / ≤0.05 / GUESS ≤0.05 — ceilings too small for the risk | rt.rs INSTANCES :4319 (no host cull; title culls first); TRIANGLES :4412 | not worth it now (I_Lim) |
-| — | **RT counts buffer** | DONE: LARP_RT_COUNTS_VRAM on by default, **-1.35 ms** MEASURED (upstream #2335; GPU_UPLOAD UAV, 38,288 B) | remaining CPU BAR reads = µs | rt.rs `counts_buffer` :318 | shipped |
+| — | **RT counts buffer** | DONE: LARP_RT_COUNTS_VRAM on by default, **-1.35 ms** MEASURED ([upstream #2335](https://github.com/larpcity/larp/pull/2335); GPU_UPLOAD UAV, 38,288 B) | remaining CPU BAR reads = µs | rt.rs `counts_buffer` :318 | shipped |
 
 ## 1. Pre-reads done
 

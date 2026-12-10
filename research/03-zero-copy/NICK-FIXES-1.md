@@ -1,6 +1,6 @@
 # NICK-FIXES-1: implement procotos-art's L0 DMA / WC_BAR / asking fixes (build sub-agent, 2026-12-02)
 
-Branch `max/substrate-wire`, worktree `build-substrate-wire`, base `4030004c9` (fox-all), head was `5e81405fd` (LOW_PRIVATE_WATCH substrate + P1-A). Source of truth: `NICK-413-REPLY.md` (@procotos-art, foxhound #413, THEIRS until measured here). No game run, no subagents, no push. Exa NOT connected this session (driver facts taken from the tree + WARP card tests, labelled).
+Branch `max/substrate-wire`, worktree `build-substrate-wire`, base `4030004c9` (fox-all), head was `5e81405fd` (LOW_PRIVATE_WATCH substrate + P1-A). Source of truth: `NICK-413-REPLY.md` (@procotos-art, [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413), THEIRS until measured here). No game run, no subagents, no push. Exa NOT connected this session (driver facts taken from the tree + WARP card tests, labelled).
 
 ## VERDICT UP FRONT (read this)
 FIX 2 (WC registration) and FIX 3 (asking coalescing) are implemented, switch-gated and unit-tested; they should engage. **FIX 1's gates are implemented and correct, but L0 DMA still cannot open on the 174 MiB Card buffer on OUR substrate, for a reason that is NOT a gate.** MEASURED here (WARP, software adapter, not a game run):

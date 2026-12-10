@@ -12,7 +12,7 @@ per-thread wait tagging). Input `COPYBACK-WHY-1.md`. No game run, no push. Every
 Sources used (CLAUDE.md holy-grail): graphify-code (`explain take_now / copy_now_one /
 others_hold`, callers confirmed in the worktree, the graph snapshot `docs/graph/src-current`
 is behind 604a25b00 so every site was re-read in the worktree); the COPYBACK-SRE / WHY / refute
-notes read directly + WORKBOARD tail + topic grep (COPYBACK-SRE, keep_stores, #3838, one-home);
+notes read directly + WORKBOARD tail + topic grep (COPYBACK-SRE, keep_stores, [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), one-home);
 the contracts `docs/contracts/` LD +
 MEM + CP (kit 10.0.26100.9661, checked paraphrases). Exa NOT used: every question is our own
 code/log/contract, which the graph + worktree + contracts answer; no driver/D3D12 behaviour was

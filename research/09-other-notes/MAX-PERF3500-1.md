@@ -1,6 +1,6 @@
-# MAX-PERF3500-1: trustno1 #3500 (SackDipo) ported behind switches, test-first (2026-11-30)
+# MAX-PERF3500-1: [trustno1 #3500](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3500) (SackDipo) ported behind switches, test-first (2026-11-30)
 
-Source: trustno1-coder/VIctory-NVIDIA PR #3500, author SackDipo, 3 commits on v2026.11.29.05 (bb87b6f4b, 8ccb86d20, 04dd7bc42), read-only
+Source: [trustno1-coder/VIctory-NVIDIA PR #3500](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3500), author SackDipo, 3 commits on v2026.11.29.05 (bb87b6f4b, 8ccb86d20, 04dd7bc42), read-only
 (gh api + `git fetch ... pull/3500/head`). Scout: scout-applied\2026-11-30_0312_scout.md item 2.
 Base: exp/max-batch4 9464a134c (worktree build-max-batch4, untouched). Port: branch **exp/max-perf3500**, worktree **build-max-perf3500**, own target dir.
 No game launched, nothing pushed, no exe built.
@@ -68,7 +68,7 @@ Credit in code comments and commits: "After trustno1-coder/VIctory-NVIDIA#3500 (
   pages shown at other addresses (`elsewhere`, whole 64 KiB views at both ends). `parts_met` is the PR's function.
 - Our tree already had everything around it (journal parts, `parts_written`, `VICTORY_PAGE_PARTS` default on); the only difference was this one
   call site. With `VICTORY_PAGE_PARTS=0` the journal ignores parts, so WROTE_PARTS is then a no-op.
-- Related, not the same: `keep_ahead` (Vice-Tay #388) keeps pending refreshes beside a write; WROTE_PARTS changes what the next refresh copies.
+- Related, not the same: `keep_ahead` ([Vice-Tay #388](https://github.com/TaynanGT/Vice-Tay/issues/388)) keeps pending refreshes beside a write; WROTE_PARTS changes what the next refresh copies.
 
 ## 3. Tests (targeted, in build-max-perf3500, BUILD-HOLD around each cargo, low priority)
 Commits (author Marsietiss, on 9464a134c): **136bb48d0** LIST_BELOW_SUBMIT, **f65bf222b** WROTE_PARTS, **879f81bbd** FENCE_NARROW (head).

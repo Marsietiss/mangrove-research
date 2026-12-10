@@ -85,7 +85,7 @@ Base: `dev/0.3.0-dev.1` = `02257a00f` (released pre-release). Also read `HANDOFF
 ### 3. Submission/fence/memory-reuse semantics (frame time and the 64-lists unlock)
 - **Facts:**
   - Frame time is about 48-50 ms, CPU-bound. The submitting thread spends about 19 ms on copies and refreshes and 14-15 ms waiting for the card.
-  - At cap 64 we gain about 6-8 ms, but characters stretch. fever308 (Mangrove PR #7) traced it: title bytes are merged into host copies under writes of flights still in the air (`merge_under_writes`, host.rs ~4405), in mid-size Read-bound buffers.
+  - At cap 64 we gain about 6-8 ms, but characters stretch. fever308 ([Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7)) traced it: title bytes are merged into host copies under writes of flights still in the air (`merge_under_writes`, host.rs ~4405), in mid-size Read-bound buffers.
   - Whole-frame gating fixes it but costs the gain. `VICTORY_FETCH_CHECK` is a stretch meter that needs only the log.
 - **Rewrite:** fence-correct versioning per the kit's memory-reuse rules, plus moving order-independent lane work onto the idle list threads. Designs: `PERDRAW-*-DESIGN.md`. Guard lock: `HANDOFF-GUARDLOCK.md`.
 

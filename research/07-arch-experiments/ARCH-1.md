@@ -301,7 +301,7 @@ P1-1), or confine direct routing to LEFT pieces (B3). Must-fail: a title write m
 survives the landing (the RING-PUTBACK-1 must-fail, extended to the arch1 class). The prompt canary
 surfaces the send-side divergence; an arch1 put-back counter (B3) surfaces the landing-side.
 
-**B5 (class 2, I_Lim): the alias second copy (#3838) and the LD-A23 layout gate.** The whole-send
+**B5 (class 2, I_Lim): the alias second copy ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)) and the LD-A23 layout gate.** The whole-send
 population overlaps alias-guarded copies (`unified_shared` shadow.rs:6582, `others_hold` :10437). B1
 (`refresh_from_writers` host.rs:5445) ALREADY serves the second copy card-to-card from the writer; MAX:
 keep it at 1 as measured. Its feasibility blocker is the LD-A23 layout gate (a raw CopyBufferRegion

@@ -111,7 +111,7 @@ Format: their sha / file:line | what it does | numbers | kit | ours | judged by 
 - **Effort:** zero code to test (launch-time env); S to make it live. **Verdict: TEST-FIRST, top of the next
   batch.**
 
-### #2 Alias-aware scoped forgetting + scoped flush after a title write (`COPY_SCOPED` 1d22590b9, merged with trustno1 #3524 (i))
+### #2 Alias-aware scoped forgetting + scoped flush after a title write (`COPY_SCOPED` 1d22590b9, merged with [trustno1 #3524](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3524) (i))
 - **Theirs:** `host.rs:9661`, `9707` (Step::Copy and Step::Placed call `title_written_at(dst,len)`),
   `host.rs:10501-10544` (`copy_scoped`, `written_places`), `host.rs:11280-11316` (`title_written_at`,
   `forget_ahead`), `inplace.rs:416-445` (`shown_anywhere_else`). With the switch on, a copy or placed write
@@ -122,14 +122,14 @@ Format: their sha / file:line | what it does | numbers | kit | ours | judged by 
   -3.4 +-2.4 p90. About 13 scoped forgettings a frame kept ~1,600 copies.
 - **Kit:** neutral to the contract (bookkeeping only). The alias rule is the kit's own: a write at A is a write at
   every alias of A (`[kit-ref:e9704767]`).
-- **Ours: partial.** `host.rs:12956-12974` `title_wrote(dst,len,keep)` (Vice-Tay #388, `VICTORY_KEEP_AHEAD`,
+- **Ours: partial.** `host.rs:12956-12974` `title_wrote(dst,len,keep)` ([Vice-Tay #388](https://github.com/TaynanGT/Vice-Tay/issues/388), `VICTORY_KEEP_AHEAD`,
   live, default 0) already scopes forgetting for Step::Copy (`host.rs:12110`) and for Step::Placed only when `free`
   (`host.rs:12146`). Two differences matter:
   (a) it falls back to forget-all whenever `inplace::shown_bytes(dst,len).is_some()` (`inplace.rs:475-489`), which
   is true for **any** view-mapped memory, aliased or not. So it never scopes in the title's physical-page memory.
   Theirs falls back only for pages shown at two or more addresses, and then lists those addresses.
   (b) like theirs, it still calls `self.flush()` (`host.rs:13184`) unconditionally. That is the 46 flushes and
-  11.5 ms/frame of refreshes in our preparing line. trustno1 #3524 (i) (scout 0515 item 3, [T] 5080 Laptop prep
+  11.5 ms/frame of refreshes in our preparing line. [trustno1 #3524](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3524) (i) (scout 0515 item 3, [T] 5080 Laptop prep
   151-172 -> 33-42 ms) flushes only refreshes that overlap.
 - **Judged?** Partly. KEEP_AHEAD got one pair on mod17 (WORKBOARD 05:48, "neutral/worse"). That pair is
   confounded by draws: on 48.5 ms at 7.1k draws is **6.8 us/draw**, off 41.7-44.1 at 5.5-6.1k is **7.2-7.6**.
@@ -232,7 +232,7 @@ Format: their sha / file:line | what it does | numbers | kit | ours | judged by 
 
 ### #6 Title physical pages in 16 MiB sections: `SECTION_MB=16`
 - **Theirs:** `leonida-hle/src/modules/xmem.rs:690-735` (`section_pages`; their port of Op-lite e5e7120 /
-  trustno1 PR #44).
+  [trustno1 PR #44](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/44)).
 - **Numbers:** [T] 4060 Ti, one 4-minute walking run each, from the same save: memory held for mapping changes
   43.2 -> 8.9 ms/frame, mapping thread 46.2 -> 20.7, mean frame 111.6 -> 94.4 (findings.md:647). 47 % of the
   mapping thread was `ZwUnmapViewOfSectionEx`.

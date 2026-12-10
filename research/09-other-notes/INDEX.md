@@ -8,7 +8,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [API-NOTES-AUDIT-1.md](API-NOTES-AUDIT-1.md) | 2026-12-01 18:19 | API-NOTES-AUDIT-1: ReVIctory `docs/xbox-api-notes.md` against our tree, our kit and our open problems | personal=1 |
 | [ASKP-REVIEW-A.md](ASKP-REVIEW-A.md) | 2026-12-01 14:12 | Common ground (CODE) | - |
 | [ASKP-REVIEW-B.md](ASKP-REVIEW-B.md) | 2026-12-01 14:11 | ASKP-REVIEW-B: lens tests / evidence / cost (max/ask-cheap, build-askp, 06dad0804 + 5608523ed + 0a1dc1c8c on 4d97b1b0d) | - |
-| [AUDIT-FOXHOUND.md](AUDIT-FOXHOUND.md) | 2026-12-02 02:31 | AUDIT — `readmet3xt-lab/foxhound` and the #413 optimisation stack (2026-12-02, MAX-agent) | - |
+| [AUDIT-FOXHOUND.md](AUDIT-FOXHOUND.md) | 2026-12-02 02:31 | AUDIT — `readmet3xt-lab/foxhound` and the [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) optimisation stack (2026-12-02, MAX-agent) | - |
 | [BACK-SPLIT-1.md](BACK-SPLIT-1.md) | 2026-12-01 23:45 | BACK-SPLIT-1: the D1 copy-back split count (MAX-agent, 2026-12-01) | - |
 | [CENSUS-THREADLOCAL-SWEEP-1.md](CENSUS-THREADLOCAL-SWEEP-1.md) | 2026-12-03 05:12 | CENSUS-THREADLOCAL-SWEEP-1 | - |
 | [CODEX-CULL-READBACK-1.md](CODEX-CULL-READBACK-1.md) | 2026-12-01 20:19 | Repaired cull readback playtest, 2026-12-01 | - |
@@ -40,7 +40,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [FFAST-REVIEW-1.md](FFAST-REVIEW-1.md) | 2026-12-01 08:39 | FFAST-REVIEW-1: independent review of max/ffast (6af7faed0 copies_fills_fast, 464c51f9e watch_fast_journal) | - |
 | [FOX-ALL-AB-PLAN.md](FOX-ALL-AB-PLAN.md) | 2026-12-02 02:51 | FOX-ALL A/B plan (ONE merged exe, MAX drives, no agent waits on a run) | - |
 | [FOX-ALL-REVIEW-1.md](FOX-ALL-REVIEW-1.md) | 2026-12-02 03:14 | FOX-ALL-REVIEW-1 — independent review of the joined fox-all diff (review gate, before any run) | - |
-| [FOX-COPYUP-1.md](FOX-COPYUP-1.md) | 2026-12-02 02:23 | FOX-COPYUP-1: copy-up stack from foxhound #413 (patches 10, 08, 02, 04) | - |
+| [FOX-COPYUP-1.md](FOX-COPYUP-1.md) | 2026-12-02 02:23 | FOX-COPYUP-1: copy-up stack from [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) (patches 10, 08, 02, 04) | - |
 | [FOX-FREEZE-1.md](FOX-FREEZE-1.md) | 2026-12-02 01:57 | FOX-FREEZE-1 — port of the MIT-0 freeze/VAD stack (patches 01 + 09 + PROCESS_MEMORY), 2026-12-02 | - |
 | [FREEZE-CYCLE-1.md](FREEZE-CYCLE-1.md) | 2026-12-01 17:31 | FREEZE-CYCLE-1: the 2-5 s freezes of run 20261201-171544 (code reading only; no cargo, no game, no code changed) | - |
 | [FREEZE-FIX-1.md](FREEZE-FIX-1.md) | 2026-12-01 23:22 | FREEZE-FIX-1: SECTION_MB=2 prepared for 0.4.6 (branch max/freeze-fix), 12-01 | - |
@@ -92,10 +92,10 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [MAX-LIBRARY-1.md](MAX-LIBRARY-1.md) | 2026-11-30 02:01 | MAX-LIBRARY-1: pipeline library code audit (warm launch draws wrong) | - |
 | [MAX-MODMENU-1.md](MAX-MODMENU-1.md) | 2026-11-30 15:10 | MAX-MODMENU-1: mod menu map, rewrite design, stages | kit-path=6,personal=1 |
 | [MAX-OPENUNLOCKED-1.md](MAX-OPENUNLOCKED-1.md) | 2026-11-30 08:16 | MAX-OPENUNLOCKED-1: our copies open a lone guarded block with no take of the guards' lock (`open_unlocked`) | kit-quote=1,kit-path=8,personal=1 |
-| [MAX-OWNCPUS-1.md](MAX-OWNCPUS-1.md) | 2026-11-30 11:24 | MAX-OWNCPUS-1: VICTORY_OWN_CPUS (cool_fox #183) ported by hand, with the two dies handled explicitly | kit-path=5,personal=1 |
-| [MAX-PARBACK-1.md](MAX-PARBACK-1.md) | 2026-11-30 12:27 | MAX-PARBACK-1: parallel copy-back (Marvisak/VIctory #3878), ported by hand | kit-path=2,personal=1 |
+| [MAX-OWNCPUS-1.md](MAX-OWNCPUS-1.md) | 2026-11-30 11:24 | MAX-OWNCPUS-1: VICTORY_OWN_CPUS ([cool_fox #183](https://github.com/DoubleGhosty/cool_fox/issues/183)) ported by hand, with the two dies handled explicitly | kit-path=5,personal=1 |
+| [MAX-PARBACK-1.md](MAX-PARBACK-1.md) | 2026-11-30 12:27 | MAX-PARBACK-1: parallel copy-back ([Marvisak/VIctory #3878](https://github.com/Marvisak/VIctory/issues/3878)), ported by hand | kit-path=2,personal=1 |
 | [MAX-PASSFRAME-1.md](MAX-PASSFRAME-1.md) | 2026-11-30 11:47 | MAX-PASSFRAME-1: once-a-frame passes keyed by their lists' frame, plus the flip/gate throttle (2026-11-30) | kit-text=1,kit-path=9,personal=1 |
-| [MAX-PERF3500-1.md](MAX-PERF3500-1.md) | 2026-11-30 03:35 | MAX-PERF3500-1: trustno1 #3500 (SackDipo) ported behind switches, test-first (2026-11-30) | kit-path=11 |
+| [MAX-PERF3500-1.md](MAX-PERF3500-1.md) | 2026-11-30 03:35 | MAX-PERF3500-1: [trustno1 #3500](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3500) (SackDipo) ported behind switches, test-first (2026-11-30) | kit-path=11 |
 | [MAX-PORTGUARD-1.md](MAX-PORTGUARD-1.md) | 2026-11-30 14:39 | MAX-PORTGUARD-1: what of dyshay's PORT_GUARD our tree lacked (`port_guard`, live) | personal=1 |
 | [MAX-PORTS-1.md](MAX-PORTS-1.md) | 2026-11-30 00:00 | MAX-PORTS-1 (worktree build-max-ports, branch exp/max-ports from exp/max-freeze 3b20f0cdd; no exe built, no game run, nothing pushed) | - |
 | [MAX-PREPSPLIT-1.md](MAX-PREPSPLIT-1.md) | 2026-11-30 14:23 | MAX prep split 1 (measure only) | - |
@@ -124,7 +124,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [MODMENU-REVIEW-5.md](MODMENU-REVIEW-5.md) | 2026-12-01 08:16 | MODMENU-REVIEW-5: max/modmenu-4 (f55225810, d63c51c74) over 0a1b28b11. Independent, read-only. | - |
 | [NEXT-VERSION-REFUTE-1.md](NEXT-VERSION-REFUTE-1.md) | 2026-12-02 23:53 | NEXT-VERSION-REFUTE-1: independent refute of the two next-version designs | - |
 | [PEEP-REVIEW-1.md](PEEP-REVIEW-1.md) | 2026-12-01 16:18 | PEEP-REVIEW-1: max/thin-peephole 19fdc23a4 vs base 4d97b1b0d (crates/victory-gpu/src/list/thin.rs, +993/-91) | - |
-| [POMXARK-P124-1.md](POMXARK-P124-1.md) | 2026-12-01 08:16 | POMXARK-P124-1: patches 1, 2 and 4 of trustno1-coder/VIctory-NVIDIA discussion #3556 | kit-path=1 |
+| [POMXARK-P124-1.md](POMXARK-P124-1.md) | 2026-12-01 08:16 | POMXARK-P124-1: patches 1, 2 and 4 of [trustno1-coder/VIctory-NVIDIA discussion #3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556) | kit-path=1 |
 | [POMXARK-P3-1.md](POMXARK-P3-1.md) | 2026-12-01 08:19 | POMXARK-P3-1: audit of POMXARK patch 3 (SIM-010 M4, `VICTORY_LOW_L0_DMA`) (Opus, 2026-12-01, read-only) | - |
 | [POMXARK-PATCH06-1.md](POMXARK-PATCH06-1.md) | 2026-12-01 18:26 | POMXARK-PATCH06-1: patch 06 and the BESIDE flags against our gaps (read-only, 2026-12-01) | - |
 | [PORT-MAP-VERIFY-1.md](PORT-MAP-VERIFY-1.md) | 2026-12-03 00:30 | PORT-MAP-VERIFY-1: independent code-level verification of the combine port map | - |
@@ -144,7 +144,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [SKIPCARD-REVIEW-2.md](SKIPCARD-REVIEW-2.md) | 2026-12-01 14:19 | SKIPCARD-REVIEW-2: second independent review of max/skip-card, HEAD 8b7c0688e (base 4d97b1b0d) | - |
 | [SKIPCARD-REVIEW-3.md](SKIPCARD-REVIEW-3.md) | 2026-12-01 15:28 | SKIPCARD-REVIEW-3: third independent review of max/skip-card, HEAD bee0361ea (base 4d97b1b0d; round 3 = six commits on 8b7c0688e) | - |
 | [STAIRCASE-2.md](STAIRCASE-2.md) | 2026-12-01 06:12 | STAIRCASE-2: counselor cutscene, square steps on another character's shirt and face (read-only, 2026-12-01) | - |
-| [START-WINDOW-1.md](START-WINDOW-1.md) | 2026-12-01 17:42 | START-WINDOW-1: Mangrove #8, title window [4 GiB, 128 GiB) full when the title asks for its heap | - |
+| [START-WINDOW-1.md](START-WINDOW-1.md) | 2026-12-01 17:42 | START-WINDOW-1: [Mangrove #8](https://github.com/Marsietiss/Mangrove/issues/8), title window [4 GiB, 128 GiB) full when the title asks for its heap | - |
 | [START-WINDOW-BUILD.md](START-WINDOW-BUILD.md) | 2026-12-01 18:00 | START-WINDOW-BUILD (12-01): the spare for the title's heap, built (Sonnet) | - |
 | [START-WINDOW-REVIEW-1.md](START-WINDOW-REVIEW-1.md) | 2026-12-01 18:10 | START-WINDOW-REVIEW-1 (12-01, independent, read-only; Sonnet reviewer) | - |
 | [STREAM-HITCH-1.md](STREAM-HITCH-1.md) | 2026-12-01 06:22 | STREAM-HITCH-1: who holds the views' lock in the streaming hitches, and the smallest set of existing fixes that is not on | kit-path=1 |

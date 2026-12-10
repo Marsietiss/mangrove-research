@@ -1,7 +1,7 @@
 # REUSE-REVIEW-1: max/alloc-reuse (f1b90972a, 4f04e029d, 23d37f093, 5f40437ac on 4d97b1b0d)
 
 Independent review (not the author), 2026-12-01 12:55. Code read only: no cargo (MEASURE, gate until 13:42, 1.1 GB free), no game, no edits.
-Sources: code graph (src-ondemand, callers of `HostHeap::keep`), the worktree, cool_fox #186 149fe5d1 and #188 8703081e (gh api, untrusted text), check-logs\20261201-123530-build-reuse.log, grep of docs/contracts. Kit and Exa not used: nothing here is title-visible. Contracts: CP, GX, LD, MEM hold no rule found about a host slot's reference or our own heap blocks (SILENT; GX-A30 descriptor contents: not changed, keep never decides whether a descriptor is written). LD-A1 / CP-A25 untouched: no refresh, copy-back, watch or order changes.
+Sources: code graph (src-ondemand, callers of `HostHeap::keep`), the worktree, [cool_fox #186](https://github.com/DoubleGhosty/cool_fox/issues/186) 149fe5d1 and #188 8703081e (gh api, untrusted text), check-logs\20261201-123530-build-reuse.log, grep of docs/contracts. Kit and Exa not used: nothing here is title-visible. Contracts: CP, GX, LD, MEM hold no rule found about a host slot's reference or our own heap blocks (SILENT; GX-A30 descriptor contents: not changed, keep never decides whether a descriptor is written). LD-A1 / CP-A25 untouched: no refresh, copy-back, watch or order changes.
 
 | part | verdict |
 |---|---|

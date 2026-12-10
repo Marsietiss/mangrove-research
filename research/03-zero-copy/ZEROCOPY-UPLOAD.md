@@ -150,7 +150,7 @@ A pull that reads title memory at exec(P) sees **title memory as of exec(P)**. B
 **(a) The snapshot rule of revision 3** (R3-1: a CPU copy of every listed page at the take into P's upload memory, applied on the card through `gen` and the F ring).
 - Cost (DESIGN): 4 KiB of CPU memcpy per listed page per take. It replaces today's two CPU copies (refresh, then send) with one. It saves about the send part (0.04-0.06 ms per MB, 1b). The memcpy from title memory and the asking stay.
 - The task's variant, "copy only the pages the title writes again before the flight runs", needs the write caught before it lands (a guard fault that copies the page's old contents into P's snapshot).
-  - Cost: one protection change per listed page per plan, plus about 14 µs per fault. MEASURED in MAX-PREPSPLIT-RUN: 562 faults took 7.69 ms on title threads. THEIRS (#3556 GUARD_LEARN): protection changes take 5-15 ms a frame.
+  - Cost: one protection change per listed page per plan, plus about 14 µs per fault. MEASURED in MAX-PREPSPLIT-RUN: 562 faults took 7.69 ms on title threads. THEIRS ([#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556) GUARD_LEARN): protection changes take 5-15 ms a frame.
   - **Not viable, and not needed under 2c.**
 
 **(b) A card-side copy issued at prep on a separate copy queue** (into a staging ring in card memory). P's prelude waits on its fence, then copies staging into the card copy.

@@ -7,7 +7,7 @@ Kit: **GDKX 10.0.26100.9661 (2026.10)**. Doc paths are under `[kit-docs-root]/`.
 - Worktree `work\build-max-threads`, branch **`exp/max-threads`**, from `exp/max-batch2` `e92e81464`. It has its own `target` dir.
 - `0c4099987`: merge of `exp/max-ports` (84214018f page recycle, 61a5287ae DirectStorage priority + boost, ae7d3353c small-map open + refault counter). It merged clean. The level-3 timing in `open_alone_finish` is kept beside the small-map branch (checked by hand).
 - `35490bfe5`: the affinity port and the thread-call log (`crates\victory-hle\src\modules\affinity.rs`, `modules\mod.rs`).
-  - Credit: TG0000, Marvisak/VIctory PR #3635, which follows maren-halv/VIctory-Fast eb37550c.
+  - Credit: TG0000, [Marvisak/VIctory PR #3635](https://github.com/Marvisak/VIctory/pull/3635), which follows maren-halv/VIctory-Fast eb37550c.
 - `26625ebff`: title_raise, the shim's bookkeeping and log line, and priorities on the freeze-holder thread lines.
 - Author Marsietiss (noreply). Commit text is neutral.
 - Not merged (warning from MAX-PORTS-1): `exp/scout-apply-7` ports the same two items under other names (`PAGE_NUMBER_REUSE` / `ONE_PAGE_BLOCK`). Do not merge both into one batch.

@@ -40,7 +40,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [L0-PROMPT-1.md](L0-PROMPT-1.md) | 2026-12-02 10:20 | L0-PROMPT-1: the direct L0 copies sent at once, in a list of their own (VICTORY_L0_PROMPT) | - |
 | [L0-PROMPT-REVIEW-1.md](L0-PROMPT-REVIEW-1.md) | 2026-12-02 10:29 | L0-PROMPT-REVIEW-1: independent review of VICTORY_L0_PROMPT (dad541dc5) | - |
 | [LATE-UPLOAD-RACE-DESIGN-1.md](LATE-UPLOAD-RACE-DESIGN-1.md) | 2026-12-03 01:05 | LATE-UPLOAD-RACE-DESIGN-1 (order 3: nail the write-too-late race before any further optimisation) | - |
-| [MAX-DRAIN-1.md](MAX-DRAIN-1.md) | 2026-11-30 04:24 | MAX-DRAIN-1: the present as a drain (trustno1 #2185) for "lists in the air" (2026-11-30) | kit-text=1,kit-path=9,personal=1 |
+| [MAX-DRAIN-1.md](MAX-DRAIN-1.md) | 2026-11-30 04:24 | MAX-DRAIN-1: the present as a drain ([trustno1 #2185](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/2185)) for "lists in the air" (2026-11-30) | kit-text=1,kit-path=9,personal=1 |
 | [MAX-FENCE-1.md](MAX-FENCE-1.md) | 2026-11-29 22:24 | MAX-FENCE-1: fence-correct versions for the cap-64 stretch (2026-11-29) | kit-quote=1,kit-path=7 |
 | [MAX-THROTTLE-1.md](MAX-THROTTLE-1.md) | 2026-11-30 11:19 | MAX-THROTTLE-1: frame throttle on card completion: kit, gap, why drain 2 differs from fever's gate, design, run (2026-11-30) | kit-path=13,personal=2 |
 | [MAX-THROTTLE-2.md](MAX-THROTTLE-2.md) | 2026-11-30 12:37 | MAX-THROTTLE-2: frame throttle `writer` / `writer_n` and the throttle probe (2026-11-30) | kit-path=8,personal=1 |

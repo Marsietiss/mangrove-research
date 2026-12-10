@@ -1,4 +1,4 @@
-# LARP-DEFER-LISTS-1: upstream #3863 LARP_DEFER_LISTS ported onto the play line (Opus 5.5; no game, nothing pushed)
+# LARP-DEFER-LISTS-1: [upstream #3863](https://github.com/larpcity/larp/pull/3863) LARP_DEFER_LISTS ported onto the play line (Opus 5.5; no game, nothing pushed)
 
 RESTARTED 12-10 09:5x by the supervisor (stages not tested one by one; off path not byte-identical). Both now delivered, below.
 

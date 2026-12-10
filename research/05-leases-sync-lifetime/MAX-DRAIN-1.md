@@ -1,8 +1,8 @@
-# MAX-DRAIN-1: the present as a drain (trustno1 #2185) for "lists in the air" (2026-11-30)
+# MAX-DRAIN-1: the present as a drain ([trustno1 #2185](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/2185)) for "lists in the air" (2026-11-30)
 
 Branch **`exp/max-drain`**, worktree **`work\build-max-drain`**, from `exp/max-batch4` 9464a134c (batch4 worktree untouched). Own target dir
 (`build-max-drain\target`). No game launched, no exe built, nothing pushed. Everything is behind one live switch, default 0 = old path.
-Source: trustno1-coder/VIctory-NVIDIA issue #2185 (opened by bemfavivaEC807E52), comments read with `gh api` (read-only), last one
+Source: [trustno1-coder/VIctory-NVIDIA issue #2185](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/2185) (opened by bemfavivaEC807E52), comments read with `gh api` (read-only), last one
 7262892765 (MagroDaniel, 29th 21:27Z). Scout: `scout-applied\2026-11-30_0341_scout.md` item 1.
 Kit: GDKX 10.0.26100.9661, `[kit-dir:52e6d8ab]`; docs root `[kit-dir]
 [kit-docs-root]/` (below: `KIT\`). Everything below is in my own words.

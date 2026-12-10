@@ -7,10 +7,10 @@ are another agent's and were ignored, per brief). The graph snapshot `docs/graph
 that HEAD, so every line below was confirmed in the worktree, not the graph.
 
 Sources used (CLAUDE.md holy-grail rule): graphify-code (`explain take_now / word_runs /
-unified_pieces`, callers confirmed in worktree); graphify-notes (copy-back / #3838 / one-home
+unified_pieces`, callers confirmed in worktree); graphify-notes (copy-back / [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) / one-home
 community, MAX-UNIFIEDBACK-1 sec 6); contracts `docs/contracts/` LD + MEM + CP (kit 10.0.26100.9661,
 checked paraphrases, M8 review 12-01); `MAX-UNIFIEDBACK-1.md` sec 6.6 / 7; WORKBOARD tail + topic grep
-(keep_stores, #3838, unified_alias, one-home); the worktree reads named per finding. Exa NOT used:
+(keep_stores, [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), unified_alias, one-home); the worktree reads named per finding. Exa NOT used:
 every question here is our own code, our own log and the console contract, which the graph, the
 contracts and the worktree answer; no driver/D3D12 behaviour was guessed (the one D3D12 fact, raw
 `CopyBufferRegion` between card resources, is already in our fetch path, host.rs:10507/10510). Kit NOT
@@ -310,7 +310,7 @@ cpu-only address -> sees the card's bytes. C4 reads=0 on the cpu-only address al
   address same bytes) support it; the separate D3D12 card resource is I_Lim (host API), not
   console-required. The direction is right; only the mechanism/timing (P0-2, P1-1) is wrong. Could not
   break the direction.
-- **The #3838 stale-skinning must-fail (2B.1).** Dropping the alias guard WITHOUT changing the refresh
+- **The [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) stale-skinning must-fail (2B.1).** Dropping the alias guard WITHOUT changing the refresh
   source does reproduce stale skinning: the second copy refreshes from R1 (copy_now_one :8655,
   `copy_mapped` from the title address), R1 is stale under unified_back, so the second card side loses
   the first's shader writes. memclass.rs:42-44 documents exactly this. The design's positive control

@@ -3,7 +3,7 @@
 Written 2026-11-30, 06:10-08:40 PC clock. No game run, nothing pushed, no exe made.
 **Tip: `ca2e3eb5b`** on `exp/max-openunlocked` (one commit on 40e1e6bc3, author Marsietiss). Files: `crates/victory-gpu/src/{watch.rs, perf.rs, host/modmenu.rs}`.
 Kit: **GDKX 10.0.26100.9661 (2026.10)**, text unpack `[kit-dir:52e6d8ab]`. The doc paths below are relative to `K = ...\full\[kit-docs-root]/`. Everything is in my own words, with no kit text copied.
-Source: trustno1-coder/VIctory-NVIDIA PR #3604 (diagnostics, by ACSchafer) and mstrmoos's comment of 2026-11-30 03:28Z (RTX 5080, [T]), read with `gh api` (GET only). His fix is not pushed, so ours is designed from his description and our own code. Credit: trustno1 #3604 / mstrmoos.
+Source: [trustno1-coder/VIctory-NVIDIA PR #3604](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3604) (diagnostics, by ACSchafer) and mstrmoos's comment of 2026-11-30 03:28Z (RTX 5080, [T]), read with `gh api` (GET only). His fix is not pushed, so ours is designed from his description and our own code. Credit: [trustno1 #3604](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3604) / mstrmoos.
 
 Tags: **[KIT]** the kit · **[CODE]** our code · **[T]** a tester's number · **[INF]** my inference.
 
@@ -61,7 +61,7 @@ Tags: **[KIT]** the kit · **[CODE]** our code · **[T]** a tester's number · *
 
 ## 3. Invariants and why they hold
 Every bit involved (`SOLE`, `OPENING`, `UNSETTLED`, `BESIDE`, `PUBLISHED`, `PROTECTED`) is read and written with SeqCst.
-1. **A single owner per opening.** The faults' split notes and unlocked openers both *claim* `OPENING`, so a failed claim never clears someone else's bit. This closes the "late opener clears a newer guard" class (scout 11-28 0944, trustno1 #834).
+1. **A single owner per opening.** The faults' split notes and unlocked openers both *claim* `OPENING`, so a failed claim never clears someone else's bit. This closes the "late opener clears a newer guard" class (scout 11-28 0944, [trustno1 #834](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/834)).
 2. **Lock side vs opener (Dekker pair).** The opener does claim `OPENING`, then take `SOLE`. The lock side does clear `SOLE`, then read `OPENING`/`UNSETTLED`. Either the lock's clear came first (the take fails, and the opener backs off with nothing changed), or the lock sees the block busy. From the take until the settle, `OPENING ∨ UNSETTLED` holds at every instant: `UNSETTLED` is set before `OPENING` is cleared.
 3. **G1, the write is told before it can land.** `UNSETTLED`, the queue entry, `BESIDE` and the `PUBLISHED` clear all come before `VirtualProtect` RW.
    - The next take of the lock settles the notes before anyone reads them.

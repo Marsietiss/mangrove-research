@@ -190,7 +190,7 @@ authoritative positive control.
   64 KiB (shadow.rs:3381), so the 39-42 MB is ~600-700 pieces a frame. One atomic each. It cannot
   distort ms.
 - **Observer fires?** Yes in the measured run (39.44 MB alias, MEASURED), but see sec 4: that is one
-  scene, and the #3838 overlaps are character/skinning dependent.
+  scene, and the [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) overlaps are character/skinning dependent.
 
 ### C3 (alias-guarded fetch/put/compare share): right population, wrong metric
 
@@ -238,7 +238,7 @@ run as count-only.
   drift, 6300-6734 draws against the 3300-4300 band, memory pressure critical). The design says no
   ms extrapolation, but it still uses the same run's 0.0 title-changed and 39-42 MB alias as the
   basis for the build order.
-- The alias population (the #3838 skinning overlaps) is character dependent. The shop front may have
+- The alias population (the [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) skinning overlaps) is character dependent. The shop front may have
   few faces, so alias_carded could read 0 for lack of subjects, not for lack of a carded second
   copy. C2 and C3 need one character scene in addition to the shop.
 - C4's probe must run over two scenes plus driving (the design says so; keep it, and add a moving

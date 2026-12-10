@@ -128,7 +128,7 @@ their reads.
 run 155159.
 
 **Facts that place the stretch in class A** (title-only bytes, stored under the frame-depth guard):
-- Fever's frame-event gate (scout relay 2026-11-29_1820, Mangrove PR #7 comment 7258782856):
+- Fever's frame-event gate (scout relay 2026-11-29_1820, [Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7) comment 7258782856):
   - card depth is 2 frames at **both** caps;
   - gating the title's origin on the card finishing frame N-1 (depth 1) removes the stretch at cap 64;
   - so the title writes something right after its origin that frame N's tail still reads.

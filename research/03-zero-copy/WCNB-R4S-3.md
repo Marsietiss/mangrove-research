@@ -27,7 +27,7 @@ T = title memory, V = the title's address, A = our view of the same section page
 | F8 | Converting a write-watched private run to section views under a live title exists in the tree (LP:lowprivate.rs `back`: protect read-only, copy out, free to placeholder, map; a faulting title thread waits for the change, `watch::came_back`). Its thread test stores into a neighbour page, not the converted one | CODE |
 | F9 | Today's eager merge (W:safecopy.rs:181) loses a title byte only in a dword the card changed in part, between its 32-byte load and its masked store. It is a CPU-only race; a compare-exchange or byte stores on those dwords would cure it **without any zero copy** | CODE, DESIGN |
 
-F1-F4 reach a public post (#4515, 08:05, S0 figures). Correction owed (CONDUCTOR "After a verdict"); not posted by me.
+F1-F4 reach a public post ([#4515](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/4515), 08:05, S0 figures). Correction owed (CONDUCTOR "After a verdict"); not posted by me.
 
 ## 2. Contract map (question 1: the kit)
 

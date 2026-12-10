@@ -19,8 +19,8 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [COPYUP-SENDGAP-REFUTE-1.md](COPYUP-SENDGAP-REFUTE-1.md) | 2026-12-01 07:32 | COPYUP-SENDGAP-REFUTE-1 (independent refute of COPYUP-SENDGAP-1.md; documents and code reading only; 2026-12-01) | - |
 | [COPYUP-STATUS-1.md](COPYUP-STATUS-1.md) | 2026-12-01 23:20 | COPYUP-STATUS-1 (MAX-agent, 2026-12-01 23:2x): beside2 exe, ask-cheap state, beside2 A/B prepared | - |
 | [EXCHANGE-TO-CONTRIBUTOR-1.md](EXCHANGE-TO-CONTRIBUTOR-1.md) | 2026-12-03 00:04 | Findings exchange: what we have already established, before either branch re-solves it | - |
-| [FOX-ZEROCOPY-1.md](FOX-ZEROCOPY-1.md) | 2026-12-02 02:29 | FOX-ZEROCOPY-1: port of foxhound #413's zero-copy DMA/ReBAR pair (2026-12-02) | - |
-| [FOXHOUND-413-MINE.md](FOXHOUND-413-MINE.md) | 2026-12-02 01:46 | FOXHOUND #413 mine (2026-12-02): MIT-0 measured stack, same RTX 5080 | - |
+| [FOX-ZEROCOPY-1.md](FOX-ZEROCOPY-1.md) | 2026-12-02 02:29 | FOX-ZEROCOPY-1: port of [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413)'s zero-copy DMA/ReBAR pair (2026-12-02) | - |
+| [FOXHOUND-413-MINE.md](FOXHOUND-413-MINE.md) | 2026-12-02 01:46 | [FOXHOUND #413](https://github.com/readmet3xt-lab/foxhound/issues/413) mine (2026-12-02): MIT-0 measured stack, same RTX 5080 | - |
 | [FOXHOUND-413.md](FOXHOUND-413.md) | 2026-12-02 01:46 | Overall End-to-End Speedup on Team Green (RTX 5080) + 8-Core x86-64 | - |
 | [GPU-UPLOAD-CANARY-1.md](GPU-UPLOAD-CANARY-1.md) | 2026-12-02 13:27 | GPU-UPLOAD CANARY 1 (test sub-agent, 2026-12-02) | - |
 | [GPURO-FIX-REVIEW-1.md](GPURO-FIX-REVIEW-1.md) | 2026-12-02 10:39 | GPURO-FIX-REVIEW-1 (independent review, docs only; nothing built or run) | - |
@@ -34,7 +34,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [MAX-ZEROCOPY-1.md](MAX-ZEROCOPY-1.md) | 2026-11-30 13:05 | MAX-ZEROCOPY-1: zero-copy design (GPU reaches title memory directly for chosen classes) (2026-11-30) | kit-path=5,personal=1 |
 | [MAX-ZEROCOPY-STATUS.md](MAX-ZEROCOPY-STATUS.md) | 2026-12-02 17:32 | Zero-copy status handoff (2026-12-02, MAX) | - |
 | [MAX-ZEROCOPY0.md](MAX-ZEROCOPY0.md) | 2026-11-30 14:01 | MAX-ZEROCOPY0: zero-copy stage 0 results (probes on the card, 2026-11-30) | kit-path=2,personal=1 |
-| [NICK-413-REPLY.md](NICK-413-REPLY.md) | 2026-12-02 04:58 | @procotos-art full reply on foxhound #413, relayed by user 2026-12-02 (THEIRS until we verify on our tree) | - |
+| [NICK-413-REPLY.md](NICK-413-REPLY.md) | 2026-12-02 04:58 | @procotos-art full reply on [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413), relayed by user 2026-12-02 (THEIRS until we verify on our tree) | - |
 | [NICK-CONFIRMATIONS.md](NICK-CONFIRMATIONS.md) | 2026-12-02 04:47 | What we most need @procotos-art to confirm | - |
 | [NICK-FIXES-1.md](NICK-FIXES-1.md) | 2026-12-02 05:35 | NICK-FIXES-1: implement procotos-art's L0 DMA / WC_BAR / asking fixes (build sub-agent, 2026-12-02) | - |
 | [NOOP-REVIEW-1.md](NOOP-REVIEW-1.md) | 2026-12-01 11:28 | NOOP-REVIEW-1: independent review of max/noop-flush (d527a11a8, de6e8af15 on 4d97b1b0d) | - |

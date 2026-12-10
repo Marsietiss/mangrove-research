@@ -32,7 +32,7 @@ Read this, then CLAUDE.md and the last 10 lines of WORKBOARD.md. HANDOFF-12 stil
 |---|---|
 | **Stretch above 32 lists (worth ~6-7 ms, top priority)** | exp/stretch-cap 802811a17, Play-exp-stretchcap.cmd, STRETCH-CAP.md (with today's addition). NOT RUN; needs the user's eye at (-2029.14, -5326.99, 5.98). New from fever308 (PR #7): on their 4090 it began ~1 s after the FIRST raise 32 -> 512, lasted ~20 s, then later 512 and 64 phases were clean. On ours the first 64 looked clean, then 512/128/64 stretched. So log every flip's time, read the counters from the first second after each raise, and repeat the first raise before trying a fix. An agent can prepare the flip-and-log script now (one command at a time, see Tools); main runs it. |
 | Refused compute pipelines | List above; an earlier agent was stopped with uncommitted work in build-exp-refused (look before starting again). Scouted #2398 (mesh/pixel only) and #3837 (root signature) don't match ours. |
-| Low-RAM | trustno1 #2461 (FILE_BACKED_PAGES=large, opt-in; author measured commit +18.2 -> +11.4 GiB on a 4080S 16 GB): check its base #1226 first. Test-first, not pulled. |
+| Low-RAM | [trustno1 #2461](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/2461) (FILE_BACKED_PAGES=large, opt-in; author measured commit +18.2 -> +11.4 GiB on a 4080S 16 GB): check its base #1226 first. Test-first, not pulled. |
 | Other leads | HANDOFF-12 "Scout picks waiting" (#3835, HUMAN 141c6a18, gap sweep section 2, B1, D3). |
 | Forks / PR #7 | Our reply is posted (comment 7256412977). Not told yet: anything from run 152127. Don't merge without the user. |
 

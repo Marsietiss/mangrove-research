@@ -26,4 +26,4 @@ Read this first, then CLAUDE.md, HOW-MAIN-WORKS.md, the last 40 lines of WORKBOA
 
 ## Shared notes
 - User wants a GOOGLE DOC (not a claude.ai artifact). Draft exported to Downloads\Mangrove-dev-notes.docx. After the restart check /mcp for Google Drive; if connected, ask for the doc link and keep it updated.
-- Mangrove PR #5 (fever308): asked to split; test on exp branch with REFRESH_FROM_WRITERS=1 before merging.
+- [Mangrove PR #5](https://github.com/Marsietiss/Mangrove/pull/5) (fever308): asked to split; test on exp branch with REFRESH_FROM_WRITERS=1 before merging.

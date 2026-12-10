@@ -1,4 +1,4 @@
-# FOX-ZEROCOPY-1: port of foxhound #413's zero-copy DMA/ReBAR pair (2026-12-02)
+# FOX-ZEROCOPY-1: port of [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413)'s zero-copy DMA/ReBAR pair (2026-12-02)
 
 Source: readmet3xt-lab/foxhound#413 (procotos-art), **MIT-0**, same card (RTX 5080). Patch 03 = gist
 `7d6e170d…`; the WC_BAR mechanism = the issue body + gist `fa5d926e…` (launch flags, silicon laws) +

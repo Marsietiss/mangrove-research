@@ -56,15 +56,15 @@ The sweep line above does not list these. **Their current visibility was not che
 
 | where | what |
 |---|---|
-| trustno1-coder/VIctory-NVIDIA discussion #3952 | zero-copy stage 0 results (posted 11-30 14:49) |
-| same, pull request #3838 | comments on the copy-back change |
-| same, discussion #3556 | comments (ids include 20026519, 20027019, 20034131, 20058370, 20059273) |
+| [trustno1-coder/VIctory-NVIDIA discussion #3952](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3952) | zero-copy stage 0 results (posted 11-30 14:49) |
+| same, pull request [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) | comments on the copy-back change |
+| same, discussion [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556) | comments (ids include 20026519, 20027019, 20034131, 20058370, 20059273) |
 | same, issue #4425 | copy-back defect report (11-30 ~22:55) and follow-ups |
-| same, discussion #4515 | design thread (ids include 20039082, 20042318, 20045020, 20047824, 20057586, 20059232), including in-place store status and dead ends |
+| same, discussion [#4515](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/4515) | design thread (ids include 20039082, 20042318, 20045020, 20047824, 20057586, 20059232), including in-place store status and dead ends |
 | same, pull request #4526 and #4751 | comments |
-| notes on #996, #1268 and ScarlettPort #254 | related public comments |
+| notes on #996, #1268 and [ScarlettPort #254](https://github.com/ZigZagBoi1/ScarlettPort/issues/254) | related public comments |
 | Marsietiss/Mangrove pull requests #7 (fever308) and #10 (lxcky77) | third parties' public submissions |
-| readmet3xt-lab / foxhound issue #413 | includes a scoped zero-copy question tagging procotos-art besides the 12-02 findings |
+| readmet3xt-lab / [foxhound issue #413](https://github.com/readmet3xt-lab/foxhound/issues/413) | includes a scoped zero-copy question tagging procotos-art besides the 12-02 findings |
 | a shared development document (artifact, created 11-29) | findings and research log; sharing state not checked |
 | a "run log" artifact | run results; link-shared on purpose before the rule |
 

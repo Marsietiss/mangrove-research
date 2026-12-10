@@ -1,7 +1,7 @@
 # ZEROCOPY-Z1-STORES: the store half of Z1, redesigned (2026-11-30, design only)
 
 What I did: read and design only. No build, no cargo, no game, no git, no post.
-Copy-back by memory class is a dead lead (it stretches faces on warm launches too; posted on upstream #3838 at 21:41). This file is zero copy only.
+Copy-back by memory class is a dead lead (it stretches faces on warm launches too; posted on upstream [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) at 21:41). This file is zero copy only.
 
 Sources read:
 - ZEROCOPY-NEXT.md (sections 1-9 and the REFUTE: R1-R11, "Must change before build" 1-7), ZEROCOPY-STATUS.md, MAX-WAVE1-CHECK.md.
@@ -616,7 +616,7 @@ BUILD WITH CHANGES: (1) the pull uses the prep snapshot rule (s/s0), with the pl
 ## FINAL BUILD PLAN (2026-11-30, folds REFUTE 2 with O1-O13; design only)
 
 What I did: read and design only, and this section. No build, no cargo, no game, no git, no post. `build-zerocopy` and `build-zerocopy-gate` were read, not touched.
-Copy-back by memory class stays a dead lead (authors told on upstream #3838 at 21:41, WORKBOARD). This plan is zero copy only.
+Copy-back by memory class stays a dead lead (authors told on upstream [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) at 21:41, WORKBOARD). This plan is zero copy only.
 Sources I checked myself for this section: REFUTE 2 above (all of it, O1-O13 and both verdicts); ZEROCOPY-NEXT.md "COUNT RUN" (run 215509, lines 439-447); ZEROCOPY-GATE.md (G/ below, gate commit c7594d131); the count-fix diff now uncommitted in `build-zerocopy` (read only); the code lines cited; the kit pages cited; scout drop 2215 (no zero-copy fix; #3641 shader page marks = WATCH, not in Z1).
 Paths: S/, Z/, K/, L/ as above. G/ = `W\ZEROCOPY-GATE.md`. H/ = `W\build-zerocopy\crates\victory-hle\src\modules\xmem.rs`.
 Labels: KIT, MEASURED (test, run or code line), DESIGN (proposal).

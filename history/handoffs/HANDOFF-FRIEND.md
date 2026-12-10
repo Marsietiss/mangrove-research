@@ -82,7 +82,7 @@ For a **Codex** instance with a large budget, working in this folder on the same
   - A mistaken push of the private tree happened once already (HANDOFF-16, "Pushed by mistake").
 - **Write commit messages in neutral style from the start:** "title", "console", "card", never product names.
 - **Never ship `known-pipelines.bin` / `known-shaders.bin`.**
-- **GitHub comments:** factual results, neutral ones too, are welcome. Never merge others' PRs without the user's OK. Read Mangrove PR #7 (fever308, an active collaborator on the stretch and guardlock) before posting there.
+- **GitHub comments:** factual results, neutral ones too, are welcome. Never merge others' PRs without the user's OK. Read [Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7) (fever308, an active collaborator on the stretch and guardlock) before posting there.
 
 ## 6. The biggest problems, ranked, with the GDKX-level rewrite angle
 
@@ -109,7 +109,7 @@ For a **Codex** instance with a large budget, working in this folder on the same
   - Lane lock waits are 3-4 ms a frame. Guardlock fix `f0fe2213d` is unproven (`HANDOFF-GUARDLOCK.md`).
   - Designs: `PERDRAW-REFRESH-DESIGN.md`, `PERDRAW-DESCRIPTOR-DESIGN.md`.
 - **The 64-lists unlock (about -6 to -8 ms, never measured clean):**
-  - At cap 64, characters (NPCs) stretch. Cause narrowed with fever308 (Mangrove PR #7): at 64, title bytes are merged into host copies under writes of flights still in the air. That happens in `merge_under_writes` (host.rs ~4405), in mid-size Read-bound buffers (their ids 3631/1502/1523).
+  - At cap 64, characters (NPCs) stretch. Cause narrowed with fever308 ([Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7)): at 64, title bytes are merged into host copies under writes of flights still in the air. That happens in `merge_under_writes` (host.rs ~4405), in mid-size Read-bound buffers (their ids 3631/1502/1523).
   - Gating the title's frame event on card completion of N-1 removes the stretch and the gain, so whole-frame gating is closed.
   - `VICTORY_FETCH_CHECK` ("not what their flight ended with") is a stretch meter that needs only the log.
 - **Rewrite angle:**

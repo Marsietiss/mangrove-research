@@ -3,7 +3,7 @@
 Stage S2 of the zero-copy substrate wire. Base `max/substrate-wire` head `5afef8ef9`
 (procotos-art's L0/WC/asking fixes, check clean). Design only; no code yet. Labels:
 KIT = console guarantee (GDKX 10.0.26100.9661), MEASURED = our run/code/WARP,
-THEIRS = procotos-art (@procotos-art foxhound #413, unverified here), CODE = read in tree.
+THEIRS = procotos-art (@procotos-art [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413), unverified here), CODE = read in tree.
 
 ## The problem (MEASURED, NICK-FIXES-1)
 

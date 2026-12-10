@@ -18,7 +18,7 @@ GUESS; H_Lim / I_Lim / U_Lim). Notes are historical: a later note or board line 
 | [LARP-120-1.md](LARP-120-1.md) | 2026-12-09 03:32 | LARP-120-1: where Larp's 27 ms card frame goes, the four routes to native 120 fps, and the top route designed | banner=2 personal=1 |
 | [LARP-120-2.md](LARP-120-2.md) | 2026-12-09 12:04 | LARP-120-2: uncap port, full card census, LARP_AMORTIZE (Sonnet 5.5, acct 7, 2026-12-09) | banner=2 |
 | [LARP-84K-1.md](LARP-84K-1.md) | 2026-12-07 19:48 | LARP-84K-1: why Larp "prepares 84,000 pipelines" and we prepare 5,351 (Opus 5.5, 2026-12-07 ~19:40-20:2x; no game, no build, no code change) | banner=1 |
-| [LARP-ASYNC-SUBMIT-1.md](LARP-ASYNC-SUBMIT-1.md) | 2026-12-10 12:39 | LARP-ASYNC-SUBMIT-1: upstream larpcity/larp #1959 on our deferred-lists line | banner=1 |
+| [LARP-ASYNC-SUBMIT-1.md](LARP-ASYNC-SUBMIT-1.md) | 2026-12-10 12:39 | LARP-ASYNC-SUBMIT-1: upstream [larpcity/larp #1959](https://github.com/larpcity/larp/pull/1959) on our deferred-lists line | banner=1 |
 | [LARP-CACHE-KEY-1.md](LARP-CACHE-KEY-1.md) | 2026-12-09 19:01 | LARP-CACHE-KEY-1: per-program shader cache key for Larp's translator switches | banner=1 personal=1 |
 | [LARP-CACHE-KEY-2.md](LARP-CACHE-KEY-2.md) | 2026-12-10 00:16 | LARP-CACHE-KEY-2: a shader cache key that follows only the code a translation runs | banner=1 personal=1 |
 | [LARP-CARD-SCOUT-1.md](LARP-CARD-SCOUT-1.md) | 2026-12-07 09:56 | LARP-CARD-SCOUT-1: why Larp's card work is 7-10 ms a frame lighter than ours (Opus 5.5, 2026-12-07 ~10:2x; no game, no cargo, no code) | banner=1 |

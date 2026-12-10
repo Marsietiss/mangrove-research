@@ -61,7 +61,7 @@ Written 2026-11-30 about 01:25 PC clock by the max-gate agent. No game run, not 
   - Neither was set (the launcher says "#1173 VICTORY_PIPELINE_PRESSURE left unset=off").
   - The run entered `host memory pressure` at 22:42:43 (1,344 MiB free) and never cleared it. That limits only texture prefetch, idle upload storage and the title stock, not pipeline builds or the pipeline prewarm.
   - `limited_host_ram` (31 GB box) only lowers the default worker count, to 8, and the launcher sets 20.
-  - **So nothing like trustno1 #3347's compile admission throttled this run.**
+  - **So nothing like [trustno1 #3347](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3347)'s compile admission throttled this run.**
   - With the policy on, the demand lane would be capped by its active-worker limit. Under `gate_always` the new hole lane is exempt from that limit (below).
 
 ## 4. The switch (`gate_always`, env `VICTORY_GATE_ALWAYS`, live: `set_switch gate_always 0|1|2`; default 0 = old path)

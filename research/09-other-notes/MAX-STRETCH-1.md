@@ -224,7 +224,7 @@ launcher.
   (0x98be7xxxx) are in WC memory: then the landing no longer writes torn palettes into title memory. Checkable with a diagnostics
   exe (`allocclass::kind_at`) or the title's `XMemAlloc` attributes in the log.
 - **Verdict:** not the stretch fix. Port only as a speed item, behind its own switch, after #1 is settled.
-- Side note, trustno1 #3524 (b): our `read_backs` (`host.rs:7516`) lands every texture read-back of a flight, with no
+- Side note, [trustno1 #3524](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3524) (b): our `read_backs` (`host.rs:7516`) lands every texture read-back of a flight, with no
   "a later one in the same flight overwrites it" skip. That is a speed item (texture read-backs, not vertices).
 
 ## 5. Open

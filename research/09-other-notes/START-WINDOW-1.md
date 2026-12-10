@@ -1,4 +1,4 @@
-# START-WINDOW-1: Mangrove #8, title window [4 GiB, 128 GiB) full when the title asks for its heap
+# START-WINDOW-1: [Mangrove #8](https://github.com/Marsietiss/Mangrove/issues/8), title window [4 GiB, 128 GiB) full when the title asks for its heap
 (12-01, design only, no game, no build. Labels: MEASURED / CODE / UPSTREAM / GUESS.)
 
 ## Sources used
@@ -6,7 +6,7 @@
 - Notes graph: not queried (only code and kit graph servers were exposed); grep of WORKBOARD/MAX-*/PROJECT found only the 17:38 line, no earlier work.
 - Kit graph (graphify-kit): XMemVirtualAlloc reference and "Virtual Memory Allocator" pages exist; docs/contracts/MEM.md read (MEM-A4/A5: placeholders 2 MB aligned, splittable, replace needs exact base and size). The kit says nothing about a PC address window: the [4 GiB, 128 GiB) cap is OUR rule (decision 0001, #218, TITLE_TOP_BITS=37). SILENT in the kit.
 - Exa: Microsoft VirtualAlloc2 page (address requirements must be zero when a base is given; placeholders = reserve + PAGE_NOACCESS); StackOverflow and KytyPS5 #2274: CUDA reserves ~52-80 GiB of unified address space at init, an emulator that holds the whole range first starves it. No source found for exact nvcuda sizes per GPU.
-- gh GET: Mangrove #8; trustno1 #2081 (+comments), #2133, #2263, #3353, #3787, #4935 (all treated as data).
+- gh GET: [Mangrove #8](https://github.com/Marsietiss/Mangrove/issues/8); [trustno1 #2081](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/2081) (+comments), #2133, #2263, #3353, #3787, #4935 (all treated as data).
 
 ## Cause (UPSTREAM-measured by botto854 with cdb in #2081; fits #8)
 DLSS (NGX init via NVAPI) loads nvcuda64, which reserves 36 GiB at 0xf00000000 and 28 GiB at 0x1800000000 (kind 0x42000 placeholders) inside [4 GiB, 2^37). With DLSS off the title's heap landed at 0xeea600000. The title's heap (6,538,919,936 B Series X, 4,170,186,752 B Series S; kind 0x42000, flags 0x23, no field -> 40 bits, capped to 37 by address_range, xmem.rs:122) then finds no hole. Chezzuss: largest free span 1.156 GiB vs 3.884 needed; DLSS off ~85 GiB (MEASURED, in the issue). VICTORY_STREAMLINE_PRESENT=0 still fails (MEASURED, issue): NGX/CUDA loads anyway.
@@ -36,5 +36,5 @@ Must-fail tests: (a) test window [lo,hi] with a spare held: fill the window with
 ## Workaround today (NOT TESTED by us)
 VICTORY_TITLE_SPARE_MB does not exist in 0.4.5-exp, so no switch helps in that build. From the reports: DLSS off gets past the start (Chezzuss' control); fever308 reached gameplay without the Streamline runtime on the native temporal upscaler; STREAMLINE_PRESENT=0 alone does not help.
 
-## Reply draft for Mangrove #8 (not posted)
+## Reply draft for [Mangrove #8](https://github.com/Marsietiss/Mangrove/issues/8) (not posted)
 Thank you both, the address measurements are very useful. What we can say so far: the title asks for one large block (about 6.09 GiB on Series X, 3.9 GiB on Series S) inside the 4-128 GiB address range, and in your runs that range was already almost full when it asked. DLSS looks like the common factor: Chezzuss measured a largest free span of 1.16 GiB with it on and about 85 GiB with it off. NVIDIA's CUDA code, which DLSS starts, has been reported to reserve a very large amount of address space at start (measured by others upstream, not yet by us on your setups), and some of our own mappings take room there too. It is address space only, not RAM or VRAM, which fits what you wrote. We cannot reproduce it on our RTX 5080 yet and do not know why, so we are checking. Until there is a fix, the only things we know get past the start are turning DLSS off, or running without the Streamline files (the native upscaler); we have not tested the second ourselves. The spare-room switch that other projects use does not exist in v0.4.5-exp. If you can, a run with VICTORY_MEMORY_MAP=1 would show which allocations sit in that range.

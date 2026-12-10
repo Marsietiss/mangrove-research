@@ -71,7 +71,7 @@ Not covered (U_Lim): a copy that another thread makes for the first time while t
 
 The DirectX enhanced-barrier spec has SYNC_ALL wait for all earlier work even on a resource-named barrier: naming a copy narrows the cache and visibility scope, not the wait. So `legacy` most likely gains from the barriers it **drops** (read-only, split begins) and little from those it narrows. `sync` and `groups` can narrow or drop the wait itself. With `VICTORY_HEAP_TWIN=1` (run 152826: about 35,000 buffer lookups a frame answered by the twin) many `legacy` calls may stay global for "copy placed in title memory"; the count line says how many, and `narrow_placed=1` is the live flip for it.
 
-Darner's default is off. External figure only: trustno1 #799, RTX 3060, submitter 68.4 -> 63.4 ms, GPU busy 65 -> 73 % (their rig, not ours).
+Darner's default is off. External figure only: [trustno1 #799](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/799), RTX 3060, submitter 68.4 -> 63.4 ms, GPU busy 65 -> 73 % (their rig, not ours).
 
 ## 7. Arms for MAX (one launch, all live; `VICTORY_CARD_TIMES=0`)
 

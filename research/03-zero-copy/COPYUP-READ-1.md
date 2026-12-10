@@ -12,7 +12,7 @@ Labels: CODE (read), THEIRS (their measurement), MEASURED (this build, numbers f
 - Kit graph (query_graph, GDKX 10.0.26100.9661): the broad query returned only the memory overview and the "GPU memory access" whitepaper, nothing on a read-only range that is not copied. The kit says nothing about it, so the answer rests on the contracts: what the title can see is CP-A25, MEM-A29/A30, WT-A26 (SILENT). The kit contracts in docs\contracts were the real source.
 - Exa (search words only): confirms GPU_UPLOAD/custom BAR heaps read at VRAM speed by the GPU and are write-combined for the CPU (CPU reads very slow), while UPLOAD heaps and heaps opened from an address are read over PCIe by the GPU. Same as lxcky77's 4090 table (964 vs 13 GB/s). It gave nothing on kernel I/O into a read-only page; that part is CODE and Windows behaviour (the branch's own comment in kernel_writing: "the kernel does not fault into our handler").
 
-## 1. Commits (12 over merge-base be2a36038; all switches default off; author lxcky except the first three, which are the in-place landing count/tests that came from Mangrove PR #10 lines we already know)
+## 1. Commits (12 over merge-base be2a36038; all switches default off; author lxcky except the first three, which are the in-place landing count/tests that came from [Mangrove PR #10](https://github.com/Marsietiss/Mangrove/pull/10) lines we already know)
 
 | Commit | What | Switch (default) | Tests |
 |---|---|---|---|

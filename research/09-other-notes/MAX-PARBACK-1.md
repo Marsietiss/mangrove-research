@@ -1,11 +1,11 @@
-# MAX-PARBACK-1: parallel copy-back (Marvisak/VIctory #3878), ported by hand
+# MAX-PARBACK-1: parallel copy-back ([Marvisak/VIctory #3878](https://github.com/Marvisak/VIctory/issues/3878)), ported by hand
 
 Written 2026-11-30, about 12:25 PC clock (MAX parback agent, opus). No game was run and nothing was pushed.
 Kit: **GDKX 10.0.26100.9661 (2026.10)**, `[kit-dir:52e6d8ab]`. `K` = `...\[kit-docs-root]/`. Kit content is in my own words, with a path for each claim.
 Tags: [KIT] [CODE] [TEST] [INF].
 
 Branch `exp/max-parback`, worktree `build-max-parback`, from `exp/max-batch9b` d81fdcd2c (see "Merge note" below). Own target dir (`build-max-parback\target`).
-Source: Marvisak/VIctory #3878 "GPU: a submission's copy-backs compare on several threads (VICTORY_PARALLEL_COPY_BACK=1)", by luciano-repetti (Luciano Repetti). Its copy-pool commit is 0xkn0wh3r3's former #2051.
+Source: [Marvisak/VIctory #3878](https://github.com/Marvisak/VIctory/issues/3878) "GPU: a submission's copy-backs compare on several threads (VICTORY_PARALLEL_COPY_BACK=1)", by luciano-repetti (Luciano Repetti). Its copy-pool commit is 0xkn0wh3r3's former #2051.
 
 ## 0. Kit answer (contract question first)
 

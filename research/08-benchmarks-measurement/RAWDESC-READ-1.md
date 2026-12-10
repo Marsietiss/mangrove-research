@@ -150,7 +150,7 @@ Needs: a clean checkout of `0c4b65802` (our own tag), the patch, about 10 GB of 
 | Overlays / anti-tamper reading handles | LOW | UNVERIFIED |
 | Licence: code GPL-3.0-or-later, prose none, NOASSERTION badge | LOW | fine if credited and re-derived; do not paste prose |
 | Support burden (users with other cards asking why no effect) | MEDIUM | zero effect while `raw_twins=false` |
-| Reputation: a one-day-old repo, AI-written and AI-reviewed, posted into #2248 and Mangrove #9 | MEDIUM | shipping it under our name ties us to its claims; a wrong write would be *our* bug |
+| Reputation: a one-day-old repo, AI-written and AI-reviewed, posted into #2248 and [Mangrove #9](https://github.com/Marsietiss/Mangrove/pull/9) | MEDIUM | shipping it under our name ties us to its claims; a wrong write would be *our* bug |
 | Anti-feature: hides that twins are unread on our hosts | MEDIUM | makes a null-count line look fixed while nothing on screen changes |
 
 ## Not checked

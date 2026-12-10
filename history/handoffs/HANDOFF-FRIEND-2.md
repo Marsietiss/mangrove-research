@@ -50,7 +50,7 @@ GDKX kit used: 10.0.26100.9661. No kit text is in any note or commit.
 - On a fully cold start (driver + game cache moved aside), the staircase showed at scene starts and was gone once pipelines were made (~75 s). A head went missing for a moment while 1-2 pipelines were made on demand.
 - With a warm cache: **no staircase in 4 launches**, with identical shadow/cascade settings.
 - Cause: draws are **dropped** while their pipeline builds.
-- Fix in progress (batch 3): hole-leaving draws wait for their pipeline at every scene change, their pipelines go to the front of the queue, and the memory-pressure deferral of builds gets checked (cf. trustno1 #3347).
+- Fix in progress (batch 3): hole-leaving draws wait for their pipeline at every scene change, their pipelines go to the front of the queue, and the memory-pressure deferral of builds gets checked (cf. [trustno1 #3347](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3347)).
 
 ### 2c. Sky: the two sky-lds switches do different things
 - **Both on:** clouds fixed, but trees glow blue against the sky.
@@ -73,7 +73,7 @@ GDKX kit used: 10.0.26100.9661. No kit text is in any note or commit.
 
 ## 3. Open and unclaimed: good Wave 2 items for you
 1. **`DispatchMeshX` SGPR audit** (your item): nobody here is on it.
-2. **The 6 refused compute pipelines:** a principled wave64 emulation for 6b82bc7d (needs mbcnt/ff1/bcnt over 64 in a 16-wave group; no lane test yet) and 02384a60 (unequal barrier counts). T4's lane-mask-as-data case blocks the four particle emitters. Never make upstream's WAVE_FOLDED a default: 3-5x GPU time, Xid 13. trustno1 #3173: a partial fold costs 250-470 ms GPU bursts.
+2. **The 6 refused compute pipelines:** a principled wave64 emulation for 6b82bc7d (needs mbcnt/ff1/bcnt over 64 in a 16-wave group; no lane test yet) and 02384a60 (unequal barrier counts). T4's lane-mask-as-data case blocks the four particle emitters. Never make upstream's WAVE_FOLDED a default: 3-5x GPU time, Xid 13. [trustno1 #3173](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3173): a partial fold costs 250-470 ms GPU bursts.
 3. **Write-tracking redesign, counters first** (MAX-GDKX-TRACKING-1 §5, MAX-GDKX-PLAN-1 #5):
    - Hook the title's clwb routine for the cached pool.
    - Use lock-free faults for the write-combined pool.

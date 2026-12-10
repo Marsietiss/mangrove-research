@@ -12,9 +12,9 @@ time (some approximate, "22:3x", and not strictly in order), so trust commit has
 | 11-30 12:54-13:58 | Contributor (lxcky77) zero-copy stage designs and branches | origin | refs/KEY-COMMITS.md |
 | 11-30 13:56 | Stage 0 card probes: heaps on title pages through our view; GPU writes not seen by the write watch (a3d274ad5) | D | MAX-ZEROCOPY0 |
 | 11-30 14:42 | `unified_back`: copy-back by memory class, ported from a third-party PR (8e609265c) | origin | MAX-UNIFIEDBACK-1 |
-| 11-30 14:49 | Stage 0 results POSTED publicly (upstream discussion #3952) | exposure | ACCESS-REGISTER.md |
+| 11-30 14:49 | Stage 0 results POSTED publicly (upstream discussion [#3952](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3952)) | exposure | ACCESS-REGISTER.md |
 | 11-30 16:36 | Batch 11 judged: -5.17 ms (-14.8 %) at matched draws | D | ledger, board |
-| 11-30 evening | Upstream issue #4425 and discussion #4515 opened on the copy-back and zero-copy design | exposure | board |
+| 11-30 evening | Upstream issue #4425 and discussion [#4515](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/4515) opened on the copy-back and zero-copy design | exposure | board |
 | 12-01 00:00-04:00 | Gap-store costs, write-combined destination test, private-heap card tests | D | ZEROCOPY-GAP, ZEROCOPY-WC, ZEROCOPY-PRIVATE-CARD |
 | 12-01 | Subsystem contracts reviewed (M8) | H | contracts/ |
 | 12-01 18:07-18:36 | In-place store state model and gates (f186da0e3, 4edfb1651) | H | ZEROCOPY-W4A-* |

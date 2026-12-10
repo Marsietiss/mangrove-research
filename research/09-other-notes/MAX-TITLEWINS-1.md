@@ -328,7 +328,7 @@ side, line busy`.
   fault the gate let through (stamped fault after the arm: no older flight at that moment, e.g. a same-frame flight), else ESCAPE
   (did not fault at all). Caveat: a copy that never took the bytes before (a range of the block the flight did not refresh) can show
   an older title write as an escape: over-counts, never under-counts.
-- **Scout item (trustno1 PR #2433, coordinator's ask):** in our tree `Shadow::placed_copy` rewrites a card copy's CPU side under
+- **Scout item ([trustno1 PR #2433](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/2433), coordinator's ask):** in our tree `Shadow::placed_copy` rewrites a card copy's CPU side under
   `merging` only, while the relay thread's `card_merge_relay` reads and writes that side under `before` only, against a fetch of an
   OLDER flight: so yes, an async reader can be in flight (or still to come for an older flight) when a later submission's placed copy
   rewrites the side; placed bytes are not in the `dirty`/`sent` skip lists. (`send::take` itself is joined before placed_copy in

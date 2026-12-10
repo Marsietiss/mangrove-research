@@ -1,4 +1,4 @@
-# AUDIT — `readmet3xt-lab/foxhound` and the #413 optimisation stack (2026-12-02, MAX-agent)
+# AUDIT — `readmet3xt-lab/foxhound` and the [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) optimisation stack (2026-12-02, MAX-agent)
 
 Read-only audit. No build, no cargo, no game, no edit of our crates. Clones: `ref/foxhound`
 (`--depth 50`, main), `ref/bench` (POMXARK/victory-city-bench, master), patch gists in
@@ -20,7 +20,7 @@ contract rule; **AUDIT** = our own 2026-11-30 audit of the same lab; **GUESS**.
 ## 0. Verdict in one paragraph
 
 The repository is a real, active GPL-3.0 fork (v0.8.2, 2026-11-30; 2,790 stars, 413 forks,
-299 open issues). **The #413 stack is not in it**: the patches are an RFC against a different
+299 open issues). **The [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) stack is not in it**: the patches are an RFC against a different
 "Team Green" branch, base `e1251c31` (`v2026.11.30.03`), which is absent from this repo's
 history; the repo's own README still lists `VICTORY_WC_BAR` and `VICTORY_COPY_BESIDE` as
 measured and left off (flicker / late textures). So "0 visual regressions, 139/139 tests"
@@ -39,7 +39,7 @@ supported=true`, `GPU upload heaps yes`), so the ReBAR/L0 tests are runnable her
 | Item | Result | Consequence for us |
 |---|---|---|
 | `foxhound` repo `LICENSE` | **GPL-3.0** (35,149 B, GPLv3 text) | Not MIT-0. GPL-3.0 is compatible with Mangrove's GPL-3.0, but our standing rule is stricter: **ideas only, re-implement behind a switch, no credit, never merge**. |
-| #413 post / gists | Author declares **MIT-0 / public domain** for the posted patches, notes and gists | The declaration covers the posted text; the patches modify a GPL-3.0 codebase, so the safe reading is GPL-3.0-derived. We still treat them as ideas only. |
+| [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) post / gists | Author declares **MIT-0 / public domain** for the posted patches, notes and gists | The declaration covers the posted text; the patches modify a GPL-3.0 codebase, so the safe reading is GPL-3.0-derived. We still treat them as ideas only. |
 | `POMXARK/victory-city-bench` | **No license file** (`license: null`) | Default copyright. Read for ideas/test shapes only; no code copying. Consistent with `ZEROCOPY-POMXARK.md` (2026-11-30). |
 | Stack base `e1251c31` | **Not an object in this clone**; not in `main` | The stack cannot be reproduced from this repo alone; reproducibility rests on the gists over an unpublished branch. |
 | Current repo head | `94c3c5f` (2026-12-01); latest release `v0.8.2` (2026-11-30) | The repo moves independently of the stack. |
@@ -51,7 +51,7 @@ supported=true`, `GPU upload heaps yes`), so the ReBAR/L0 tests are runnable her
 - `foxhound` main = a playable fork: DLSS/FrameGen, Series X 1440p, launcher, 620-line README,
   `docs/findings.md` (measured choices on RX 7900 XTX / RTX 4070 SUPER), `docs/bug-journal.md`
   (residency/OOM work), `docs/architecture.md`. Switches table at README L485-542.
-- The **stack**: issue #413 (0 comments, RFC), 10 patch gists + 3 tooling gists. Patch headers:
+- The **stack**: issue [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) (0 comments, RFC), 10 patch gists + 3 tooling gists. Patch headers:
   base `e1251c31`, each behind a `VICTORY_*` switch, each with its own A/B line.
 - `victory-city-bench`: `docs/THEOREMS_AND_LAWS.md` (T1–T55), `docs/FUNDAMENTAL_AUDIT.md`
   (7 flaws), `docs/simulations/SIM_001..013` (+ JSON), `experiments/EXP-001..050B`.
@@ -370,7 +370,7 @@ must-fail control, `missed_*` counters) are the transferable part.
 - Our code state read at `build-rel046` `1ae06f579`; newer exp2 branches may differ.
 - `docs/anchors/VICTORY_FLAGS.md` is stale for the exp2 switches; I used code greps for "have it".
 - Not read: `docs/dlss.md`, `docs/replay.md`, `docs/fork-ray-tracing.md`, most `EXP-0xx` reports,
-  `victory-pc-opt` beyond the 2026-11-30 audit. Issue #413 has 0 comments; no maintainer reply.
+  `victory-pc-opt` beyond the 2026-11-30 audit. Issue [#413](https://github.com/readmet3xt-lab/foxhound/issues/413) has 0 comments; no maintainer reply.
 - No Exa: no web-only question arose (driver/D3D12 behaviour was covered by the kit graph and
   their own measurements). Their PCIe link is stated three ways and never logged (AUDIT #12);
   our link is Gen4/Gen5-class but unmeasured — do not reuse their 12.8 GB/s as ours.

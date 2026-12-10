@@ -25,7 +25,7 @@ Columns: PR (sha) | what | tester numbers | ours? | files / conflict risk | verd
 | PR (sha) | What | Numbers | Ours? | Files / conflict | Verdict |
 |---|---|---|---|---|---|
 | #3498 (7addcfc7) LAND_CAPTURE | relay compare captures what changed in the flight's own submission, no second trip | remijn RTX 3080 18.3 -> 20.0 fps (opt-in) | n | host.rs +442, indirect.rs +199: HIGH (our landing/relay/texback) | TEST-FIRST (own A/B on card_pass timing) |
-| #3838 (c4a7a7be, 44c473be) UNIFIED_BACK | memory classes of title memory, copy shader writes back by class | board: copy-back 12.9 -> 10 ms, +1 fps (5070 Ti, 5090, 4080S) | HAVE (WC_NO_BACK_PC not ported, no-op) | shadow.rs: ours already | upstream took it out of play defaults in 075750a4 ("broken heads") and guarded it under HW RT (#4759): WATCH |
+| [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) (c4a7a7be, 44c473be) UNIFIED_BACK | memory classes of title memory, copy shader writes back by class | board: copy-back 12.9 -> 10 ms, +1 fps (5070 Ti, 5090, 4080S) | HAVE (WC_NO_BACK_PC not ported, no-op) | shadow.rs: ours already | upstream took it out of play defaults in 075750a4 ("broken heads") and guarded it under HW RT (#4759): WATCH |
 | #3818 (8ab3c034) RANGE_MEMO | copies remember ranges taken whole | board table | HAVE | - | SKIP (done) |
 | #3480 (499474ef) | batch landing notes across jobs, lock-free view bounds | none | n? | land.rs, inplace.rs, watch.rs: HIGH (our private-heap work) | TEST-FIRST (read only) |
 | #3482 (f9eaf5e6) | texback pool kept under pressure, recycled at landing | none | n? | texback.rs, card_steps.rs: MED | WATCH |
@@ -73,7 +73,7 @@ Our tree has no #2357 symbols (build-wcnb, batch11), so our hair cannot come fro
 Top 5 candidates, ranked:
 1. **#2357 482dce1a** (shift/mask integer folds in DXIL opt): bisected first bad. The whole PR is to be reverted.
 2. **#3844 1d536280 + 04ad9975** (constant-trip loops run in full past the loop cap; new trips.rs): skinning and strand loops are constant-count loops; shader change 11-30 09:07 (inside .30.01). Not bisected; plausible second fault if hair persists after the #2357 revert.
-3. **#3838 c4a7a7be + 44c473be** (UNIFIED_BACK copy-back classes): upstream's own 075750a4 says "broken heads" and drops it from play defaults (.30.02). Explains .30.01 head breakage only, not .30.03. For us: it stays behind our switch; include the head scene in its A/B.
+3. **[#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) c4a7a7be + 44c473be** (UNIFIED_BACK copy-back classes): upstream's own 075750a4 says "broken heads" and drops it from play defaults (.30.02). Explains .30.01 head breakage only, not .30.03. For us: it stays behind our switch; include the head scene in its A/B.
 4. **#2473 b7dff487** (zero dword bound for empty root-constant slices) and **#2063 93824fba + d446adbc** (loose root CBVs routed to scratch / grown loose CBVs kept on the original path): per-draw constants (bone palettes are root CBVs); host.rs, draw.rs, shadow.rs; 11-29.
 5. **#3871 b8f365ad, #3894 844200e9, #4003 033c372c, 3e2f46c9** (lane-mask joins, dword accesses dropping low address bits, packed word stored as integer, clamp_hdr NaN to 0): lowering of scalar loads, packing and float clamps used by skin math; all 11-30.
 Note: one report says .29.05 is also corrupt, which conflicts with #4793 calling 41adb551 (= .29.05) fine; likely two different symptoms (#4516 skin/clothing texture corruption on a 3090 at .30.03 vs strand hair). #4549 and #4516 not read in full.

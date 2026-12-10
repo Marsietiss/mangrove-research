@@ -15,7 +15,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [MAX-PREPREWRITE-B.md](MAX-PREPREWRITE-B.md) | 2026-11-30 14:23 | MAX-PREPREWRITE-B: design B. Work off the critical path, and work reused | personal=1 |
 | [MAX-PREPREWRITE-MAP.md](MAX-PREPREWRITE-MAP.md) | 2026-11-30 14:09 | MAX-PREPREWRITE-MAP: the per-frame preparation pipeline as it runs today (batch 9d) | personal=1 |
 | [MAX-PREPREWRITE-PLAN.md](MAX-PREPREWRITE-PLAN.md) | 2026-11-30 14:39 | MAX-PREPREWRITE-PLAN: the final staged plan for the preparation rewrite (judge of designs A and B) | personal=1 |
-| [MAX-UNIFIEDBACK-1.md](MAX-UNIFIEDBACK-1.md) | 2026-11-30 15:46 | MAX-UNIFIEDBACK-1: copy-back by memory class (#3838, ported by hand) (2026-11-30) | kit-path=4,personal=1 |
+| [MAX-UNIFIEDBACK-1.md](MAX-UNIFIEDBACK-1.md) | 2026-11-30 15:46 | MAX-UNIFIEDBACK-1: copy-back by memory class ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), ported by hand) (2026-11-30) | kit-path=4,personal=1 |
 | [NATIVE-ARCH-LESSONS.md](NATIVE-ARCH-LESSONS.md) | 2026-12-02 01:24 | NATIVE-ARCH-SHARE: transferable lessons for our lanes (2026-12-02) | - |
 | [NATIVE-ARCH-SHARE.md](NATIVE-ARCH-SHARE.md) | 2026-12-02 01:24 | Native low-level architecture: evidence-led progress brief | - |
 | [ZEROCOPY-GAP.md](ZEROCOPY-GAP.md) | 2026-11-30 23:21 | ZEROCOPY-GAP: landing lines with gaps, measured (2026-11-30, 22:45) | personal=2 |

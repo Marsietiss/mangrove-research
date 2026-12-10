@@ -91,7 +91,7 @@ to read a mapped window back (:8707). [C]
   capture note says "filling them costs the CPU what it did" (:960-962): card lists 29 -> 26 ms, frame 36 -> 32 ms. [C]
 - Our own run: **WINDOWS_BAR_MB=4096 on dev.20, one sample, heavy spot on foot: 48.45 ms @6286 draws vs baselines
   47.0 @6916 / 49.55 @7216 = NEUTRAL** (WORKBOARD l.909). [M]
-- Vice-Tay PR #278 (4070 Ti SUPER 16 GB, 55 min, 0 crashes): RAM 20.5 -> 14.7 GB, free 0.7 -> 3.6 GB, **same rendered
+- [Vice-Tay PR #278](https://github.com/TaynanGT/Vice-Tay/pull/278) (4070 Ti SUPER 16 GB, 55 min, 0 crashes): RAM 20.5 -> 14.7 GB, free 0.7 -> 3.6 GB, **same rendered
   FPS**, local VRAM 7.6 -> 11.0 GB (SCOUT-INTEL l.298, scout-applied 2026-11-27_1855 l.35). [S]
 - The GPU side WINS: it reads windows from local VRAM instead of PC shared memory over PCIe on every draw. Net
   expectation **neutral to a small win, not a loss**. The ~2.4 GB RAM freed also relieves the pressure that spoiled
@@ -99,7 +99,7 @@ to read a mapped window back (:8707). [C]
 
 ## 2. Correctness
 
-- **Stale data / the trustno1 #481 class (SCOUT-INTEL l.27):** that bug is `VICTORY_WC_BAR=1` placing small WC
+- **Stale data / the [trustno1 #481](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/481) class (SCOUT-INTEL l.27):** that bug is `VICTORY_WC_BAR=1` placing small WC
   buffers in BAR while `wc_no_back` skips their copy-back, so small-exposure readbacks go stale (~1450 draws/f drop).
   It does NOT apply to WINDOWS_BAR: windows are GPU-read-only, **have no copy-back to skip** (no shader write declared,
   back_line=0), and the refresh writes them WHOLE before submit (`copy_now_one` :8655 copies the full range). There is

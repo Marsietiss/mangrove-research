@@ -81,7 +81,7 @@ copystat log line has `copy-back compared / diff / merge / watch` and the top co
 Candidates (from `work\SCOUT-INTEL.md`):
 - #490: `watch::guard` view cache, −94 to −235 ms per frame.
 - #393: per-page coalesced refresh.
-- #413: incremental bindless sync, tested on an RTX 5080.
+- [#413](https://github.com/readmet3xt-lab/foxhound/issues/413): incremental bindless sync, tested on an RTX 5080.
 - #595: asynchronous fence timeline, which removes the 90 waits; conflicts with `7f055eb`.
 - #1024: copy-back writes only the GPU's byte runs, a correctness fix for my whole-piece write.
 - #1215: `NtWriteVirtualMemory` copy-back.

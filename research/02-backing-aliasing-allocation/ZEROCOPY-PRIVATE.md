@@ -181,7 +181,7 @@ What the stores design needs: every title CPU write into a card block becomes a 
   - In run 141539, protection changes fell from about 440 to 168 a frame, and guard waits from 2.6-3.4 to 1.86 ms.
   - The asking cost 3.74 ms a frame, over the 2 ms bar, and the switch was parked (WORKBOARD 14:34).
   - The route times are not a matched pair: on, 43.2 ms at 6.9k draws (6.27 µs a draw); off, 35.7-36.6 ms at 5.05-5.5k draws (6.62-7.07 µs a draw) (WORKBOARD 13:59 and 14:34).
-  - THEIRS (tikD1337, #3556): a second rig saw no frame-time gain from the same switch.
+  - THEIRS (tikD1337, [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556)): a second rig saw no frame-time gain from the same switch.
   - On that slice guards and the write watch were within a few ms of each other. That slice is mostly title-written views of constants; class A is larger and its write rate is unknown. So the answer for class A is {W_A} against {WW_A_MS}, and P0-4 prints both.
 - GUESS, Wine: Wine implements the write watch with page protection, faulting writes to clear a flag (Exa, https://www.winehq.org/pipermail/wine-cvs/2009-January/052359.html). So on Wine the write watch already costs a fault per page, and re-backing loses little there.
   - This also explains THEIRS: "2,854 MB private not committed whole or guarded" and parts that silently "detach" on Proton (gabrielecabrini #4425, 23:09 and 23:34). Under Wine, write-watched heaps look guarded.

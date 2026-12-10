@@ -23,5 +23,5 @@ mem4-fast (scout-built: mimalloc, thin LTO, ABSENT_MS=told, DG #40, COLD_SKIP) -
 - Stretch / night ground light by camera angle / near-black red van / head tone at start: stage-1 early fills (mem9 answers).
 - Van window reflects daytime sky at night (reflection bug, separate).
 - Shirt blocks at start: AVZ #412 in mem9; else sparse 6ad1eff1 (counsellor rainbow risk).
-- Next batch queue: Vice-Tay PR #101 (watch.rs unguard fast path). RT2b-run.ps1 ready, not queued (user).
+- Next batch queue: [Vice-Tay PR #101](https://github.com/TaynanGT/Vice-Tay/pull/101) (watch.rs unguard fast path). RT2b-run.ps1 ready, not queued (user).
 - C: ~21 GB: no new target dirs.

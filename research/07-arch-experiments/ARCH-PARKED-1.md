@@ -156,7 +156,7 @@ estimate, not a bound on eliminating the send.
 
 **DIRECTION.** One holder per physical page (MEM-A16: one physical page at many addresses, same bytes). It
 eliminates the alias guard's reason to exist (the guard forces a landing to R1 so the second copy's refresh
-from title memory is current, memclass.rs:42-44, the #3838 faces-skinning fix), and with it the second
+from title memory is current, memclass.rs:42-44, the [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) faces-skinning fix), and with it the second
 backing and its refresh round trip (41.84 MB declared; real fetch/put/compare share UNCOUNTED). B1 is the
 narrow card-to-card version; B2 is the one-holder version.
 

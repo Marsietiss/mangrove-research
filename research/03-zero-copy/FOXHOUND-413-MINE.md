@@ -1,4 +1,4 @@
-# FOXHOUND #413 mine (2026-12-02): MIT-0 measured stack, same RTX 5080
+# [FOXHOUND #413](https://github.com/readmet3xt-lab/foxhound/issues/413) mine (2026-12-02): MIT-0 measured stack, same RTX 5080
 
 Source: FOXHOUND-413.md (readmet3xt-lab/foxhound#413, procotos-art). **MIT-0 / public domain — open
 reuse, copy/adapt/integrate with or without attribution.** Measured Ryzen 7 5700X + RTX 5080 16GB

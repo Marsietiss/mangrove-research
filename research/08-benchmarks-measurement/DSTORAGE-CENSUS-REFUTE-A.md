@@ -204,7 +204,7 @@ Sequences where destination bytes or completion semantics differ:
    write-back dropped. Resolve before S2.
 3. **Journal not told -> refresh overwrites:** GPU delivery writes card/staging; if the WT journal is not told (WT-A20/A21,
    DS-A11), our texture refresh reads stale TITLE memory and re-detiles/re-uploads over the GPU-delivered bytes -> delivery
-   undone / stale skinning (#3838 class). Fix: tell the journal at every view after the GPU landing; the refresh must source
+   undone / stale skinning ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) class). Fix: tell the journal at every view after the GPU landing; the refresh must source
    the GPU-delivered bytes, not re-detile stale CPU bytes. This is why eligible requires our-reader-clean (P0-1).
 4. **RING-PUTBACK class re-landing:** with UNIFIED_BACK=0, land_card/card_merge_relay fetch+land GPU_RO pieces and write stale
    bytes over newer title writes (RING-PUTBACK-1, MEM-7/PB-23). A GPU-delivered destination must be excluded from fetch/land

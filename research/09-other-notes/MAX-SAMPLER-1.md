@@ -60,7 +60,7 @@ Runs are under `W\freezerun-20261129-213123\Mangrove-0.3.0-dev.1\bvh-runs\`. Tim
 | pipelines | saved: made 3,499, loaded 488 (repeats within the launch) | first save: loaded 4,087, made 360; last save: 4,221 / 366 | made 4,506 by 00:07:17 (about 90 s) |
 
 - F: the mark `samplers-v2 26 30efa43b5391af40` fits both launches' list. No "does not fit" line and no "static sampler made outside the kept list" WARN appear in either run, so the guard passed. The mark checks only the relative order of the static samplers.
-- **Scout 0215, item 2 (trustno1 #3050):**
+- **Scout 0215, item 2 ([trustno1 #3050](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3050)):**
   - F: the "did not load it" text goes to the crash trail, not to `victory.log`, so it has 0 hits in all three logs.
   - F: `0x80070057` appears 6 times in each of the three runs. Every one is `host pipeline refused` on *creating* a compute pipeline (the driver refusing it, the same in every run). None is a library refusal.
   - F: no DEVICE_HUNG appears in any of the three runs.

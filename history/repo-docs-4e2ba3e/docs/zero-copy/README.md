@@ -5,7 +5,7 @@ avoiding the CPU upload copy. With the optional `VICTORY_L0_EPOCH_CLASS=1` check
 source needs an explicit immutable declaration. Production code currently declares none.
 The per-range completion and reuse ordering remains open.
 
-Idea source: an external contributor's native renderer investigation (foxhound issue #413)
+Idea source: an external contributor's native renderer investigation ([foxhound issue #413](https://github.com/readmet3xt-lab/foxhound/issues/413))
 and a sanitized native speed-run snapshot; re-implemented here behind switches, never
 copied. Console guarantees are referenced by our own contract ids (PB-n below), derived
 from the console SDK contract set; no SDK text is reproduced.

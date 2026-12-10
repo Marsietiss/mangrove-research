@@ -137,7 +137,7 @@ The limiter is what caps that figure. Full table, all ranks: `data\regs\A-table.
 declared 32 threads wide. Its code runs N times in a loop; pass k is the threads 32k..32k+31 (`flattenedThreadIdInGroup` = 32·pass + lane). `SetMeshOutputCounts` stays once,
 before the loop in the entry block. Every return ends a pass; the last pass returns. **Refused, module unchanged** (counted in `MESH_LEFT`): groupshared memory, barriers,
 `threadId` / `threadIdInGroup` other than the flat index, counts not in the entry block or set twice, no flat index read. All 34 mesh programs of the census take it (none
-refused). Off is byte-identical. Prior art: upstream PR #773 (`LARP_MESH_LS32`, same idea, stricter whitelist, closed 12-07 by the maintainer; its whole-frame NVIDIA A/B
+refused). Off is byte-identical. Prior art: [upstream PR #773](https://github.com/larpcity/larp/pull/773) (`LARP_MESH_LS32`, same idea, stricter whitelist, closed 12-07 by the maintainer; its whole-frame NVIDIA A/B
 was neutral, 31.6 -> 31.7 ms, on a build that folded only meshes with <= 8 KiB of output).
 
 **Driver registers before/after** (same method both sides, launch form, `regs\L-base.occ.tsv` vs `L-mloop.occ.tsv`, Vulkan pipeline statistics): 31 of the 34 mesh programs

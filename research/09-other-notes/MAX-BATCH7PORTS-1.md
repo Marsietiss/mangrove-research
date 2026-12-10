@@ -81,7 +81,7 @@ Kit: GDKX 10.0.26100.9661, docs root `[kit-docs-root]/`.
 - **Hatch candidates, not counted by DROPPED:**
   - a vertex slot with no shadow, drawn with an empty view (draw.rs ~2114-2120; needs VICTORY_FLICKER_LOG=1, grep `vertex_shadow_missing_drawn`);
   - a graphics bind or index failure (made pipeline, no reason line; leftover = dropped minus the listed reasons while the SUV is on screen; once-lines "descriptor table found no free slots", "reads title memory by address without a view heap", "a shader reads a root view the title did not set");
-  - cool_fox #178 two-pass meshlet culling holes (scout 0515 pick 4).
+  - [cool_fox #178](https://github.com/DoubleGhosty/cool_fox/issues/178) two-pass meshlet culling holes (scout 0515 pick 4).
 - **Judge plan (hatch):** diag exe, seated in or beside that SUV, VICTORY_FLICKER_LOG=1, with a frame capture. The answer comes in the first 5-10 s of reason lines once the car is on screen. Stop then.
 
 ## Item 3: #3524, title_written_at (Maverick0351a)

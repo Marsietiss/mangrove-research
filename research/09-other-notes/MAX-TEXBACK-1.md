@@ -1,6 +1,6 @@
 # MAX-TEXBACK-1: port of #3524 4ff3f85d (texture read-back landing)
 
-Branch `exp/max-texback`, worktree `build-max-texback`, from `exp/max-batch9b` d81fdcd2c (as briefed; batch9c's range_memo merge de5e94e4c is not in it, and the two do not touch the same code). Upstream: trustno1-coder/VIctory-NVIDIA PR #3524, commit 4ff3f85d (author Maverick0351a). Ported by hand. No game was run and nothing was pushed.
+Branch `exp/max-texback`, worktree `build-max-texback`, from `exp/max-batch9b` d81fdcd2c (as briefed; batch9c's range_memo merge de5e94e4c is not in it, and the two do not touch the same code). Upstream: [trustno1-coder/VIctory-NVIDIA PR #3524](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3524), commit 4ff3f85d (author Maverick0351a). Ported by hand. No game was run and nothing was pushed.
 
 ## 0. Headline: "copying back" is not texture read-backs
 

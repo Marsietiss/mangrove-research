@@ -64,7 +64,7 @@ Base for new work: **`dev/0.3.0-dev.1` = `02257a00f`** (released pre-release). F
   - Designs exist: `PERDRAW-REFRESH-DESIGN.md`, `PERDRAW-DESCRIPTOR-DESIGN.md`.
   - **`build-exp-perfbatch2` has 11 uncommitted files, the only copy, untested. Never reset, clean or stash it. With the user's OK, make a WIP commit first.**
 - **The 64-lists unlock (-6 to -8 ms, never measured clean):**
-  - At cap 64, characters (NPCs) stretch. Cause narrowed with fever308 (Mangrove PR #7): at 64, title bytes are merged into host copies under writes of flights still in the air. That happens in `merge_under_writes` (host.rs ~4405), in mid-size Read-bound buffers (their ids 3631/1502/1523).
+  - At cap 64, characters (NPCs) stretch. Cause narrowed with fever308 ([Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7)): at 64, title bytes are merged into host copies under writes of flights still in the air. That happens in `merge_under_writes` (host.rs ~4405), in mid-size Read-bound buffers (their ids 3631/1502/1523).
   - Gating the title's frame event on card completion of N-1 removes the stretch but also the gain, so whole-frame gating is closed.
   - `VICTORY_FETCH_CHECK` works as a stretch meter that needs only the log.
 - **GDKX rewrite angle:**
@@ -108,7 +108,7 @@ Base for new work: **`dev/0.3.0-dev.1` = `02257a00f`** (released pre-release). F
   - Push only tested lines as `rtx5080/*`, crediting the source PR in each commit.
 - **Never ship `known-pipelines.bin` / `known-shaders.bin`**: they hold the title's code.
 - **GitHub comments:** allowed without asking (factual results, neutral ones too). No merges of others' PRs without the user's OK. Never write a bare @handle unless you mean to notify that person.
-- **fever308** (Mangrove PR #7) is an active collaborator on the stretch and guardlock. Read the thread before posting. They asked for `exp/guard-lock` `f0fe2213d` to be public; that is undecided (push rule: tested only).
+- **fever308** ([Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7)) is an active collaborator on the stretch and guardlock. Read the thread before posting. They asked for `exp/guard-lock` `f0fe2213d` to be public; that is undecided (push rule: tested only).
 
 ## 6. Division of labour with the existing session
 - **Existing session:**

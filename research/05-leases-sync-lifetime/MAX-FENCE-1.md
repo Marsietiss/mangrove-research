@@ -3,7 +3,7 @@
 Scope: research and design only. No code changed, nothing built or run. Code: dev/0.3.0-dev.1 = 02257a00f, read with `git show` from
 build-exp-freezecounters (that worktree is 1 commit ahead and does not touch host.rs/shadow.rs). Kit: GDKX 10.0.26100.9661 (Oct 2026),
 unpack `[kit-docs-root]/`
-(below: `KIT\`). Inputs: Mangrove PR #7 comments up to 7260625927 (read-only), STRETCH-CAP-2.md, GDKX-OPEN-LIST.md s3, GDKX-MINE-6.md,
+(below: `KIT\`). Inputs: [Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7) comments up to 7260625927 (read-only), STRETCH-CAP-2.md, GDKX-OPEN-LIST.md s3, GDKX-MINE-6.md,
 scout-applied\2026-11-29_2121_github-relay.md, launcher `release-0.3.0-dev.1-final3\...\Play-mangrove-16gb.cmd`.
 Confidence tags: PROVEN (read in code / kit), INFER (follows from code, not observed), OPEN.
 

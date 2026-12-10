@@ -8,7 +8,7 @@ our own redundant representations of title memory, not title-requested readback.
 canonical backing with many views (one room, several doors), instead of several backings kept in step.
 
 Sources used (per CLAUDE.md holy-grail rule): graphify-code (`explain unified_pieces`, callers/callees
-confirmed in worktree), graphify-notes (copy-back / #3838 / one-home community: MAX-UNIFIEDBACK-1 sec 6,
+confirmed in worktree), graphify-notes (copy-back / [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) / one-home community: MAX-UNIFIEDBACK-1 sec 6,
 the 11-30 first-reader ONE-HOME count, the 04:4x user one-home-per-page confirmation), the contracts
 `docs/contracts/` LD + MEM + CP (kit 10.0.26100.9661, own words, M8 review 12-01), `zc-docs/docs/zero-copy-*`
 (measured-2026-12-03, open-problems, graveyard), WORKBOARD tail + topic grep, MAX-MORNING handoff.
@@ -45,7 +45,7 @@ Two canonical backings exist today, by direction (CODE):
   refresh FROM it (copy_now_one shadow.rs:8634, `copy_mapped` from `start` = title address).
 - **GPU-written bytes left on the card (unified_back=1):** the card resource is canonical; title memory
   is stale until a landing. The alias guard forces a landing to make title memory current again before
-  the second copy refreshes from it (memclass.rs:42-44, #3838).
+  the second copy refreshes from it (memclass.rs:42-44, [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)).
 
 The redundancy is that we keep BOTH backings in step by moving bytes, instead of making them views of
 one backing. Every verdict below names which backing a representation serves and whether the console
@@ -171,10 +171,10 @@ another live copy (or whose overlap check could not read the tables).
 
 **Why another copy forces a title-memory write (CODE + doc).** memclass.rs:42-44: "a piece another host
 copy holds is copied back (that copy is refreshed from title memory; faces' skinning data went stale
-without it, #3838)". The second copy's refresh (copy_now_one shadow.rs:8634, `copy_mapped` from `start`
+without it, [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838))". The second copy's refresh (copy_now_one shadow.rs:8634, `copy_mapped` from `start`
 = title address) reads R1. If shader writes stay only on the first copy's R2 (unified_back leaves them),
 R1 is stale, so the second copy uploads stale bytes and its card side loses the shader writes. The guard
-forces the landing so R1 is current before the second refresh. This is the #3838 faces-skinning fix.
+forces the landing so R1 is current before the second refresh. This is the [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) faces-skinning fix.
 
 **The SHARE design.** Remove the R1 round trip by serving the second copy from the backing that holds
 the writes:
@@ -194,7 +194,7 @@ the writes:
   protection fix.
 
 **Data-loss sequences to fear (each with a must-fail):**
-1. **#3838 stale skinning** (drop the guard without changing the refresh source): the second copy
+1. **[#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) stale skinning** (drop the guard without changing the refresh source): the second copy
    refreshes stale R1 bytes, its card side loses the first's shader writes. Must-fail: a shader write on
    copy1's R2, then copy2 refreshes; copy2's R2 MUST show the write. Positive control: with the guard
    dropped and the refresh source UNCHANGED, this test MUST fail (the skinning reproducer).
@@ -329,7 +329,7 @@ reads the diff before the count run.
 ## 5. Sources / what was not checked
 
 - Used: graphify-code (explain unified_pieces; callers submit/gpu_writes/what_another_copy_holds_comes_back),
-  graphify-notes (#3838 / one-home / keep_stores community), contracts LD/MEM/CP (kit 10.0.26100.9661),
+  graphify-notes ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) / one-home / keep_stores community), contracts LD/MEM/CP (kit 10.0.26100.9661),
   zc-docs measured/open-problems/graveyard, WORKBOARD tail + grep, MAX-MORNING, build-texcam worktree reads.
 - Exa not used (own code/log/contract questions only). Kit not re-opened (checked paraphrases in docs/contracts).
 - Not checked: the real fetch/put/compare share of alias-guarded and cpu-only pieces (C3/C4 build it);

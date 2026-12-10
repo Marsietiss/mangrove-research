@@ -28,7 +28,7 @@ memory) and the steps that feed it. The FSR4 21 MB buffer echo is left out on pu
     host/spans.rs:120. Reference design: Marvisak/VIctory#2818 (512-byte aligned sub-allocation from per-list
     64 KiB-4 MiB chunks; its own micro-benchmark 335 ms -> 1.6 ms for 2000 x 4 KiB on an RX 6700 XT; no game number).
     Bound here: 54 of 459 buffers, so small.
-  - b. Coalescing several read-back copies into one buffer (fxceless/victory-fork #1230): named in our backlog, never studied.
+  - b. Coalescing several read-back copies into one buffer ([fxceless/victory-fork #1230](https://github.com/fxceless/victory-fork/issues/1230)): named in our backlog, never studied.
   - c. Without a pool: keep final releases of read-back buffers off the submitting thread (the 0.6 ms above).
 
 ## 2. Buffers made for fetches and uploads, with a synchronous MakeResident each

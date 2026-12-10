@@ -78,7 +78,7 @@ Kit: GDKX 10.0.26100.9661, text unpack `[kit-dir:52e6d8ab]` (paths below are und
   - `crates\victory-gpu\src\pipeline.rs` `set_option` accepts SetOptionX and leaves it out. It logs only the first call; in these runs that was kind 0, so a later LDS-size call would not show.
   - No launch-parameter handling exists in the list/indirect code (grep).
   - So the host group gets the header size plus ours.
-- **F (tester):** the 25 face programs are proven cases of programs that use LDS past their header on the console and work there. Held to the header they gave zeros (trustno1 #938).
+- **F (tester):** the 25 face programs are proven cases of programs that use LDS past their header on the console and work there. Held to the header they gave zeros ([trustno1 #938](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/938)).
   - That is exactly what a per-dispatch LDS override looks like: compute_graph_ops are generic matrix/reduction ops, the "can't build every permutation" use the kit describes.
 - **G:** the ray-traced shadow family (rtdirectionalshadows, sr_tracing RaytraceShadows, shadowmask TraceShadowRays/Raytraced, irradiance ShadowTrace) are the programs that call the traversal. Their headers say 2,048 B (static offsets up to 1,024), where XDXR may have set more by SetOptionX.
   - With bounds, their traversal stack past 2 KB reads 0: lost or wrong shadow rays, so blocky shadow tiles that stay all session. Same with exposure/TAA programs if their dispatches override LDS.

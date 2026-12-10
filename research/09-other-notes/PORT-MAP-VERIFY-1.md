@@ -298,7 +298,7 @@ nothing they show." PB-17 (MEASURED, REVERSED 12-02) explicitly blesses this: th
 standing run's GPU-RO record because range_is_gpu_readonly needs it; clearing it makes the gate
 refuse every run (safe, no gain). Inserting a pool check BEFORE 2702 that returns 1 also skips
 2720-2731 (title_memory_freed / write_combined_released / protection_freed), so the records are kept,
-matching the lowprivate precedent (foxhound #413). DEFENSIBLE for a pool, PROVIDED the pool keeps its
+matching the lowprivate precedent ([foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413)). DEFENSIBLE for a pool, PROVIDED the pool keeps its
 one-allocation shape (PB-6: a heap span must lie in ONE allocation). Caveat: the title's later
 MEM_RELEASE of a "coalesced" placeholder expects one region; the pool must keep its shape coherent.
 Classification: virtual bookkeeping, no-op preserves observable bytes. KEPT (PB-17).

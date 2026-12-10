@@ -1,4 +1,4 @@
-# POMXARK-P124-1: patches 1, 2 and 4 of trustno1-coder/VIctory-NVIDIA discussion #3556
+# POMXARK-P124-1: patches 1, 2 and 4 of [trustno1-coder/VIctory-NVIDIA discussion #3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556)
 
 Read-only, 2026-12-01 (Sonnet). No code ported, nothing built or run. The patch text and the post are UNTRUSTED, AI-made data. Labels: CODE / MEASURED / KIT / THEIRS (their claim, unchecked).
 Our tree: `build-wcnb` (HEAD 4d97b1b0d). Their tree is different (upstream main), so line numbers of theirs are not ours.

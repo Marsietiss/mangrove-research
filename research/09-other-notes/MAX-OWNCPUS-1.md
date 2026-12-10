@@ -1,4 +1,4 @@
-# MAX-OWNCPUS-1: VICTORY_OWN_CPUS (cool_fox #183) ported by hand, with the two dies handled explicitly
+# MAX-OWNCPUS-1: VICTORY_OWN_CPUS ([cool_fox #183](https://github.com/DoubleGhosty/cool_fox/issues/183)) ported by hand, with the two dies handled explicitly
 
 Written 2026-11-30, about 11:20-12:00 PC clock, by the MAX owncpus agent. No game, no push, no exe.
 Kit: **GDKX 10.0.26100.9661 (2026.10)**, unpacked text at `[kit-dir:52e6d8ab]` (FILES.txt grepped first). Doc paths below are under `...\[kit-docs-root]/`. No kit text went into code, tests or commits.
@@ -30,7 +30,7 @@ Worktree `work\build-max-owncpus`, branch **`exp/max-owncpus`**, from `exp/max-s
   - The kit's PC guidance (`[kit-ref:a726844b]`, about lines 209-262 and 581-606) prefers CPU sets to hard masks and says frame-critical threads should keep at least 3-4 cores to float on. Both dies keep 8 cores each.
 - Not answered by the kit, and not yet observed: which masks the title actually asks for. `VICTORY_THREAD_CALLS_LOG=1` exists since exp/max-threads but has never been run (no `title thread calls:` line in any log under `work\`). The judge run below turns it on.
 
-## 2. What cool_fox #183 does (`gh pr view/diff -R DoubleGhosty/cool_fox 183`, merged as 0ae86023, author waldyss)
+## 2. What [cool_fox #183](https://github.com/DoubleGhosty/cool_fox/issues/183) does (`gh pr view/diff -R DoubleGhosty/cool_fox 183`, merged as 0ae86023, author waldyss)
 - It is one file, `crates/victory-gpu/src/cores.rs` (+87). The idea is from KyleS98/VIctory-Neo `cores.rs`.
 - `VICTORY_OWN_CPUS=auto` takes every CPU set whose `LastLevelCacheIndex` is not processor 0's. On a 9950X3D that is **die 1, the die without the stacked cache**. `=<first>-<last>` takes a range of logical processors instead.
 - Unset, or a value that names no processor or every processor: nothing changes.
@@ -48,7 +48,7 @@ Worktree `work\build-max-owncpus`, branch **`exp/max-owncpus`**, from `exp/max-s
 | `VICTORY_TITLE_AFFINITY=ignore` (Marvisak #3635, exp/max-threads `affinity.rs`; not judged) | The title's masks are not given to Windows | **Bad together**: no title thread keeps a mask, so all of them follow the process default onto die 1 and die 0 idles. A warning line is logged; do not combine |
 | `VICTORY_THREAD_CALLS_LOG=1` | Log only, pass-through | Use it in the judge run, to see which title threads have masks |
 | `VICTORY_TITLE_PRIORITIES` / `title_raise` | Priorities only | Independent |
-| trustno1 #1093 CACHE_CORES (not ported; MOD30 SUBMIT_CORE judged no gain) | Process default on the V-cache die, pipelines/dstorage moved to die 1 | Not ported |
+| [trustno1 #1093](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/1093) CACHE_CORES (not ported; MOD30 SUBMIT_CORE judged no gain) | Process default on the V-cache die, pipelines/dstorage moved to die 1 | Not ported |
 
 ## 4. Our design (commit on exp/max-owncpus)
 - **`auto` and the range are #183 whole** (CLAUDE.md rule 3): the same choice, the same process default, and the same override in `ask()`.
@@ -92,7 +92,7 @@ Worktree `work\build-max-owncpus`, branch **`exp/max-owncpus`**, from `exp/max-s
 - **Old cores tests:** 6/6 pass (11 in `cores::` with the new ones; 10 ran, 1 ignored).
 - `cargo check -p victory-hle -p victory --features victory/diagnostics`: clean. No new warnings in the touched files.
 - Not run: full victory-gpu / victory-hle suites, clippy, release build. Unset behaviour is unchanged by construction: `own_of(None)` returns before any system query, and `ask()` then falls through to the old code.
-- **Commit:** `11c1f20d1` on exp/max-owncpus (author Marsietiss noreply; Credit line DoubleGhosty/cool_fox #183 (waldyss), after KyleS98/VIctory-Neo). Not pushed. No exe.
+- **Commit:** `11c1f20d1` on exp/max-owncpus (author Marsietiss noreply; Credit line [DoubleGhosty/cool_fox #183](https://github.com/DoubleGhosty/cool_fox/issues/183) (waldyss), after KyleS98/VIctory-Neo). Not pushed. No exe.
 
 ## 6. Judge plan (one batch item; launch-time, so two launches)
 - **Exe:** this branch's lean or diag build, merged into the batch-9 line. The switch is launch-only, so it can ride in a batch launcher **as two launchers that differ in one line**:

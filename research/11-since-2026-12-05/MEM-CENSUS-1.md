@@ -68,7 +68,7 @@ Also run (no regression): `victory-hle -- dstorage` 46 passed 1 ignored (`logs\m
 | `TEXTURE_KEEP` (host.rs:286) | 1 | unset | card textures kept, not let go after 5 s; VRAM for re-makes | R4 of MAX-MEMORY-1: the 68 % card tier let go 46,741 copies in one line and caused the white flash; judged |
 | `HOST_TEXTURE_SCOPE` | 0 | 1 | let-go of placed host copies limited to those whose title memory is unmapped | in FAST |
 | `HOST_TEXTURE_RECLAIM` (residency.rs:670) | on | on | reclaim of host copies under pressure | default |
-| `TEXTURE_HELD_CAP` (perf.rs:701, live) | 1024 | 128 | slots one texture pass can hold back; CPU, not RAM | in FAST (trustno1 #1095) |
+| `TEXTURE_HELD_CAP` (perf.rs:701, live) | 1024 | 128 | slots one texture pass can hold back; CPU, not RAM | in FAST ([trustno1 #1095](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/1095)) |
 | `TABLED_FRAMES` / `TABLED_KEEP` (perf.rs) | 8 / off | unset | how long table slots are left to their draws; texture re-copies vs mirror work | texture-loading dial, not a size; never judged for RAM |
 | `TEXTURE_STAGE_MB` (draw.rs:3784) | by backlog | unset | cap of one pass's staging | not judged |
 | `SCRATCH_SPARE_MB` (host.rs:3023) | unset: 1 GiB spare if `keep_freed` and 12 GB free, else 512 MB (`LIST_POOL_BIG=1`, in FAST), else 128 MB; floor 64 MB under pressure | unset | spare 4 MiB list-scratch chunks (PC memory) | **JUDGED against going low**: 32 MB spare made a 35.8 ms/frame upload-allocation stall, fixed by 256 (board, Play-mod38-16gb). Not below 256 |

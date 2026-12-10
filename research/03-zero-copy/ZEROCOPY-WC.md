@@ -1,6 +1,6 @@
 # ZEROCOPY-WC: write-combined destinations for the store pass, and PR #10 (2026-12-01, 01:40)
 
-What was done: a test-only file `crates/victory-gpu/src/host/inplace_land/wc.rs` (4 `#[ignore]` tests), four helpers of `gate.rs` made `pub(super)`, one `#[cfg(test)] mod wc;` line, in worktree `W\build-pr10` on Mangrove PR #10's head (by lxcky77). Commit: see §9. No game run, no push, no post, no merge. Nothing outside `cfg(test)` code changed.
+What was done: a test-only file `crates/victory-gpu/src/host/inplace_land/wc.rs` (4 `#[ignore]` tests), four helpers of `gate.rs` made `pub(super)`, one `#[cfg(test)] mod wc;` line, in worktree `W\build-pr10` on [Mangrove PR #10](https://github.com/Marsietiss/Mangrove/pull/10)'s head (by lxcky77). Commit: see §9. No game run, no push, no post, no merge. Nothing outside `cfg(test)` code changed.
 
 Labels: MEASURED = printed by these tests on this PC. KIT = the kit's documentation (GDKX 10.0.26100.9661), page named, paraphrased. THEIRS = PR #10's text (RTX 4090 + i9-13900K). DESIGN = a proposal, not built. GUESS = my reading or an estimate, not tested.
 
@@ -140,7 +140,7 @@ What this means for our view [DESIGN, from §3-§5]:
 
 ## 7. PR #10 review (read-only verdict; the work of lxcky77)
 
-PR: Marsietiss/Mangrove #10 (draft), base `rtx5080/zerocopy-gate` at cce039ea, head `zerocopy-gate-ports` 9a954c135, 3 commits, +701/-26. Every line of the diff was read before it was built. It merges cleanly onto today's base 2be48fc0f (`git merge-tree`, exit 0). Upstream originals: #4247 by vilaris and #4393 by sklzygit, both still open upstream. Line numbers below are in the PR's tree (`W\build-pr10` at 9a954c135).
+PR: [Marsietiss/Mangrove #10](https://github.com/Marsietiss/Mangrove/pull/10) (draft), base `rtx5080/zerocopy-gate` at cce039ea, head `zerocopy-gate-ports` 9a954c135, 3 commits, +701/-26. Every line of the diff was read before it was built. It merges cleanly onto today's base 2be48fc0f (`git merge-tree`, exit 0). Upstream originals: #4247 by vilaris and #4393 by sklzygit, both still open upstream. Line numbers below are in the PR's tree (`W\build-pr10` at 9a954c135).
 
 | commit | verdict |
 |---|---|

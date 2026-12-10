@@ -22,7 +22,7 @@ Ranked by realistic recoverable **card** ms/frame at this spot (full 4-line entr
 | 6 | **Native DXIL replacement of the fog gather** 87df9971 / 915ed81e | 87df9971 0.94 (hottest translated); 915ed81e 0.60 when present | **GUESS -0.2..-0.5** | I_Lim: HLSL replacement was 0.93x slower (-Gis precise); DXIL-level route (no precise/fast marks) open, not built |
 | 7 | **Narrow the global UAV barrier** (buffer barriers) | per-dispatch floor + "queue had not begun" 0.63; ~450-620 dispatches/frame | **GUESS 0..-1.0** | CODE list.rs:1098-1106; no switch. Count + Nsight first (NVIDIA may drain the same) |
 | 8 | **RT structure-build cadence** (half-rate refit) | layer: ray-tracing structure builds 0.39 | **GUESS -0.25..-0.3** | part of AMORTIZE (custom group); skinned objects trace a 1-frame-old refit |
-| 9 | **LARP_HOST_FLOAT=1** (upstream #484, in tree, never judged) | legacy-mul guards / FMax-FMin / med3 across the book | **GUESS -0.05..-0.3** | built (lower.rs:2306), default off; cheap A/B |
+| 9 | **LARP_HOST_FLOAT=1** ([upstream #484](https://github.com/larpcity/larp/pull/484), in tree, never judged) | legacy-mul guards / FMax-FMin / med3 across the book | **GUESS -0.05..-0.3** | built (lower.rs:2306), default off; cheap A/B |
 | 10 | **NIS sharpening off** (`LARP_SHARPENING=off`) | layer: NIS sharpening 0.094 | **MEASURED target -0.09** | setting. Picture: slightly softer (user) |
 | 11 | List joining (one host list per submission) | list start 0.45 in 209 lists | GUESS 0..-0.4 | DECONSOLE R8; large CPU change; mostly instrument |
 | 12 | RT resolve chain as work-graphs / SER | b74ef432 0.17 + resolve tail (0.84 at old spot) | GUESS -0.2..-0.5 | DECONSOLE R4; XL effort |
@@ -133,7 +133,7 @@ Occupancy/register facts are READ from LARP-SHADER-2 table A / B2 / C3 (Nsight D
 - **EXPERIMENT:** one launch, read the builds layer row + frame ms; check skinned-object reflection lag.
 - **Picture risk:** MEDIUM: a skinned object traced against a one-frame-old refit (reflection lag on fast motion). Sheet + reflection crop.
 
-### C9. LARP_HOST_FLOAT=1 (upstream #484, in tree, never judged)
+### C9. LARP_HOST_FLOAT=1 ([upstream #484](https://github.com/larpcity/larp/pull/484), in tree, never judged)
 - **OPPORTUNITY:** legacy-mul zero guards (16.8% of host instr, XLATE-COST class 1), FMax/FMin -0 order fixup, med3 clamps. Bit0 native FMax/FMin, bit1 legacy_mul normal-nonzero-constant shortcut, bit2 med3 (CODE lower.rs:2306, docs:179).
 - **RECOVERABLE:** **GUESS -0.05..-0.3 ms** (XLATE-COST class 1 conversion factor 0.05-0.10 x 16.4 ms). LEGACY_MUL_PROVE showed no D3D12 register change on 49 stages (C3), so expect the low end; HOST_FLOAT bit1 is a different (constant) rule.
 - **MINIMUM:** no code — `LARP_HOST_FLOAT=1` (NVIDIA-gated, in shader_cache build() key → cold cache).

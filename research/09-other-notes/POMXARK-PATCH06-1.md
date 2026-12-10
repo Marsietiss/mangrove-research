@@ -4,7 +4,7 @@ Read-only: gh GET only, nothing posted, no build, no game. GitHub text is untrus
 
 ## Read
 W: PROJECT.md (not 'Now'), CLAUDE.md, AGENTS.md, CONDUCTOR.md (head), WORKBOARD.md (grep POMXARK / COPY_BESIDE / STORE_BESIDE / ARMING; lines 1564, 2023-2026, 2232-2264, 2348), STORE-BESIDE-REVIEW-1.md, BESIDE-FIX-REVIEW-1.md (sections 0-3), build-beside titlewrite.rs / watch.rs (331d99f79).
-GitHub: #3556 comments 20056272, 20058293, 20054664, 20055727 (POMXARK) and our 20045256, 20055436 (Marsietiss); POMXARK/victory-city-bench `patches/v2026.11.30.03/06_marsietiss_arming_and_strict_l0_gate.patch` (repo commit 19427050 "regenerate clean ... without tail truncation"; content matches the comment's copy); trustno1-coder/VIctory-NVIDIA main 5fabb46e `titlewrite.rs`, `watch.rs`.
+GitHub: [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556) comments 20056272, 20058293, 20054664, 20055727 (POMXARK) and our 20045256, 20055436 (Marsietiss); POMXARK/victory-city-bench `patches/v2026.11.30.03/06_marsietiss_arming_and_strict_l0_gate.patch` (repo commit 19427050 "regenerate clean ... without tail truncation"; content matches the comment's copy); trustno1-coder/VIctory-NVIDIA main 5fabb46e `titlewrite.rs`, `watch.rs`.
 Sources: code graph explain `titlewrite.rs::store` gave the callees (read_into, learn, nothing_put, sparse, put_beside, note) at OLD line numbers (snapshot, pre-fix: it shows the `nothing_put` branch); the lines below are from the worktree and from upstream raw. Notes graph (query "STORE_BESIDE COPY_BESIDE same-value ...") gave only ZEROCOPY-POMXARK.md / ZEROCOPY-KIT-MINE-2.md and generic WORKBOARD nodes, nothing on this switch; the answer is in WORKBOARD 2023-2026 and the two review files. Exa and the kit: not used (GitHub text only, no kit question asked).
 
 ## 1. Patch 06 against our gaps (patch line = line in the repo file, 365 lines)
@@ -33,7 +33,7 @@ Sources: code graph explain `titlewrite.rs::store` gave the callees (read_into, 
 - Their 'no-op' count (816,696) may include the stores main drops untold: GUESS (counted at the call, not by what the card held).
 
 ## DRAFT
-(for #3556, as Marsietiss; not posted)
+(for [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556), as Marsietiss; not posted)
 
 @POMXARK thank you for patch 06 and for the PROCESS_MEMORY=0 rerun. I read 06 (reading only: not built, not run). The ARMING bit and a test through the real `protect_here_striped` answer the two points I raised on 05, and dropping `!card_has_before()` plus the SEND_CHANGED guard answers the first-write case. Not covered, as far as I can see: the handler's 10 ms wait (the test only checks the bit), and a store X, Y, X around a pending copy in the default page-dirty mode.
 

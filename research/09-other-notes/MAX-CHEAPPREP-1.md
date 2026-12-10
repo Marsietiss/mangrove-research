@@ -14,7 +14,7 @@ Branch `exp/max-cheapprep`, worktree `W\build-max-cheapprep`, from `exp/max-batc
 
 ## 2. What the source does
 
-trustno1-coder/VIctory-NVIDIA issue #3905 (dyshay, RTX 4090, static scene, 36.3 ms frames) found the submitting thread is the frame. Three cheap items in it:
+[trustno1-coder/VIctory-NVIDIA issue #3905](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3905) (dyshay, RTX 4090, static scene, 36.3 ms frames) found the submitting thread is the frame. Three cheap items in it:
 1. `available_parallelism` was asked again at every refresh fan-out (0.16 ms a frame). dyshay/VIctory-NVIDIA fb8b0cc9f7 reads it once.
 2. A `Vec::retain` inside `Host::submit`, 1.4 ms a frame: a linear sweep at each of the 18.3 submissions. In that tree it is the front refreshes' "known to copy nothing" filter: a precomputed `Vec<bool>` drives a `retain` over every front span.
 3. The refresh fan-out cost more than it saved. The submitting thread did 3.0 ms of the pieces itself, waited 2.1 ms for eight helpers that did 2.6 ms between them, and spent 0.6 ms waking them: 4.7 ms of work took 6.6 ms. fb8b0cc9f7 (`VICTORY_FANOUT_TUNED`, not yet measured by its author) learns a running cost per item at each pass site. A pass estimated under 150 us runs inline. Otherwise it wakes `E/50us - 2` helpers, and the calling thread takes pieces like a helper.

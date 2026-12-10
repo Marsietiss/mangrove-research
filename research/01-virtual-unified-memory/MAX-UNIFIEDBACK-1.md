@@ -1,10 +1,10 @@
-# MAX-UNIFIEDBACK-1: copy-back by memory class (#3838, ported by hand) (2026-11-30)
+# MAX-UNIFIEDBACK-1: copy-back by memory class ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), ported by hand) (2026-11-30)
 
 Kit: GDKX 10.0.26100.9661, `[kit-dir:52e6d8ab]` (docs root `[kit-docs-root]/`, `KIT\` below). This is the source of truth. Everything here is in our own words, and no kit text is copied.
 
 - Branch `exp/max-unifiedback`, worktree `W\build-max-unifiedback`, from `exp/max-batch9d` 453b55735. It has its own `target\`, which was deleted after the exe was copied out.
-- Tip: **8e609265c (one commit on 453b55735; repo identity; Credit line names x86 / trustno1-coder PR #3838, tester figures ColorC and Kassadd)**. Not pushed, and no game was run.
-- Credit: x86's trustno1-coder/VIctory-NVIDIA PR #3838 (commits c4a7a7be, 44c473be, a39daa7a). Tester figures in the PR thread come from ColorC and Kassadd.
+- Tip: **8e609265c (one commit on 453b55735; repo identity; Credit line names x86 / trustno1-coder PR [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), tester figures ColorC and Kassadd)**. Not pushed, and no game was run.
+- Credit: x86's [trustno1-coder/VIctory-NVIDIA PR #3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) (commits c4a7a7be, 44c473be, a39daa7a). Tester figures in the PR thread come from ColorC and Kassadd.
 
 ## 1. Kit answer (question 1)
 
@@ -20,7 +20,7 @@ The protection the title passes to `XMemVirtualAlloc` names how each processor r
 | `wc` ("garlic") | `PAGE_WRITECOMBINE` + GPU read-write (0x2404) | **yes**. CPU reads are uncached and slow, and titles are told to avoid them, but nothing forbids them. Example: CPU reads of shader-visible descriptor heaps are WC reads on the GDK (graphics-memory-overview, descriptor heap section) | **no** | a 1277 MB pool at 0x948a00000 (flags 0x283), a 1790 MB mappable reservation, and a 64 KiB uncached one (below) |
 | `coherent` ("onion") | `PAGE_GRAPHICS_COHERENT` + RW (0x22004) | yes. This class is made for the CPU to read GPU results. The GPU caches are flushed before the CPU reads (`[kit-ref:0238014e]`, coherence section) | no | 2 reservations, 1356 MB |
 | `noncoherent` ("cached garlic") | GPU RW, CPU cached, no COHERENT (0x2004) | yes, after both sides flush their caches (rules in the overview's cached-garlic section). The whitepaper calls GPU-write/CPU-read on cached non-coherent memory dangerous and hard to get right, but does not forbid it | no | a 3977 MB mappable reservation plus 4 MB. The title carries its own 64-byte cache-line write-back routine (MEM-6) |
-| `uncached` (new here) | `PAGE_GRAPHICS_NOCACHE` + RW (0x42404), or CPU `PAGE_NOCACHE` + RW | yes, at once. The kit gives the GPU-uncached flag for fence write-back memory, which the CPU is to see without delay | no, never | 64 KiB at 0x998700000. #3838 counts this as `wc` |
+| `uncached` (new here) | `PAGE_GRAPHICS_NOCACHE` + RW (0x42404), or CPU `PAGE_NOCACHE` + RW | yes, at once. The kit gives the GPU-uncached flag for fence write-back memory, which the CPU is to see without delay | no, never | 64 KiB at 0x998700000. [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) counts this as `wc` |
 | `cpu-only` | no GPU bits (0x4, 0x801, 0x1) | yes. The GPU reaches these pages only through another mapping, one page shows the same bytes at every alias (AL-1), and the CPU reads them here | no | the 16 GB page-pool view, a 185 MB placeholder, and many small 0x4 reservations |
 | `unknown` | nothing recorded (memory our heap gave out, or our own 32-bit blocks) | not known | no | `XMemAlloc` heap blocks |
 
@@ -28,16 +28,16 @@ What can be reduced safely without changing bytes at any title read point: GPU-R
 
 ### The 11-28 objection ("skip copy-back of WC memory" closed as unsafe), answered
 
-1. **It is the same memory class.** The 1.3 GB allocation the 11-28 probe found title reads in (`read 1 0x83 0x4fd00000 0` in `bvh-runs\attr-learned.txt`) is the 0x2404 pool, which is `wc` both in #3838 and here.
-2. **#3838's measured set does not avoid it.** `wc` is in its class list. But with `VICTORY_WC_NO_BACK=1`, `WC_PIECES=2` and a floor of 1024 bytes, the WC pieces of **every** copy of at least 1 KiB are left on the card, windows and PC-memory copies included, unless another copy under 1 MiB holds them. For WC memory that is close to `attr_skip=2`'s WC half, which is exactly what 11-28 closed.
-3. **Reads.** The probe saw 5089 title reads in 75 blocks of 64 KiB, all in that pool. The blocks are 6273-6274, 17690, 18190-18253 (every 5th), and 18389-18448 (`bvh-runs\attr-learned-6.txt`). #3838's account is that what the title reads back from WC memory sits in 64-256 byte copies that the floor keeps. That account is consistent with the probe but not proven for those blocks.
+1. **It is the same memory class.** The 1.3 GB allocation the 11-28 probe found title reads in (`read 1 0x83 0x4fd00000 0` in `bvh-runs\attr-learned.txt`) is the 0x2404 pool, which is `wc` both in [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) and here.
+2. **[#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s measured set does not avoid it.** `wc` is in its class list. But with `VICTORY_WC_NO_BACK=1`, `WC_PIECES=2` and a floor of 1024 bytes, the WC pieces of **every** copy of at least 1 KiB are left on the card, windows and PC-memory copies included, unless another copy under 1 MiB holds them. For WC memory that is close to `attr_skip=2`'s WC half, which is exactly what 11-28 closed.
+3. **Reads.** The probe saw 5089 title reads in 75 blocks of 64 KiB, all in that pool. The blocks are 6273-6274, 17690, 18190-18253 (every 5th), and 18389-18448 (`bvh-runs\attr-learned-6.txt`). [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s account is that what the title reads back from WC memory sits in 64-256 byte copies that the floor keeps. That account is consistent with the probe but not proven for those blocks.
    - **New guard here:** `VICTORY_UNIFIED_READ_BLOCKS=<learned file>`. A piece that touches a block the probe saw read is always copied back. The launcher sets it to a copy of `attr-learned-6.txt`.
    - The probe gives a lower bound, not a full list. It could not arm pages under the write guard, and it never saw rare scenes.
 4. **Writes (the "write hole").** 11-28 counted 42.5 title writes per frame into skipped blocks. After a skip, a title write to the page sent the whole page up, which took back the shaders' bytes beside it.
    - Here, a copy **in the card's memory** whose writes are left there is switched to `keep_stores`: only the dwords the title changed go up. Test: `a_card_copy_with_writes_left_sends_only_what_the_title_changed`.
-   - A copy **in the PC's memory** (below `VICTORY_CARD_BUFFERS_MIN_KB=64` in our launchers, which covers most of #3838's ~650 small copies a frame) has no second side to tell the two apart. The hole stays open there. It is counted on the frame line as "MB of PC-memory copies with writes left taken whole from title memory".
+   - A copy **in the PC's memory** (below `VICTORY_CARD_BUFFERS_MIN_KB=64` in our launchers, which covers most of [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s ~650 small copies a frame) has no second side to tell the two apart. The hole stays open there. It is counted on the frame line as "MB of PC-memory copies with writes left taken whole from title memory".
 5. **Verdict.**
-   - `unified_back=1` (#3838's set) is **not contract-safe**. It is a TEST-FIRST speed trade, now with more guards than #3838 has: read blocks, the uncached class always copied back, and the write hole closed for card copies.
+   - `unified_back=1` ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s set) is **not contract-safe**. It is a TEST-FIRST speed trade, now with more guards than [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) has: read blocks, the uncached class always copied back, and the write hole closed for card copies.
    - `unified_back=ro` is contract-safe, but it buys roughly nothing for this title, which declares about 0 MB/frame into GPU-RO memory.
    - So the 11-28 objection still stands against the WC skip as a contract. The judge run decides whether the trade holds for this title in practice.
 
@@ -49,7 +49,7 @@ What can be reduced safely without changing bytes at any title read point: GPU-R
 - `title_memory_protection_freed`: a release (`title_virtual_free` with `MEM_RELEASE`) forgets the reservation. A decommit keeps the record, since the cache mode stays with the reservation and a recommit records again.
 - `XMemAllocDefault`'s 32-bit blocks carry our own `PAGE_READWRITE`, so they are set to `unknown`.
 - A generation counter goes up with each change. Each copy caches its whole-copy class (`Shadow::ucls`), so a declare usually costs only two atomic loads.
-- **Gap compared with #3838:** we do not hook the title's `VirtualProtect`. #3838's `note_gpu_protection` also listens there. A GPU-bit change made through `VirtualProtect` is not seen here; the class stays as allocated.
+- **Gap compared with [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838):** we do not hook the title's `VirtualProtect`. [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s `note_gpu_protection` also listens there. A GPU-bit change made through `VirtualProtect` is not seen here; the class stays as allocated.
 
 ### Decision: `Shadow::gpu_writes` calls `Shadow::unified_pieces` first
 - At `0` the method returns `None`, after one atomic load, and the old path follows byte for byte.
@@ -64,9 +64,9 @@ What can be reduced safely without changing bytes at any title read point: GPU-R
 
 | switch | choices (first = launch default) | what |
 |---|---|---|
-| `unified_back` (`VICTORY_UNIFIED_BACK`) | `0`, `1`, `ro`, `alt` | `0`: as before. `1`: #3838's measured set whole. `ro`: GPU-RO pieces only. `alt` switches between 0 and 1 every 20 s |
+| `unified_back` (`VICTORY_UNIFIED_BACK`) | `0`, `1`, `ro`, `alt` | `0`: as before. `1`: [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s measured set whole. `ro`: GPU-RO pieces only. `alt` switches between 0 and 1 every 20 s |
 | `wc_pieces` (`VICTORY_WC_PIECES`) | `2`, `1`, `0` | (only under `1`) which copies the floor takes. `2`: any copy at least the floor long. `1`: copies in the card's memory. `0`: those only when the whole copy is WC. A mapped window is always taken |
-| `unified_alias` (`VICTORY_UNIFIED_ALIAS`) | `1`, `0`, `2` | (under `1`/`ro`) a left piece another host copy holds is copied back. `1`: #3838's rule, for copies under `VICTORY_UNIFIED_ALIAS_MAX` (1 MiB). `0`: off. `2`: any copy, plus memory that views of physical pages show at another address |
+| `unified_alias` (`VICTORY_UNIFIED_ALIAS`) | `1`, `0`, `2` | (under `1`/`ro`) a left piece another host copy holds is copied back. `1`: [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s rule, for copies under `VICTORY_UNIFIED_ALIAS_MAX` (1 MiB). `0`: off. `2`: any copy, plus memory that views of physical pages show at another address |
 
 Environment variables, read once:
 - `VICTORY_UNIFIED_BACK_CLASSES` (default `wc,coherent,cpu-only,unknown`; `uncached` always).
@@ -86,21 +86,21 @@ Environment variables, read once:
 **`unified_back` owns it.**
 - While it is not 0, every declared write goes through the class rule and returns before `wc_no_back` is asked. `wc_no_back`'s per-copy state is never touched. Test: `off_looks_at_nothing_and_on_it_owns_the_decision`.
 - At 0, `wc_no_back` works exactly as before.
-- **Why this way round:** #3838's floor rule already covers every copy `wc_no_back` would keep (big WC card copies), and the ABAB has to compare 0 with #3838's set whole. Two per-copy state machines deciding at once would make the A/B unreadable.
+- **Why this way round:** [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s floor rule already covers every copy `wc_no_back` would keep (big WC card copies), and the ABAB has to compare 0 with [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s set whole. Two per-copy state machines deciding at once would make the A/B unreadable.
 - Copies that `wc_no_back` made card-only earlier keep `keep_stores`, which is harmless.
 
-### Deliberate differences from #3838 (beyond the record gap above)
+### Deliberate differences from [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) (beyond the record gap above)
 - The `uncached` class, always copied back.
 - The read-block guard.
 - `keep_stores` on card copies whose writes are left.
 - `unified_alias=2`.
 - GPU-RO pieces skip the guards.
-- `VICTORY_WC_NO_BACK_PC` is not ported. In #3838's code it only acts when `UNIFIED_BACK` is unset, so it is a no-op inside the measured set.
+- `VICTORY_WC_NO_BACK_PC` is not ported. In [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s code it only acts when `UNIFIED_BACK` is unset, so it is a no-op inside the measured set.
 - `VICTORY_WC_NO_BACK_MIN_BYTES` sets only the class rule's floor. `wc_no_back` keeps its own `_MIN_KB` (1024 KiB).
 - `VICTORY_UNIFIED_BACK` is the live switch here; the class list moved to `_CLASSES`.
-- The per-class counters run whenever the switch is on. #3838 needed `VICTORY_UNIFIED_STATS=1`. Here they cost nothing at 0.
+- The per-class counters run whenever the switch is on. [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) needed `VICTORY_UNIFIED_STATS=1`. Here they cost nothing at 0.
 
-### Limits (#3838 has the same, plus the counted PC-memory hole)
+### Limits ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) has the same, plus the counted PC-memory hole)
 - Textures, planes and host reads built from title memory over a left piece see the older bytes. The alias guard looks at host buffer copies only, plus views under `2`.
 - A window over a left piece may be let go when idle, and its bytes go with it.
 - Switching `1` back to `0` live leaves the left bytes unlanded until shaders write them again.
@@ -156,7 +156,7 @@ The new tests:
   - `VICTORY_UNIFIED_READ_BLOCKS=%~dp0unified-read-blocks.txt`;
   - `VICTORY_LOG` gains `victory_gpu::memclass=info`.
 - `VICTORY_THROTTLE_PROBE=0` was already 0 in that copy. Everything else is batch 9d's.
-- `wc_pieces`, `unified_alias`, the floor and the class list are left unset, so #3838's measured values apply.
+- `wc_pieces`, `unified_alias`, the floor and the class list are left unset, so [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s measured values apply.
 
 ## 5. Judge plan (one run, about 6-8 min; stop as soon as it is answered)
 **Setup**
@@ -188,7 +188,7 @@ The new tests:
 
 ### Picture check list for the user (watch each `1` phase against the `0` phase before it)
 1. **Brightness / exposure:** no darker or brighter screen, no flash when the switch flips (small WC read-backs).
-2. **Faces close up (Jason, Lucia, NPCs):** no vertices pulled to one point, no spikes (#3838's aliasing failure).
+2. **Faces close up (Jason, Lucia, NPCs):** no vertices pulled to one point, no spikes ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s aliasing failure).
 3. **Characters walking:** no new stretch beyond what `0` shows.
 4. **Objects:** nothing missing, popping or flickering (occlusion and visibility read-backs); trees and foliage steady.
 5. **Water, sky, clouds, fog, wet surfaces;** at night, street lamps and shadows.
@@ -232,7 +232,7 @@ Mind the units: "declared MB" sums every declaration before the list's dedupe, s
 - **PC-memory hole counter:** **0.00 MB all the time.** No PC-memory copy with writes left was refreshed on the counted route (`copy_now` of a copy with no card side).
   - Measurement gap: whole sends of **card** copies (`update_free` on unwatched memory, `take_landed`'s un-noted runs, AHEAD bytes, `resend`) go through `copy_now`/`card_changed` and were **not** counted. They also bypass keep_stores.
 
-### 6.3 Differences from upstream #3838 that matter (re-read of the diff and of trustno1/main 41adb551)
+### 6.3 Differences from upstream [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) that matter (re-read of the diff and of trustno1/main 41adb551)
 - **Class record:** the same in effect. Upstream also records placeholder reservations and the parts of split placeholders it replaces (EXECUTE_READ sub-regions of the shared pool). Its `VirtualProtect` hook records only when the host call succeeds.
   - Ours keeps the reservation's write-combine bit on a commit. Upstream lets a commit drop it, so upstream leaves *more* there, not less.
 - **`unknown`:** copied back in both.
@@ -272,7 +272,7 @@ Same spot, cap 256. Each step is about 15 s, which gives 5 indirect lines; go ba
 - **Contract-safe:** only `ro`.
   - Its saving here is small: the gpu-ro pieces are over-wide declarations over EXECUTE_READ parts of the shared pool, 311-425 MB/frame declared. They cost compare passes, but few bytes.
   - Estimate: under 1 ms of copy-back. Measure it with step 1.
-- **The speed trade (#3838's set), made no worse than upstream:**
+- **The speed trade ([#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838)'s set), made no worse than upstream:**
   - **(a)** A live `unified_keep_stores` with default 0, meaning upstream's whole-page sends. This restores the counter reset; the 11-28 write hole stays open, as upstream accepts it.
   - **(b)** Count whole card sends over copies with writes left. That is the gap in 6.2.
   - **(c)** For every page the title wrote in a copy with writes left, fetch the card's bytes for that page's left pieces and land them before the refresh. Title writes and GPU writes then merge as in the normal path. This is a narrow declared copy-back of written pages only.
@@ -291,7 +291,7 @@ Same spot, cap 256. Each step is about 15 s, which gives 5 indirect lines; go ba
 
 | switch | choices | what it does |
 |---|---|---|
-| `unified_keep_stores` (`VICTORY_UNIFIED_KEEP_STORES`) | **0** (default), 1, alt | 0 = upstream #3838: a page the title wrote in a card copy with writes left goes up whole. 1 = the first build's changed-dwords-only guard, which loses counter resets. Read at every refresh; nothing stays switched on a copy any more. |
+| `unified_keep_stores` (`VICTORY_UNIFIED_KEEP_STORES`) | **0** (default), 1, alt | 0 = upstream [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838): a page the title wrote in a card copy with writes left goes up whole. 1 = the first build's changed-dwords-only guard, which loses counter resets. Read at every refresh; nothing stays switched on a copy any more. |
 | `unified_noncoherent` (`VICTORY_UNIFIED_NONCOHERENT`) | **0**, 1, alt | 1 = with `unified_back=1`, cached non-coherent memory is copied back too. This is the live part of `VICTORY_UNIFIED_BACK_CLASSES`; the full list itself stays launch-only. |
 
 ### Frame line `unified memory per frame` (target `victory_gpu::host`, lean build)

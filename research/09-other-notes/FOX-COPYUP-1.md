@@ -1,4 +1,4 @@
-# FOX-COPYUP-1: copy-up stack from foxhound #413 (patches 10, 08, 02, 04)
+# FOX-COPYUP-1: copy-up stack from [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) (patches 10, 08, 02, 04)
 
 MAX-agent, 2026-12-02. Source: `readmet3xt-lab/foxhound#413` (procotos-art), MIT-0,
 patches fetched from the gists named in `FOXHOUND-413.md` and kept (read only,

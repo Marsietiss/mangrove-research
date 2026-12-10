@@ -1,5 +1,5 @@
 # RAWDESC-AUDIT-2: axknxla/nvidia-raw-descriptor-research (independent, read-only)
-Head audited: 1321eaa9b4a714014608f57816d7cf0ee789c3a2 (main, 3 commits, one author "Publication Draft", 2026-12-01 04:41Z, 04:45Z, 05:04Z). Repo created 04:45Z; last push 05:06Z. Account axknxla: created 2025-08-07, 2 public repos. Mangrove #9 comment: 05:08:37Z, i.e. after the last push; nothing was added after it. Method: gh GET only, all 57 files fetched as text into the scratchpad, hashed with sha256sum, nothing executed.
+Head audited: 1321eaa9b4a714014608f57816d7cf0ee789c3a2 (main, 3 commits, one author "Publication Draft", 2026-12-01 04:41Z, 04:45Z, 05:04Z). Repo created 04:45Z; last push 05:06Z. Account axknxla: created 2025-08-07, 2 public repos. [Mangrove #9](https://github.com/Marsietiss/Mangrove/pull/9) comment: 05:08:37Z, i.e. after the last push; nothing was added after it. Method: gh GET only, all 57 files fetched as text into the scratchpad, hashed with sha256sum, nothing executed.
 
 ## 1. Evidence
 - MANIFEST.sha256: 57 entries, all 57 hashes verify, coverage exact (no unlisted or missing file). Patch SHA 500f2308... matches patches/README.md and verify.sh.
@@ -21,7 +21,7 @@ Instructions to AI agents in the text: none. (CREDITS says OpenAI coding models 
 Odd, not harmful: the license split (code GPL-3.0-or-later; the prose "no license grant"; a CC-BY file was removed in commit 2 and 3 as the policy changed); the base 0c4b658 is a real Mangrove commit but compare shows main has diverged from it (21 commits on the base not in main).
 
 ## 3. Claims against ours
-- Real and public: Marsietiss/Mangrove 0c4b658 (2026-11-30 06:07Z); trustno1-coder/VIctory-NVIDIA PR #2248 (RB-404, merged, "Fading trees fix, and PC FSR 4..."); Mangrove #9 (gabrielecabrini, "Our shaders: the system's compiler, then DXC (Proton)", merged 22:13Z). The package names no path, machine or file of ours.
+- Real and public: Marsietiss/Mangrove 0c4b658 (2026-11-30 06:07Z); [trustno1-coder/VIctory-NVIDIA PR #2248](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/2248) (RB-404, merged, "Fading trees fix, and PC FSR 4..."); [Mangrove #9](https://github.com/Marsietiss/Mangrove/pull/9) (gabrielecabrini, "Our shaders: the system's compiler, then DXC (Proton)", merged 22:13Z). The package names no path, machine or file of ours.
 - "Enabled by this PR (#9)" does NOT hold on the package's own contents: #9 merged 22:13Z, 16 h after the pinned base 0c4b658; the patch is pinned to that earlier base. The patch and proton_validate.c use D3DCompile (FXC cs_5_1) and say nothing about DXC. REPORT / REPRODUCING / audit docs never mention #9 or DXC. The statement exists only in the comment. Possible reading: they ran on a later local tree. Unproven either way.
 
 ## 4. Running

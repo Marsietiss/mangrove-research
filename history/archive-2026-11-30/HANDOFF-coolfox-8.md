@@ -3,10 +3,10 @@
 Rules: work\CLAUDE.md plus memory. Log: WORKBOARD.md lines from 15:30. Run DB: tools-victory\rundb.py (RUNDB.md); its ingest skips samples for runs it already knows (bug, Codex task 5).
 
 ## Pushed
-- rtx5080/mod8 = 32cc61eb: water fix trustno1 #45, static-sampler order FX #1461, E2 (launch-only, off).
+- rtx5080/mod8 = 32cc61eb: water fix [trustno1 #45](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/45), static-sampler order FX #1461, E2 (launch-only, off).
 - rtx5080/mod11 = c824bd8f (latest):
   - It is mod10 plus: every layer root signature goes through the kept sampler order, and the library carries a samplers-v2 mark (cache-mod8's library was dropped once and rebuilt).
-  - Also an allocation-class diagnostic and trustno1 #88 (RT crash fix, only with the builder).
+  - Also an allocation-class diagnostic and [trustno1 #88](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/88) (RT crash fix, only with the builder).
   - mod10 = mod9 + mod menu (Codex's, committed as branch modmenu c88f168a) + live switches refresh_lockless / refresh_batch / skip_view_ask (all neutral).
   - mod9 = mod8 + #72 (indirect budget 2^30, costs ~4-5 ms GPU wait, about -1 fps) + #474 + #58.
 - Launcher: play-coolfox\Play-mod11.cmd (Series S `s`, cache-mod8, E2 off).

@@ -1,4 +1,4 @@
-# LARP-ASYNC-SUBMIT-1: upstream larpcity/larp #1959 on our deferred-lists line
+# LARP-ASYNC-SUBMIT-1: upstream [larpcity/larp #1959](https://github.com/larpcity/larp/pull/1959) on our deferred-lists line
 
 12-10, Sonnet 5.5. No push, no posting, no game launch.
 
@@ -76,7 +76,7 @@ Three tests were also seen to fail on a deliberately broken source (restored aft
   ee92b02d675b): `.text` `.data` `.pdata` `.reloc` identical. `.rdata` differs in 33 bytes: 12 of the commit stamp,
   6 in the three debug-directory time stamps, 15 of the PDB GUID, none elsewhere.
 
-## Where this differs from upstream #1959
+## Where this differs from [upstream #1959](https://github.com/larpcity/larp/pull/1959)
 
 1. **Deadlock fixed.** Upstream waits for the line inside `settle_now`. In our tree a thread releasing held work
    settles for a memory value while it holds what the worker needs. The wait is now only in the title's own waits
