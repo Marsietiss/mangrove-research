@@ -47,6 +47,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [HACKS1-REFUTE-REPLAN.md](HACKS1-REFUTE-REPLAN.md) | 2026-12-01 10:22 | HACKS1-REFUTE-REPLAN: independent refute of idea 1 of ZEROCOPY-HACKS-1 (Opus, 2026-12-01, paper only) | kit-quote=1 |
 | [LOCK-FREE-PORT-DESIGN-1.md](LOCK-FREE-PORT-DESIGN-1.md) | 2026-12-03 02:01 | LOCK-FREE-PORT-DESIGN-1: four concurrency fixes from the Linux/RADV line, assessed for our Windows/D3D12 tree | - |
 | [LOCK-FREE-PORT-REFUTE-1.md](LOCK-FREE-PORT-REFUTE-1.md) | 2026-12-03 01:48 | LOCK-FREE-PORT-REFUTE-1: independent refute of LOCK-FREE-PORT-DESIGN-1 | - |
+| [LXCKY-TEST-PLAN.md](LXCKY-TEST-PLAN.md) | 2026-12-01 11:34 | lxcky77's changes: our own tests (user, 12-01: "we test that ourselves, next big task") | - |
 | [MAX-BATCH10.md](MAX-BATCH10.md) | 2026-11-30 15:12 | MAX-BATCH10: the first combined build (one branch, one exe, every change behind its switch at 0) | personal=1 |
 | [MAX-BATCH11.md](MAX-BATCH11.md) | 2026-11-30 16:16 | MAX-BATCH11: the second combined build (batch 10 + buryaside + unifiedback + abharness, one exe) | - |
 | [MAX-BATCH2.md](MAX-BATCH2.md) | 2026-11-30 00:40 | MAX-BATCH2: map_decouple 0-3 + entry burst + neutral unmake, built | - |
@@ -139,6 +140,7 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [REPLAN-REVIEW-3.md](REPLAN-REVIEW-3.md) | 2026-12-01 16:18 | REPLAN-REVIEW-3: independent re-review of max/replan-fix (08f64d552 + c1244b1ac), Sonnet, 2026-12-01, paper + existing logs only | - |
 | [REVICTORY-1.md](REVICTORY-1.md) | 2026-12-01 17:51 | REVICTORY-1: ReTerryDavis/ReVIctory (GPL-3.0, AMD fork) read against our tree (exp/exp2-patches e9129ed77) | kit-quote=1 |
 | [ROAD-TEST-KIT-1.md](ROAD-TEST-KIT-1.md) | 2026-12-02 23:09 | ROAD-TEST-KIT-1: the road save and coordinates EXIST (research sub-agent, 2026-12-02) | personal=1 |
+| [SKIPCARD-REVIEW-1.md](SKIPCARD-REVIEW-1.md) | 2026-12-01 12:36 | SKIPCARD-REVIEW-1: independent review of max/skip-card (5f212df84, 594ea1b93 on 4d97b1b0d), port of lxcky77's WATCH_SKIP_CARD | - |
 | [SKIPCARD-REVIEW-2.md](SKIPCARD-REVIEW-2.md) | 2026-12-01 14:19 | SKIPCARD-REVIEW-2: second independent review of max/skip-card, HEAD 8b7c0688e (base 4d97b1b0d) | - |
 | [SKIPCARD-REVIEW-3.md](SKIPCARD-REVIEW-3.md) | 2026-12-01 15:28 | SKIPCARD-REVIEW-3: third independent review of max/skip-card, HEAD bee0361ea (base 4d97b1b0d; round 3 = six commits on 8b7c0688e) | - |
 | [STAIRCASE-2.md](STAIRCASE-2.md) | 2026-12-01 06:12 | STAIRCASE-2: counselor cutscene, square steps on another character's shirt and face (read-only, 2026-12-01) | - |

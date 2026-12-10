@@ -13,6 +13,8 @@ inside each note its own labels apply (KIT / MEASURED / CODE / EXA / GUESS; H_Li
 | [C1-EXACT.md](C1-EXACT.md) | 2026-12-01 17:15 | C1-EXACT: card test C1 of the `exact` store pass (Sonnet, 2026-12-01) | - |
 | [CARD-CANARY-1.md](CARD-CANARY-1.md) | 2026-12-02 07:43 | CARD-CANARY-1: real-card L0 byte exactness and flight snapshot (2026-12-02) | - |
 | [COPYUP-COUNT-1.md](COPYUP-COUNT-1.md) | 2026-12-02 02:12 | COPYUP-COUNT-1: the two copy-up counters (walked vs asked; dirty 4 KiB share) | - |
+| [COPYUP-PULL-1.md](COPYUP-PULL-1.md) | 2026-12-01 10:38 | COPYUP-PULL-1: the card pulls section memory itself (guarded dual view), judged for our build | - |
+| [COPYUP-READ-1.md](COPYUP-READ-1.md) | 2026-12-01 06:54 | COPYUP-READ-1: what of lxcky77's friend/lxcky77-uploads-stage1 can enter our tree to cut copy-up (read-only, 2026-12-01) | - |
 | [COPYUP-SENDGAP-1.md](COPYUP-SENDGAP-1.md) | 2026-12-01 07:28 | COPYUP-SENDGAP-1: "send only changed pieces, joined across small gaps" (design, documents only; 2026-12-01; Sonnet 5.5) | - |
 | [COPYUP-SENDGAP-REFUTE-1.md](COPYUP-SENDGAP-REFUTE-1.md) | 2026-12-01 07:32 | COPYUP-SENDGAP-REFUTE-1 (independent refute of COPYUP-SENDGAP-1.md; documents and code reading only; 2026-12-01) | - |
 | [COPYUP-STATUS-1.md](COPYUP-STATUS-1.md) | 2026-12-01 23:20 | COPYUP-STATUS-1 (MAX-agent, 2026-12-01 23:2x): beside2 exe, ask-cheap state, beside2 A/B prepared | - |

@@ -82,7 +82,7 @@ Everything below is R3 applied with (allocation serial, offset) in place of (sec
 - **The twin.** The count's twin on the card is the reference. The store's close moves it only where title memory took the card's value (store.rs, module text).
 - **Plan numbers.** 16 bits per stored dword in the `gen` pool, 32 KiB per leased block, written only by the store pass (R3-1a; `number`, store.rs:214-226).
 - **The pull list.** A title write into a card block reaches the card as R3-1 says: the page is listed unmarked, snapshotted at the take with `copy_mapped`, and applied in the plan's prelude where the snapshot differs from the twin and no pass newer than F stored the dword. F comes from the ring of (lease number, fence value).
-  - [withheld: a contributor's unpublished results]
+  - Why the pull is not replaced by a card read of the opened part: P+1's free placed copies write title memory while P+1 is prepared (R3-1c), and a read at execute time would show them to P's draws. THEIRS (lxcky77, WORKBOARD 01:48): unguarded pulls leaked in 99-100 % of 1,000 submits.
 - **The CPU-side gates** of table R3-2: section 5 walks them.
 - **Forced runs** for placed copies and card steps (R3-1c, R3-10b), and layers for two candidates of one plan that share a dword (`layers`, store.rs:614).
 - **The start-up probe** (R3-8), on a private allocation of our own of 2 MiB made as the host makes the title's; never on title memory.
@@ -187,7 +187,7 @@ Everything below is R3 applied with (allocation serial, offset) in place of (sec
 ## 6. Write tracking
 
 - MEASURED (CARD row 3): card stores are never named by the write watch; CPU stores are named exactly, with parts open.
-- [withheld: a contributor's unpublished results]
+- **What must still be asked:** title CPU writes into leased blocks. The pull depends on them: a page the title wrote must be listed before the next take. So the watch over the allocation stays, and nothing about a leased block makes an asking unnecessary. THEIRS' plan to skip askings of card-owned blocks (lxcky77, WORKBOARD 01:48) would lose title writes here.
 - **What need not be asked for:** nothing is dropped. What goes away is the reason many pages are named: today our own CPU landing stores 15.1 MB a frame into this allocation, and those stores are named like any other (GUESS from MEASURED parts: 21 MB named a frame over slot 1, 15.1 MB put there by our landing; THEIRS: "our own landings dirty about 857 blocks a frame").
 - **Does the 3.4 ms shrink?** Partly (GUESS).
   - The walk does not: 526 askings and 1,871 MB a frame stay, at about 0.47 µs a MB idle (CARD row 3).
