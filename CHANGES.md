@@ -2,7 +2,7 @@
 
 ## branch max/fox-all (integration: fox-freeze + fox-copyup + fox-zerocopy + fox-prelude + beside-fix3; every switch off)
 
-One build joining the four foxhound #413 ports (MIT-0, adapted, re-derived for
+One build joining the four [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) ports (MIT-0, adapted, re-derived for
 this tree) and the beside stack. With every switch off the build is the exp2
 path, byte for byte. The ports' own notes: FOX-FREEZE-1, FOX-COPYUP-1,
 FOX-ZEROCOPY-1 (work folder), BESIDE-FIX-4.
@@ -10,14 +10,14 @@ FOX-ZEROCOPY-1 (work folder), BESIDE-FIX-4.
 - **`VICTORY_GUARD_SHARDED=1`** / **`VICTORY_LOCK_TRIM=1`** (launch, off):
   64 address-striped protection locks outside the guards' lock; a trimmed
   `title_memory_written` and 64 retirement shards with lock-free oldest
-  watermarks. After foxhound #413 patches 01 and 09.
+  watermarks. After [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patches 01 and 09.
 - **`VICTORY_PRELUDE_SHARED_ALLOC=1`** (launch, off): one command allocator for
   a submission's preludes and the last-key cache of `Batch::add`. After
-  foxhound #413 patch 07.
+  [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patch 07.
 - **`VICTORY_WC_BAR=3`** / **`VICTORY_LOW_L0_DMA=1`** (launch, off): a mapped
   GPU_UPLOAD host copy for whole write-combined buffers no shader writes;
   direct `CopyBufferRegion` from a heap opened on the title's own memory for
-  dirty runs >= 512 B. After foxhound #413 patch 03 and the WC_BAR mechanism.
+  dirty runs >= 512 B. After [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patch 03 and the WC_BAR mechanism.
 - **`VICTORY_COPY_BESIDE=1`** / **`VICTORY_STORE_BESIDE=1`** (live in a
   diagnostics build, off): copies and stores put beside the frame's own work,
   in flight, told to the texture pass. The both-on "21 s stall" of run
@@ -25,7 +25,7 @@ FOX-ZEROCOPY-1 (work folder), BESIDE-FIX-4.
   pipelines), not the beside path; `VICTORY_AB_MIN_DRAWS` now begins the phase
   clock at the first settled world frame so no load is a phase's.
 
-## branch max/fox-copyup (port of foxhound #413 patches 02, 08, 10; every switch off)
+## branch max/fox-copyup (port of [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patches 02, 08, 10; every switch off)
 
 Three copy-up switches, each launch only and off by default (a fourth, the
 listed twins, is the existing `VICTORY_SKIP_UNREAD_TWINS=1`). With all off the
@@ -39,19 +39,19 @@ build is the exp2 path, byte for byte.
   title made between two flushes is asked about by the next flush's asking
   (test `ask_flush_asks_a_flush_once_and_a_later_write_is_still_found`, whose
   control fails if the asking were skipped for a range already covered).
-  After foxhound #413 patch 10 (adapted from XSEmu PR #162, MIT-0).
+  After [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patch 10 (adapted from XSEmu PR #162, MIT-0).
 - **`VICTORY_STEPS_FAST=1`**: a title write forgets the copy ranges kept ahead
   by an envelope test and a binary search over them in address order, not by a
   walk over all of them. The same ranges are forgotten, in the same order
   (tests `steps_fast_forgets_the_same_ranges_as_the_walk`, a differential over
   random spans and writes, and `steps_fast_keeps_the_spans_a_write_only_touches`
-  for the boundaries). After foxhound #413 patch 02.
+  for the boundaries). After [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patch 02.
 - **`VICTORY_SOFT_FAST=1`**: `Step::Fill` copies are gathered even with wide
   fills off and drained in order by one flush, instead of a timer reading and
   a copy of their own in the lists (about 12,000 a frame). A gathered fill is
   done before a title write that overlaps what it reads
   (`soft_fast_gathered_fills_all_land_and_before_a_write_they_read`). After
-  foxhound #413 patch 08 (the half that fits this tree; the patch's XMem stack
+  [foxhound #413](https://github.com/readmet3xt-lab/foxhound/issues/413) patch 08 (the half that fits this tree; the patch's XMem stack
   `soft_read` has no counterpart here).
 - Not ported: patch 04's `VICTORY_SOFT_BATCH` (the XMem `LAZY` soft-view layer
   it batches does not exist in this tree; XMem physical pages are read through
@@ -123,14 +123,14 @@ starts as in 0.4.5-dev.2, apart from the menu.
   that stay unseen in the heap's tracker, so a later, longer ask finds a write made there:
   nothing is lost (test `a_capped_poll_keeps_the_writes_past_the_cap_for_a_longer_one`, with a
   control that fails if the range were used up). The heap line says how many MiB were asked
-  about. After POMXARK (discussion #3556, patch 4a-adjacent poll cap). Untested in a game run.
+  about. After POMXARK (discussion [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556), patch 4a-adjacent poll cap). Untested in a game run.
 - **`VICTORY_SKIP_UNREAD_TWINS=1`** (launch only, off by default): a view made for a list
   (`make_listed`) no longer gets its raw twin where nothing reads one: the translator has no raw
   views (`raw_views() == 0`: the 1,000,000-view heap, raw_twins=false) and the heap has no twin
   slot. About 12,000-18,500 buffer views and their null twins a frame on NVIDIA. A host that
   gains raw views turns it off at once, and a cached entry made without its twin is made again
   when a heap with twins asks. The frame line says how many were skipped. Not a title-visible
-  change (no console rule reads a host twin). After trustno1-coder/VIctory-NVIDIA #3807
+  change (no console rule reads a host twin). After [trustno1-coder/VIctory-NVIDIA #3807](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3807)
   (Robotniq) and #3833 (andrewpozdnakov7-jpg), and POMXARK's patch 4a. Untested in a game run.
 - **`VICTORY_WC_NO_BACK=2`** (launch only; `0` and `1` unchanged, off by default):
   upstream's rule for what shaders write into big write-combined buffers. Every
@@ -357,7 +357,7 @@ and is slow. `Get-DLSS.cmd` and frame generation are as in 0.4.0-dev.1
 ### New defaults
 
 - **Copy-back by memory class, on** (live switch `unified_back`, after x86's
-  trustno1-coder/VIctory-NVIDIA PR #3838, ported by hand). What the graphics
+  [trustno1-coder/VIctory-NVIDIA PR #3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838), ported by hand). What the graphics
   card writes into memory the game reads back rarely (write-combined memory
   in copies of 1 KB or more, and cached non-coherent memory) stays on the
   card instead of being copied back to the game's memory every frame. Memory
@@ -403,9 +403,9 @@ nyxctura), `sweep_aside` (after trustno1-coder #3951, Colej1921), `prep_split`
 and `stretch_route` (measuring only; their lines stay quiet), `submit_split`
 (after trustno1-coder #1418, #3103, #3809), `pass_frame`, `frame_throttle`,
 `range_memo` (after trustno1-coder #3818, stasadance), `parallel_copy_back`
-(after Marvisak/VIctory #3878, luciano-repetti), `texback_whole` and
+(after [Marvisak/VIctory #3878](https://github.com/Marvisak/VIctory/issues/3878), luciano-repetti), `texback_whole` and
 `texback_dedupe` (after trustno1-coder #3524), `open_unlocked` (after
-trustno1 #3604, mstrmoos), `wc_no_back` (after Vice-Tay #462), `land_free`
+[trustno1 #3604](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3604), mstrmoos), `wc_no_back` (after [Vice-Tay #462](https://github.com/TaynanGT/Vice-Tay/issues/462)), `land_free`
 (after trustno1-coder #3753, ScymicX), `VICTORY_AUTO_TRIM` (after
 trustno1-coder #3749, Mikey970), and lxcky77's counters, audits, buffer heaps,
 staging trim and sampler slot tags. A launch-time start state for measured
@@ -548,7 +548,7 @@ while DLSS runs.
 - A world-entry burst of new host memory (`VICTORY_ENTRY_BURST=2`), the
   pipeline packet's wave-32 bit and launch settings as the console keeps them
   (`VICTORY_PIPELINE_PACKET=1`), and host copies made during loading in
-  batches (`VICTORY_TITLE_PREWARM_COUNT=3584`, a Vice-Tay #178/#397 recipe).
+  batches (`VICTORY_TITLE_PREWARM_COUNT=3584`, a [Vice-Tay #178](https://github.com/TaynanGT/Vice-Tay/issues/178)/#397 recipe).
 
 ### In the code, off
 
@@ -695,10 +695,10 @@ title's own CPU data from being refreshed later in the session.
 - Crash and out-of-memory guards: a small allocation failure no longer ends the
   title (#1624, mizzied); back off on every out-of-memory code and say which
   memory ran out (ad3lre fork, BvtterFvcker); validate pipeline stream
-  subobjects (Vice-Tay #350) and leave mapped views alone when removing an empty
-  range (Vice-Tay #351); an unknown topology is drawn as a triangle
+  subobjects ([Vice-Tay #350](https://github.com/TaynanGT/Vice-Tay/issues/350)) and leave mapped views alone when removing an empty
+  range ([Vice-Tay #351](https://github.com/TaynanGT/Vice-Tay/issues/351)); an unknown topology is drawn as a triangle
   list (gurvancampion/VIctory-NVIDIA); a 512-entry tile fill no longer writes
-  past its table (Marvisak/VIctory #3787, shaneth4312).
+  past its table ([Marvisak/VIctory #3787](https://github.com/Marvisak/VIctory/issues/3787), shaneth4312).
 - A copy let go leaves the looks until used again (long-session slowdown;
   readmet3xt-lab via gurvancampion/VIctory-NVIDIA); `HOST_WRITTEN` read under a
   shared lock (trustno1-coder #2226); a placed view's four console words no

@@ -5,7 +5,7 @@ DMA directly from the title's own memory for proven CPU-owned / GPU-read-only in
 the CPU shuttle is removed for those runs. The frame win is expected to come from DELETING
 GPU-write machinery once ownership is proven, not from DMA volume (see Roadmap).
 
-Idea source: an external contributor's native renderer investigation (foxhound issue #413)
+Idea source: an external contributor's native renderer investigation ([foxhound issue #413](https://github.com/readmet3xt-lab/foxhound/issues/413))
 and a sanitized native speed-run snapshot; re-implemented here behind switches, never
 copied. Console guarantees are referenced by our own contract ids (PB-n below), derived
 from the console SDK contract set; no SDK text is reproduced.

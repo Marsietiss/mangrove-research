@@ -54,8 +54,8 @@ upstream repositories linked below.
   ideas and ports referenced in code comments by PR number.
 - **ScarlettPort** #154 and #254: the hash-only early pipeline list.
 - In 0.3.0-dev.1 also: **gurvancampion/VIctory-NVIDIA** (topology fallback, and
-  readmet3xt-lab's look-up fix through it), Vice-Tay #350 and #351, ad3lre (BvtterFvcker; out-of-memory back-off), flamingo
-  (realblastex; view words, logs), and Marvisak/VIctory #3787 (shaneth4312).
+  readmet3xt-lab's look-up fix through it), [Vice-Tay #350](https://github.com/TaynanGT/Vice-Tay/issues/350) and #351, ad3lre (BvtterFvcker; out-of-memory back-off), flamingo
+  (realblastex; view words, logs), and [Marvisak/VIctory #3787](https://github.com/Marvisak/VIctory/issues/3787) (shaneth4312).
 - In 0.4.0-dev.1 also: **trustno1-coder/VIctory-NVIDIA** DLSS fixes (commits
   cd02cc3a1 and 3f4c5bc86 by jhon17parizotto-byte, 374806cad (#788),
   07177e925, 6bf7ecbbb) on **readmet3xt-lab**'s Streamline route (DLSS and
@@ -75,8 +75,8 @@ upstream repositories linked below.
   eb37550c; title thread placement, in the code, off). #1179
   (EduardoMFOliveira; neutral texture for unmade slots, the green tree tops).
   Issue #1459 (the static-sampler numbering mechanism behind the sampler-order
-  fix). Vice-Tay #178/#397 (title host copies made during loading in batches).
-- In 0.4.5-dev.1 also: **trustno1-coder/VIctory-NVIDIA** PR #3838 by x86
+  fix). [Vice-Tay #178](https://github.com/TaynanGT/Vice-Tay/issues/178)/#397 (title host copies made during loading in batches).
+- In 0.4.5-dev.1 also: **trustno1-coder/VIctory-NVIDIA** PR [#3838](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/3838) by x86
   (copy-back by memory class, on by default here; ported by hand), with the
   figures of its testers ColorC, Kassadd and NebulaeTUT; #3760 (ScymicX;
   `alias_protect_unlocked`, on); #3524 (Maverick0351a; `written_at` from
@@ -101,19 +101,19 @@ upstream repositories linked below.
   **gurvancampion/VIctory-NVIDIA** 7ef182e7d (wzl271; the exports for GNU
   targets); re-implemented.
 - In 0.4.5-exp: **readmet3xt-lab** (trustno1-coder/VIctory-NVIDIA 50c15a145 and
-  2f81d0c85; reported by TaynanGT/Vice-Tay #462): the write-combined no-copy-back rule,
+  2f81d0c85; reported by [TaynanGT/Vice-Tay #462](https://github.com/TaynanGT/Vice-Tay/issues/462)): the write-combined no-copy-back rule,
   taken as it is as `VICTORY_WC_NO_BACK=2` (launch only, off), beside our own
   stricter `1`; the launcher window's "Experimental: skip large copy-back"
   option sets it. The motion blur switch of the same window, whose pattern it follows, is by **fever308**
-  (Mangrove #11).
+  ([Mangrove #11](https://github.com/Marsietiss/Mangrove/pull/11)).
 - In 0.4.5-exp2: the plan that the fix makes safe (`VICTORY_REFRESH_FROM_WRITERS`)
   is after **fever308**; the fix is ours.
   stricter `1`.
-- After 0.4.5-dev.2: **Robotniq** (trustno1-coder/VIctory-NVIDIA #3807: the unread list-view
+- After 0.4.5-dev.2: **Robotniq** ([trustno1-coder/VIctory-NVIDIA #3807](https://github.com/trustno1-coder/VIctory-NVIDIA/issues/3807): the unread list-view
   twins on capped heaps), **andrewpozdnakov7-jpg** (#3833: the patch) and **POMXARK**
-  (discussion #3556, patch 4a): `VICTORY_SKIP_UNREAD_TWINS=1`, launch only, off.
+  (discussion [#3556](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/3556), patch 4a): `VICTORY_SKIP_UNREAD_TWINS=1`, launch only, off.
   The heap-record poll cap (`VICTORY_DESC_MIRROR_CAP=1`, launch only, off) is also after POMXARK's notes on the poll.
-- **fever308**: Mangrove PR #7 (the NPC stretch findings) and the 64-list test
+- **fever308**: [Mangrove PR #7](https://github.com/Marsietiss/Mangrove/pull/7) (the NPC stretch findings) and the 64-list test
   that showed where the stretch comes from.
 - **Chezzuss**: thanks for the work done alongside this line; not all of it is in this release.
 - **lxcky77**: shared-memory and lock-wait counters, window and write-tracking

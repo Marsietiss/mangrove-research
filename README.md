@@ -189,5 +189,11 @@ See [CREDITS.md](CREDITS.md).
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE). The source of every release is this repository
+GPL-3.0-or-later. See [LICENSE](LICENSE). The source of every release is this repository
 at the tagged commit.
+
+This branch is code and stays under the GPL. The research notes about it are on the
+`main` branch of this repository and are licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) there (attribution
+"Marsietiss and contributors"). That licence does not apply to anything on this
+branch.
