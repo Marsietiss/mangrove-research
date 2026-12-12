@@ -18,6 +18,8 @@ platform development-kit material**. The owner's earlier confidentiality rule wa
 - **Other people's work** stays theirs and is credited: [PROVENANCE.md](PROVENANCE.md), with links to the public
   threads in [THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md). Results by **lxcky77** are included with credit.
 
+**[Research update, December 13](SYNC-2026-12-13.md)** covers RT shadow correctness, pipeline warmup, GPU traces, shader comparisons and open performance tests.
+
 **Update 2026-12-10**: everything researched from 12-05 evening to 12-10 is added: the move to a second runtime, Larp
 ([research/10-larp](research/10-larp/INDEX.md)), the native-GPU, memory, ray-tracing and picture work
 ([research/11-since-2026-12-05](research/11-since-2026-12-05/INDEX.md)), the task briefs
